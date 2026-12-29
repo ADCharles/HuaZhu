@@ -16,13 +16,25 @@
                     <view key="view" contentMode="scaleToFill" id="Ze5-6b-2t3">
                         <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
                         <subviews>
-                            <imageView opaque="NO" clipsSubviews="YES" multipleTouchEnabled="YES" contentMode="center" image="LaunchImage" translatesAutoresizingMaskIntoConstraints="NO" id="YRO-k0-Ey4">
+                            <imageView userInteractionEnabled="NO" contentMode="scaleAspectFit" translatesAutoresizingMaskIntoConstraints="NO" image="LaunchImage" id="launch-brand">
+                                <constraints>
+                                    <constraint firstAttribute="width" constant="84.96" priority="749" id="launch-width"/>
+                                    <constraint firstAttribute="height" secondItem="launch-brand" secondAttribute="width" multiplier="1" id="launch-square"/>
+                                </constraints>
                             </imageView>
+                            <label opaque="NO" userInteractionEnabled="NO" contentMode="left" text="HuaZhu" textAlignment="center" translatesAutoresizingMaskIntoConstraints="NO" tag="101" id="launch-title">
+                                <fontDescription key="fontDescription" type="boldSystem" pointSize="18.88"/>
+                                <color key="textColor" systemColor="labelColor"/>
+                            </label>
                         </subviews>
-                        <color key="backgroundColor" red="1" green="1" blue="1" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+                        <color key="backgroundColor" name="LaunchBackground"/>
                         <constraints>
-                            <constraint firstItem="YRO-k0-Ey4" firstAttribute="centerX" secondItem="Ze5-6b-2t3" secondAttribute="centerX" id="1a2-6s-vTC"/>
-                            <constraint firstItem="YRO-k0-Ey4" firstAttribute="centerY" secondItem="Ze5-6b-2t3" secondAttribute="centerY" id="4X2-HB-R7a"/>
+                            <constraint firstItem="launch-title" firstAttribute="centerX" secondItem="Ze5-6b-2t3" secondAttribute="centerX" id="launch-title-x"/>
+                            <constraint firstItem="launch-title" firstAttribute="top" secondItem="launch-brand" secondAttribute="bottom" constant="14.16" id="launch-title-gap"/>
+                            <constraint firstItem="launch-brand" firstAttribute="centerX" secondItem="Ze5-6b-2t3" secondAttribute="centerX" id="launch-center-x"/>
+                            <constraint firstItem="launch-brand" firstAttribute="centerY" secondItem="Ze5-6b-2t3" secondAttribute="centerY" constant="-17.5" id="launch-center-y"/>
+                            <constraint firstItem="launch-brand" firstAttribute="width" relation="lessThanOrEqual" secondItem="Ze5-6b-2t3" secondAttribute="width" multiplier="0.2" id="launch-fit-width"/>
+                            <constraint firstItem="launch-brand" firstAttribute="width" relation="lessThanOrEqual" secondItem="Ze5-6b-2t3" secondAttribute="height" multiplier="0.2" id="launch-fit-height"/>
                         </constraints>
                     </view>
                 </viewController>
@@ -32,6 +44,8 @@
         </scene>
     </scenes>
     <resources>
-        <image name="LaunchImage" width="168" height="185"/>
+        <image name="LaunchImage" width="104" height="104"/>
+        <systemColor name="labelColor"><color white="0.0" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/></systemColor>
+        <namedColor name="LaunchBackground"><color red="1" green="1" blue="1" alpha="1" colorSpace="custom" customColorSpace="sRGB"/></namedColor>
     </resources>
 </document>

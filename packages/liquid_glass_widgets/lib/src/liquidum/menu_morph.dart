@@ -1,0 +1,99 @@
+// Adapted from Liquidum 1.1.0, lib/src/glass_menu.dart (MIT).
+// See assets/licenses/liquidum-MIT.txt.
+import 'dart:math' as math;
+import 'dart:ui';
+
+import 'package:flutter/physics.dart';
+
+import '../../utils/liquidum_spring.dart';
+
+/// Liquidum's vertical launch spring opens the menu. On return the center
+/// follows the contracting bounds all the way to the trigger.
+class LiquidumMenuMorph {
+  static const _returnOmega = 12.85;
+
+  static SpringDescription spring(bool closing, double speed) {
+    final omega = (closing ? _returnOmega : 18.1) * speed;
+    return SpringDescription.withDampingRatio(
+      mass: 1,
+      stiffness: omega * omega,
+      ratio: closing ? .80 : .75,
+    );
+  }
+
+  final _y = GlassSpring(response: 2 * math.pi / 18, dampingRatio: .60);
+  double _elapsed = 0;
+  bool? _closing;
+
+  void start({
+    required Rect source,
+    required Rect menu,
+    required bool closing,
+    required bool reversing,
+  }) {
+    final continuing = reversing && _closing != null;
+    _closing = closing;
+    _elapsed = 0;
+    final direction = (menu.center.dy - source.center.dy).sign;
+    final gain = menu.height - source.height / 2;
+    if (closing) {
+      if (!continuing) _y.snap(menu.center.dy);
+      _y.configure(2 * math.pi / 16.3, .82);
+      if (!continuing) _y.velocity += direction * (520 + 5.8 * gain);
+    } else {
+      _y.configure(2 * math.pi / 18, .60);
+      if (!continuing) {
+        _y.snap(source.center.dy);
+        _y.velocity = direction * 10 * gain;
+      }
+    }
+  }
+
+  ({Rect rect, double radius}) frame({
+    required Rect source,
+    required Rect menu,
+    required double corner,
+    required double progress,
+    required double seconds,
+    required bool reduced,
+  }) {
+    final p = math.max(0.0, progress);
+    final shown = p.clamp(0.0, 1.0);
+    final width = math.max(1.0, lerpDouble(source.width, menu.width, p)!);
+    // Preserve Liquidum's stretch on tall menus without making a wide
+    // trigger's width determine its starting height.
+    final height = menu.height > menu.width && source.height < menu.width
+        ? lerpDouble(menu.width, menu.height, p)! *
+            lerpDouble(source.height / menu.width, 1, p)!
+        : math.max(1.0, lerpDouble(source.height, menu.height, p)!);
+    final center = Offset.lerp(source.center, menu.center, p)!;
+    if (reduced || _closing == null) {
+      _y.snap(center.dy);
+    } else {
+      _y.target = _closing! ? source.center.dy : menu.center.dy;
+      if (seconds > _elapsed) {
+        _y.step(seconds - _elapsed);
+        _elapsed = seconds;
+      }
+    }
+    if (p == 0) return (rect: source, radius: source.shortestSide / 2);
+    return (
+      rect: Rect.fromCenter(
+        center: Offset(center.dx, _y.value),
+        width: width,
+        height: height,
+      ),
+      radius: math.min(
+        math.min(width, height) / 2,
+        menu.width > menu.height
+            ? lerpDouble(source.shortestSide / 2, corner, shown)!
+            : width * lerpDouble(.5, corner / menu.width, shown * shown)!,
+      ),
+    );
+  }
+
+  static double contentBlur(double shown, bool closing) {
+    final collapse = 1 - shown.clamp(0.0, 1.0);
+    return closing ? 12 * math.min(1.0, collapse * 10) : 8 * collapse;
+  }
+}

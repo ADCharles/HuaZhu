@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' show ThemeExtension;
 
+import 'source_han_fonts.dart';
+
 @immutable
 class DisplayFont extends ThemeExtension<DisplayFont> {
   const DisplayFont({
@@ -8,12 +10,6 @@ class DisplayFont extends ThemeExtension<DisplayFont> {
     required this.label,
     required this.storageValue,
   });
-
-  static const system = DisplayFont(
-    family: null,
-    label: '系统默认',
-    storageValue: 'system',
-  );
 
   /// Null delegates glyph selection to the platform.
   final String? family;
@@ -42,16 +38,26 @@ class DisplayFont extends ThemeExtension<DisplayFont> {
   int get hashCode => Object.hash(family, label, storageValue);
 }
 
+/// Keep the built-in choices unchanged, including builds without Source Han.
 List<String> displayFontFallback(String? family) {
-  const defaults = ['Microsoft YaHei UI', 'PingFang SC', 'Noto Sans CJK SC'];
-  if (family == null) return defaults;
+  if (family == null) return const [];
+  if (family == 'SourceHanSansCN') return const ['Microsoft YaHei'];
+  if (family == 'Microsoft YaHei' && bundleSourceHan) {
+    return const ['SourceHanSansCN'];
+  }
+  final platform = defaultTargetPlatform;
   return [
-    ...defaults,
-    if (defaultTargetPlatform == TargetPlatform.windows) ...[
+    if (platform == TargetPlatform.iOS)
+      'PingFang SC'
+    else if (bundleSourceHan)
+      'SourceHanSansCN',
+    if (platform == TargetPlatform.windows) 'Microsoft YaHei',
+    'NotoSansSC',
+    if (platform == TargetPlatform.windows) ...[
       'Segoe UI Emoji',
       'Segoe UI Symbol',
     ],
-    if (defaultTargetPlatform == TargetPlatform.android) 'Noto Color Emoji',
-    if (defaultTargetPlatform == TargetPlatform.iOS) 'Apple Color Emoji',
+    if (platform == TargetPlatform.android) 'Noto Color Emoji',
+    if (platform == TargetPlatform.iOS) 'Apple Color Emoji',
   ]..remove(family);
 }

@@ -1,244 +1,306 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:huazhu/services.dart';
+import 'package:huazhu/data/demo_accounts.dart';
+import 'package:huazhu/features/settings/settings_models.dart';
+import 'package:huazhu/features/workbench/local_communication.dart';
+import 'package:huazhu/features/workbench/local_workbench.dart';
+import 'package:huazhu/features/workbench/mobile_messages_models.dart';
+import 'package:huazhu/features/workbench/mobile_messages_page.dart';
+import 'package:huazhu/features/workbench/notices_calendar_body.dart';
+import 'package:huazhu/features/workbench/smart_work_widgets.dart';
+import 'package:huazhu/features/workbench/workbench_page.dart'
+    show WorkbenchSearchButton;
+import 'package:huazhu/theme/ecjtu_theme.dart';
 
-const pages = [
-  '学工服务',
-  '学工信息',
-  '学工通知',
-  '物理实验',
-  '增强插件',
-  '移动应用',
-  '交大应用',
-  '通知',
-  '校历',
-  '智慧电表',
-  '快速请假',
-  '我的收藏',
-];
-
-Future<void> mount(
-  WidgetTester t,
-  String page, {
-  double width = 380,
-  double scale = 1,
-  bool dark = false,
-  double height = 750,
-}) async {
-  t.view.physicalSize = Size(width, height);
+Future<void> mount(WidgetTester t, Widget child, {bool desktop = false}) async {
   t.view.devicePixelRatio = 1;
+  t.view.physicalSize = desktop ? const Size(1200, 900) : const Size(412, 896);
   addTearDown(t.view.reset);
   await t.pumpWidget(
     MaterialApp(
-      key: UniqueKey(),
-      theme: ThemeData(
-        useMaterial3: true,
-        brightness: dark ? Brightness.dark : Brightness.light,
+      theme: (desktop ? EcjtuTheme.dark : EcjtuTheme.light).copyWith(
+        platform: desktop ? TargetPlatform.windows : TargetPlatform.android,
       ),
-      builder: (context, child) => MediaQuery(
-        data: MediaQuery.of(
-          context,
-        ).copyWith(textScaler: TextScaler.linear(scale)),
-        child: child!,
-      ),
-      home: Scaffold(
-        body: Column(
-          children: [
-            const SizedBox(height: 54),
-            Expanded(
-              child: CampusServiceView(key: ValueKey(page), page: page),
-            ),
-          ],
-        ),
-      ),
+      home: Scaffold(body: child),
     ),
   );
   await t.pumpAndSettle();
-  expect(t.takeException(), isNull, reason: page);
 }
 
-Future<void> hit(WidgetTester t, String name) async {
-  final findIt = find.text(name).last;
-  expect(findIt, findsOneWidget, reason: name);
-  await t.ensureVisible(findIt);
+Future<void> tap(WidgetTester t, Finder target) async {
+  expect(target, findsOneWidget);
+  await t.ensureVisible(target);
   await t.pumpAndSettle();
-  await t.tap(findIt);
+  await t.tap(target);
   await t.pumpAndSettle();
-  expect(t.takeException(), isNull, reason: name);
 }
 
-Future<void> back(WidgetTester t) async {
-  await t.binding.handlePopRoute();
-  await t.pumpAndSettle();
-  expect(t.takeException(), isNull);
-}
+LocalWorkbench workbench(String page, {int index = 1}) => LocalWorkbench(
+  index: index,
+  page: page,
+  onBack: () => fail('意外退出工作台'),
+  onOpen: (name) => fail('意外打开 $name'),
+);
 
 void main() {
-  for (final w in [320.0, 390.0, 740.0, 1280.0]) {
-    for (final dark in [false, true]) {
-      testWidgets('12 screens $w dark $dark', (t) async {
-        for (final page in pages) {
-          await mount(t, page, width: w, dark: dark, scale: w == 320 ? 2 : 1);
-          expect(find.byType(SingleChildScrollView), findsWidgets);
-          expect(find.byType(Text), findsWidgets, reason: page);
-        }
-      });
+  testWidgets('工作台各入口分派到对应页面', (t) async {
+    final opened = <String>[];
+    await mount(
+      t,
+      LocalWorkbench(onBack: () => fail('意外返回'), onOpen: opened.add),
+    );
+    expect(find.byType(WorkbenchPage), findsOneWidget);
+    for (final title in ['智慧学工', '移动应用', '通知', '校历']) {
+      await tap(t, find.text(title));
     }
-  }
-  testWidgets('notifications and favorites', (t) async {
-    await mount(t, '通知');
-    await hit(t, '下一页');
-    await hit(t, '上一页');
-    await t.enterText(find.byType(TextField), '周末');
-    await t.pumpAndSettle();
-    const title = '图书馆延长周末开放时间';
-    await hit(t, title);
-    expect(find.byType(SelectableText), findsOneWidget);
-    await t.tap(find.byTooltip('加入收藏'));
-    await t.pumpAndSettle();
-    await back(t);
-    await mount(t, '我的收藏');
-    await hit(t, '通知');
-    await hit(t, title);
-    expect(find.byType(SelectableText), findsOneWidget);
-    await back(t);
-    await mount(t, '学工通知');
-    await hit(t, '工作日程');
-    await hit(t, '本周班会移至松影楼 201 室');
-    expect(find.byType(SelectableText), findsOneWidget);
-    await back(t);
-    await back(t);
-    expect(find.text('2 条未读'), findsOneWidget);
-    await hit(t, '全部已读');
+    expect(find.text('通讯'), findsNothing);
+    expect(find.byType(WorkbenchSearchButton), findsNothing);
+    expect(opened, ['智慧学工', '移动应用', '通知', '校历']);
   });
-  testWidgets('physics center and all numeric outputs', (t) async {
-    await mount(t, '物理实验', width: 320, dark: true);
-    await hit(t, '物理实验中心');
-    await hit(t, '实验成绩');
-    await hit(t, '霍尔效应测磁场');
-    await hit(t, '打开计算器');
-    await hit(t, '计算');
-    expect(find.textContaining('0.0164'), findsOneWidget);
-    await back(t);
-    await back(t);
-    await back(t);
-    await hit(t, '物理实验计算器');
-    for (final title in [
-      '牛顿环测球面曲率半径',
-      '电子比荷的测量',
-      '灵敏电流计特性的研究',
-      '静电场的描绘',
-      '电学元件伏安特性的研究',
-      '拉伸法测定金属丝的杨氏模量',
-      '电位差计的原理和使用',
-      '声速测量',
-      '液体折射率的测量',
-      '固体密度的测量',
-      '单臂电桥法测电阻',
-      '霍尔效应测磁场',
-      '弗兰克-赫兹实验',
-      '光电效应测普朗克常量',
-      '密立根油滴实验',
-      '金属电子逸出功',
-      '刚体转动惯量的研究',
-      '欧姆表的制作',
-      '漆包线电阻率的测定',
-      '滑线变阻器特性的研究',
-    ]) {
-      await hit(t, title);
-      await hit(t, '计算');
-      expect(find.textContaining('　'), findsWidgets, reason: title);
-      if (title == '声速测量') {
-        expect(find.textContaining('343.2'), findsOneWidget);
-        await t.enterText(find.byType(TextField).last, '0');
-        await hit(t, '计算');
-        expect(find.textContaining('输入正数'), findsOneWidget);
-        await hit(t, '重置');
-      }
-      await back(t);
-    }
+
+  testWidgets('桌面工作台可从标题栏搜索和打开浏览器', (t) async {
+    final opened = <String>[];
+    await mount(
+      t,
+      LocalWorkbench(onBack: () => fail('意外返回'), onOpen: opened.add),
+      desktop: true,
+    );
+    await tap(t, find.byType(WorkbenchSearchButton));
+    await tap(t, find.text('浏览器'));
+    expect(opened, ['工作台搜索', '浏览器']);
   });
-  testWidgets('application details and tasks', (t) async {
-    for (final (page, names) in [
-      (
-        '学工信息',
-        [
-          '学籍信息',
-          '家庭信息',
-          '宿舍成员',
-          '入学登记表',
-          '学籍异动',
-          '体测成绩',
-          '我的奖学金',
-          '综测信息',
-          '我的奖状',
-          '学科竞赛',
-          '技能证书',
-          '社会实践',
-          '社会工作',
-        ],
+
+  testWidgets('工作台搜索过滤结果并打开实验安排', (t) async {
+    final opened = <String>[];
+    await mount(
+      t,
+      LocalWorkbench(
+        page: '工作台搜索',
+        onBack: () => fail('意外退出搜索'),
+        onOpen: opened.add,
       ),
-      ('增强插件', ['快速评教', '快速辅导员评价', '快速学生互评', '快速请假', '电费充值', '校园网用量', '课程学习']),
-      (
-        '交大应用',
-        [
-          '校园卡',
-          '图书借阅',
-          '自习室预约',
-          '场馆预约',
-          '校车时刻',
-          '智慧电表',
-          '通知',
-          '请假记录',
-          '学工通知',
-          '体育活动',
-          '志愿服务',
-          '活动报名',
-          '创新项目',
-        ],
+      desktop: true,
+    );
+    final field = find.byType(EditableText);
+    await t.enterText(field, '不存在的项目');
+    await t.pumpAndSettle();
+    expect(find.text('没有找到匹配的应用'), findsOneWidget);
+    await t.enterText(field, '实验安排');
+    await t.pumpAndSettle();
+    await tap(
+      t,
+      find
+          .descendant(of: find.byType(InkWell), matching: find.text('实验安排'))
+          .last,
+    );
+    expect(opened, ['实验安排']);
+  });
+
+  testWidgets('收件箱打开详情、全部已读和切换账号', (t) async {
+    final account = ValueNotifier(1);
+    addTearDown(account.dispose);
+    MobileMessagesResult? latest;
+    await mount(
+      t,
+      ValueListenableBuilder<int>(
+        valueListenable: account,
+        builder: (_, index, _) => LocalCommunication(
+          accountIndex: index,
+          settings: const AppSettings(messagesEnabled: true),
+          onBack: () => fail('意外退出通讯'),
+          onMessagesChanged: (result) => latest = result,
+        ),
       ),
-      ('学工服务', ['勤工助学', '困难认定']),
-    ]) {
-      await mount(t, page, width: 320, scale: 2);
-      for (final item in names) {
-        await hit(t, item);
-        expect(find.byType(Dialog), findsOneWidget, reason: item);
-        if (item == '图书借阅') {
-          await hit(t, '续借');
-          expect(find.text('已续借'), findsOneWidget);
-          await hit(t, '撤销');
-        }
-        if (item == '快速评教') {
-          await hit(t, '全部设为 95 分');
-          expect(find.text('已评 3 / 3'), findsOneWidget);
-        }
-        await back(t);
-      }
+    );
+    expect(find.byType(MobileMessagesPage), findsOneWidget);
+    final first = DemoAccounts.messages(1).messages.first;
+    final second = DemoAccounts.messages(2).messages.first;
+    expect(latest!.unreadCount, 2);
+    await tap(t, find.text(first.title));
+    expect(find.text(first.body), findsOneWidget);
+    expect(latest!.unreadCount, 1);
+    expect(
+      (await LocalCommunicationData.forAccount(1).loadDetail(first.id)).read,
+      isTrue,
+    );
+    await tap(t, find.byTooltip('返回消息列表'));
+    await tap(t, find.text('全部已读'));
+    expect(latest!.unreadCount, 0);
+    account.value = 2;
+    await t.pumpAndSettle();
+    expect(find.text(first.title), findsNothing);
+    expect(find.text(second.title), findsOneWidget);
+    expect(latest!.unreadCount, 2);
+    account.value = 1;
+    await t.pumpAndSettle();
+    expect(latest!.unreadCount, 0);
+  });
+
+  testWidgets('从通讯录选择收件人，补全标题后在已发中查看消息', (t) async {
+    final contact = DemoAccounts.contacts(2).first;
+    await mount(
+      t,
+      LocalCommunication(
+        accountIndex: 2,
+        settings: const AppSettings(messagesEnabled: true),
+        onBack: () => fail('意外退出通讯'),
+      ),
+    );
+    await tap(t, find.text('发消息'));
+    await tap(t, find.text('选择接收者'));
+    await tap(t, find.text(contact.organization));
+    await tap(t, find.text(contact.name));
+    expect(find.text('已选 1 人'), findsOneWidget);
+    await tap(t, find.text('确定'));
+    await t.enterText(find.byType(EditableText).last, '明天上午九点见');
+    await tap(t, find.text('发送'));
+    expect(find.textContaining('请填写标题'), findsOneWidget);
+    await t.enterText(find.byType(EditableText).first, '实验小组集合');
+    await tap(t, find.text('发送'));
+    await tap(t, find.text('实验小组集合'));
+    expect(find.text('明天上午九点见'), findsOneWidget);
+    expect(find.text('收件人：${contact.name}'), findsOneWidget);
+    expect(
+      LocalCommunicationData.forAccount(
+        1,
+      ).messages.messages.map((m) => m.title),
+      isNot(contains('实验小组集合')),
+    );
+  });
+
+  test('通讯录搜索、发件去重与跨账号收件人校验', () async {
+    final a = LocalCommunicationData.forAccount(1);
+    final b = LocalCommunicationData.forAccount(2);
+    final root = await a.loadDirectory('-1');
+    final people = (await a.loadDirectory(
+      root.organizations.single.id,
+    )).contacts;
+    final recipient = people.first;
+    expect(
+      (await a.searchContacts(recipient.userId)).single.name,
+      recipient.name,
+    );
+    expect(await b.searchContacts(recipient.userId), isEmpty);
+    final before = b.messages;
+    final unread = before.messages.firstWhere((m) => !m.sent && !m.read);
+    final result = await a.sendMessage('小组安排', '下午讨论', [recipient, recipient]);
+    final mail = result.messages.first;
+    expect(mail.sent, isTrue);
+    expect(mail.recipientIds, [recipient.userId]);
+    expect((await a.loadDetail(mail.id)).body, '下午讨论');
+    final missing = throwsA(isA<MobileMessagesRequestException>());
+    await expectLater(b.loadDetail(mail.id), missing);
+    await expectLater(b.sendMessage('小组安排', '下午讨论', [recipient]), missing);
+    await expectLater(b.markRead(unread.id, additionalIds: [mail.id]), missing);
+    expect(b.messages.messages.length, before.messages.length);
+    expect(b.messages.unreadCount, before.unreadCount);
+    expect((await b.loadDetail(unread.id)).read, isFalse);
+  });
+
+  testWidgets('聊天发送后更新最近会话和本账号记录', (t) async {
+    final data = LocalCommunicationData.forAccount(1);
+    final peer = data.chat.recent.last;
+    final contact = await data.loadContact(peer);
+    await mount(
+      t,
+      LocalCommunication(
+        accountIndex: 1,
+        initialSection: 1,
+        settings: const AppSettings(messagesEnabled: true),
+        onBack: () => fail('意外退出通讯'),
+      ),
+      desktop: true,
+    );
+    await tap(t, find.text(contact.name));
+    const content = '周五一起整理课程资料';
+    await t.enterText(find.byType(EditableText), content);
+    await tap(t, find.text('发送'));
+    expect(data.chat.recent.first, peer);
+    expect(data.chat.lines(peer).last.mine, isTrue);
+    expect(data.chat.lines(peer).last.text, content);
+    expect(find.text(content), findsWidgets);
+    expect(LocalCommunicationData.forAccount(2).chat.lines(peer), isEmpty);
+  });
+
+  testWidgets('通知按标题搜索并打开匹配正文', (t) async {
+    await mount(t, workbench('通知'));
+    expect(find.text('课程资料领取通知'), findsOneWidget);
+    await tap(t, find.byType(WorkbenchSearchButton));
+    await t.enterText(find.byType(EditableText), '图书馆');
+    await t.pump(const Duration(milliseconds: 500));
+    await t.pumpAndSettle();
+    expect(find.text('课程资料领取通知'), findsNothing);
+    await tap(t, find.text('图书馆开放安排'));
+    expect(
+      t.widget<NoticeBody>(find.byType(NoticeBody)).content,
+      contains('8:00—22:00'),
+    );
+  });
+
+  test('通知分类和关键词取交集，详情按账号隔离', () async {
+    final data = LocalWorkbenchData(1);
+    final page = await data.notices(category: 'academic', keyword: '实验');
+    expect(page.totalCount, 1);
+    final item = page.items.single;
+    expect(item.title, '实验课程安排');
+    expect((await data.detail(item.id)).content, contains('排序算法'));
+    expect(
+      (await data.notices(category: 'campus', keyword: '实验')).items,
+      isEmpty,
+    );
+    await expectLater(LocalWorkbenchData(2).detail(item.id), throwsStateError);
+  });
+
+  testWidgets('学工信息打开学籍卡片', (t) async {
+    await mount(t, workbench('智慧学工', index: 2), desktop: true);
+    await tap(t, find.text('学工信息'));
+    await tap(t, find.text('学籍信息'));
+    final card = t.widget<SmartWorkProfileCard>(
+      find.byType(SmartWorkProfileCard),
+    );
+    expect(card.profile.studentId, DemoAccounts.identity(2).studentId);
+    expect(card.profile.name, DemoAccounts.identity(2).studentName);
+  });
+
+  testWidgets('查看工作日程只清除对应账号和分组的未读', (t) async {
+    final data = LocalWorkbenchData(1);
+    final other = LocalWorkbenchData(2);
+    final original = await data.unreadCount();
+    final group = (await data.notificationGroups()).singleWhere(
+      (g) => g.title == '工作日程',
+    );
+    expect(group.unreadCount, greaterThan(0));
+    await mount(t, workbench('学工通知'));
+    await tap(t, find.text(group.title));
+    expect(find.text(group.latest), findsOneWidget);
+    expect(await data.unreadCount(), original - group.unreadCount);
+    expect(await other.unreadCount(), original);
+    final groups = await data.notificationGroups();
+    expect(
+      groups.singleWhere((g) => g.modular == group.modular).unreadCount,
+      0,
+    );
+    await tap(t, find.text(group.latest));
+    expect(
+      find.byWidgetPredicate(
+        (w) => w is SelectableText && w.data == group.latest,
+      ),
+      findsOneWidget,
+    );
+  });
+
+  test('学工个人记录及荣誉归属当前账号', () async {
+    final a = LocalWorkbenchData(1);
+    final b = LocalWorkbenchData(2);
+    expect((await a.loadGeneric(name: '我的处分')).records, isEmpty);
+    expect((await b.loadGeneric(name: '我的处分')).records.single['状态'], '已解除');
+    for (final data in [a, b]) {
+      final honors = await data.loadGeneric(name: '我的荣誉');
+      expect(honors.records.map((row) => row['荣誉名称']), ['三好学生', '优秀学生干部']);
+      expect(
+        honors.records.map((row) => row['姓名']),
+        everyElement(data.snapshot.studentProfile!.name),
+      );
     }
-  });
-  testWidgets('quick leave saves template and opens history', (t) async {
-    await mount(t, '快速请假', width: 320);
-    await hit(t, '保存请假单');
-    expect(find.text('请填写请假事由'), findsOneWidget);
-    await hit(t, '回家探亲');
-    await hit(t, '保存模板');
-    expect(find.text('请假模板 3'), findsOneWidget);
-    await hit(t, '保存请假单');
-    expect(find.text('请假单已保存'), findsOneWidget);
-    await back(t);
-    await hit(t, '请假记录');
-    await hit(t, '事假 · 草稿');
-    expect(find.text('晴岚市'), findsWidgets);
-  });
-  testWidgets('electricity and calendar selection', (t) async {
-    await mount(t, '智慧电表', width: 320, scale: 2);
-    await hit(t, '充值记录');
-    await hit(t, '充值试算');
-    await hit(t, '100 元');
-    expect(find.text('137.26 元'), findsOneWidget);
-    await mount(t, '校历', width: 1200);
-    await hit(t, '第二学期');
-    await hit(t, '大学生艺术节');
-    expect(find.textContaining('第 11 周'), findsWidgets);
   });
 }

@@ -12,6 +12,29 @@ dependencies:
   flutter_localizations:
     sdk: flutter
   cupertino_icons: ^1.0.8
+  fluent_ui: 4.16.1
+  flutter_svg: ^2.2.0
+  vector_graphics: ^1.2.3
+  archive: ^4.0.9
+  xml: ^7.0.1
+  extended_image: 10.1.0
+  flutter_markdown_plus: ^1.0.12
+  flutter_math_fork: ^0.7.4
+  flutter_widget_from_html_core: ^0.17.4
+  gal: ^2.3.3
+  html: ^0.15.6
+  image: ^4.9.2
+  image_picker: ^1.1.2
+  pasteboard: 0.5.0
+  pdf: ^3.11.3
+  printing: ^5.15.0
+  url_launcher: ^6.3.2
+  window_manager: ^0.5.2
+  liquid_glass_widgets:
+    path: packages/liquid_glass_widgets
+  tdesign_flutter:
+    path: packages/tdesign_flutter
+  pointycastle: ^4.0.0
   crypto: ^3.0.7
   ffi: ^2.2.0
   file_selector: ^1.1.0
@@ -31,3 +54,28 @@ flutter:
   uses-material-design: true
   assets:
     - assets/huazhu.png
+    - assets/icons/
+    - path: assets/fonts/SourceHanSansCN-Regular.otf
+      platforms: [android, windows, macos, linux, web]
+    - path: assets/fonts/SourceHanSansCN-Medium.otf
+      platforms: [android, windows, macos, linux, web]
+    - path: assets/fonts/SourceHanSansCN-Bold.otf
+      platforms: [android, windows, macos, linux, web]
+    - path: assets/fonts/SourceHanSansCN-Heavy.otf
+      platforms: [android, windows, macos, linux, web]
+
+  fonts:
+    - family: LXGWWenKai
+      fonts:
+        - asset: assets/fonts/LXGWWenKai-Regular.ttf
+          weight: 400
+    - family: NotoSansSCPdf
+      fonts:
+        - asset: assets/fonts/NotoSansSC-Regular.ttf
+        - asset: assets/fonts/NotoSansSC-Bold.ttf
+          weight: 700
+    - family: NotoSansSC
+      fonts:
+        - asset: assets/fonts/NotoSansSC-Regular.ttf
+        - asset: assets/fonts/NotoSansSC-Bold.ttf
+          weight: 700

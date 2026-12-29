@@ -11,7 +11,7 @@ flutter pub get
 flutter run
 ```
 
-在日历里切换日期，打开「今日笺」写一篇日记。回到工作台可以查找服务、浏览通知和收藏入口。在「教务」里试试课表、成绩和绩点规划。窄屏使用底部导航，桌面宽屏可以从侧栏切换页面。
+在日历里切换日期，打开「今日笺」写一篇日记。回到工作台可以查找服务、浏览通知和收藏入口。在「教务」里试试课表、成绩和绩点规划。手机使用底部导航，Windows 版可以从侧栏切换页面。
 
 | 构建目标 | 开发环境 | 命令 |
 | --- | --- | --- |
@@ -29,11 +29,13 @@ flutter run
 
 | 模块 | 代码入口 |
 | --- | --- |
-| 窗口布局、导航与外观 | [main.dart](lib/main.dart) · [settings.dart](lib/settings.dart) |
-| 日历和日记 | [calendar.dart](lib/calendar.dart) · [数据模型](lib/features/calendar/) |
-| 工作台与通知 | [services.dart](lib/services.dart) |
-| 课程与教务 | [academics.dart](lib/academics.dart) · [教务模型](lib/features/arrangement/) |
-| 通讯与助手 | [communication.dart](lib/communication.dart) |
+| 主题和导航 | [启动与主题](lib/main.dart) · [应用导航](lib/app/app_shell.dart) · [共用控件](lib/widgets/) |
+| 日历和日记 | [本地日历](lib/features/calendar/local_calendar.dart) · [日记存储](lib/features/calendar/diary_storage.dart) |
+| 工作台与通知 | [工作台](lib/features/workbench/local_workbench.dart) · [物理实验](lib/features/physics/local_physics.dart) |
+| 课程与教务 | [教务入口](lib/features/arrangement/local_arrangement.dart) · [教务页面](lib/features/arrangement/) |
+| 通讯与助手 | [消息与联系人](lib/features/workbench/local_communication.dart) · [助手](lib/features/ai/local_chat.dart) |
+| 设置 | [设置入口](lib/features/settings/local_settings.dart) · [界面字体](lib/theme/display_font.dart) |
+| 示例数据 | [本地账号与数据](lib/data/demo_accounts.dart) |
 
 ## 华助浏览器
 

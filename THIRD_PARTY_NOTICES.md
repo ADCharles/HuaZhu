@@ -1,19 +1,27 @@
 # 来源与许可
 
-华助的应用图标、页面、日历与教务模型、主题及请求传输代码来自华助工程。宿主工程从 Flutter 模板生成。下列源码和资源保留各自的版权及许可声明。
+华助的应用图标、页面、日历与教务模型及主题来自华助工程。各平台宿主工程基于 [Flutter](https://github.com/flutter/flutter) 模板生成，沿用 [Flutter 许可](licenses/Flutter.txt)。
 
-| 组件 | 使用范围 | 许可全文 |
+## 图标与字体
+
+| 来源 | 资源与署名 | 许可 |
 | --- | --- | --- |
-| [Flutter](https://github.com/flutter/flutter) | Android、iOS、Windows 工程模板、框架及本地化 | [Flutter LICENSE](licenses/Flutter.txt) |
-| [Cupertino Icons](https://pub.dev/packages/cupertino_icons) | 界面图标 | [Cupertino Icons LICENSE](licenses/cupertino_icons.txt) |
-| [http](https://pub.dev/packages/http) | 请求封装与模拟测试 | [http LICENSE](licenses/http.txt) |
-| [markdown](https://pub.dev/packages/markdown) | 文本解析 | [markdown LICENSE](licenses/markdown.txt) |
-| [shared_preferences](https://pub.dev/packages/shared_preferences) | 本地偏好及日记 | [shared_preferences LICENSE](licenses/shared_preferences.txt) |
-| [file_selector](https://pub.dev/packages/file_selector) | 系统文件选择器 | [file_selector LICENSE](licenses/file_selector.txt) |
-| [path](https://pub.dev/packages/path) | 本地文件路径 | [path LICENSE](licenses/path.txt) |
-| [path_provider](https://pub.dev/packages/path_provider) | 字体保存目录 | [path_provider LICENSE](licenses/path_provider.txt) |
-| [crypto](https://pub.dev/packages/crypto) | 字体文件完整性校验 | [crypto LICENSE](licenses/crypto.txt) |
-| [ffi](https://pub.dev/packages/ffi) | Windows 接口绑定 | [ffi LICENSE](licenses/ffi.txt) |
-| [win32](https://pub.dev/packages/win32) | Windows 已安装字体枚举 | [win32 LICENSE](licenses/win32.txt) |
+| [Fluent System Icons](https://github.com/microsoft/fluentui-system-icons) | 桌面导航图标 · Microsoft | [MIT](licenses/Fluent-System-Icons-MIT.txt) |
+| [Lucide](https://lucide.dev) 与 [Feather](https://feathericons.com/) | 导航、对话与工作台图标 · Lucide Contributors、Cole Bemis | [ISC](licenses/Lucide-Icons-ISC.txt) · [ISC 与 MIT](licenses/Lucide-ISC.txt) |
+| [Phosphor](https://github.com/phosphor-icons/core) | `ai_phosphor_*.svg` · Phosphor Icons | [MIT](licenses/Phosphor-MIT.txt) |
+| [Cupertino Icons](https://pub.dev/packages/cupertino_icons) | 界面图标 · Vladimir Kharlampidi | [MIT](licenses/cupertino_icons.txt) |
+| [Material Icons](https://developers.google.com/fonts/docs/material_icons) | Flutter SDK 图标字体 · Google | [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0) · [SDK 随附声明](licenses/Font-Notices.txt) |
+| [Fluent UI](https://pub.dev/packages/fluent_ui) | Fabric MDL2 Assets、Segoe Fluent Icons · Microsoft | [字体条款](licenses/Font-Notices.txt) · [组件许可](licenses/fluent_ui.txt) |
+| [思源黑体](https://github.com/adobe-fonts/source-han-sans) | Source Han Sans CN，四种字重 · Adobe | [OFL 1.1](licenses/SourceHanSansCN-OFL.txt) |
+| [Noto Sans SC](https://fonts.google.com/noto/specimen/Noto+Sans+SC) | Regular、Bold · Adobe | [OFL 1.1](licenses/NotoSansSC-OFL.txt) |
+| [霞鹜文楷](https://github.com/lxgw/LxgwWenKai) | Regular · LXGW、Klee Project Authors | [OFL 1.1 及附加许可](licenses/LXGWWenKai-OFL.txt) |
+| [KaTeX](https://github.com/KaTeX/KaTeX) | 数学字体 · Design Science、Khan Academy | [字体署名与保留名称](licenses/Font-Notices.txt) · [OFL 1.1](licenses/NotoSansSC-OFL.txt) |
 
-依赖的精确版本可在 [pubspec.lock](pubspec.lock) 中查看。Flutter 构建时会汇总各个依赖携带的许可。运行应用后可在「设置 → 关于 → 第三方许可」查看。
+## 本地组件
+
+- [liquid_glass_widgets 1.30.0](packages/liquid_glass_widgets/SOURCES.md) 包含 Liquidum 动画和 AndroidLiquidGlass 着色器的改编，详见[版权与许可](packages/liquid_glass_widgets/NOTICES)。
+- [TDesign Flutter 0.2.7](packages/tdesign_flutter/SOURCES.md) 包含腾讯 TDesign 组件、TDesign Icons 和 TCloudNumberVF 字体，详见[版权与许可](packages/tdesign_flutter/NOTICES)。
+
+## 依赖
+
+[依赖许可汇总](licenses/Dependencies.txt) 按相同的版权和许可正文合并列出 [pubspec.lock](pubspec.lock) 中的包。Flutter 构建时汇集各包声明及 SDK 随附的引擎许可。

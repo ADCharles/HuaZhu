@@ -1,0 +1,796 @@
+import 'dart:typed_data';
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:huazhu/widgets/ecjtu_scrollbar.dart';
+import 'smart_work_widgets.dart';
+import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart';
+import 'package:html/dom.dart' as dom;
+import 'package:html/parser.dart' as html_parser;
+import '../../theme/ecjtu_theme.dart';
+import '../../widgets/ecjtu_text_context_menu.dart';
+import '../../widgets/ecjtu_image_gallery.dart';
+
+class NoticeBody extends StatefulWidget {
+  const NoticeBody({super.key, required this.content, this.onTapUrl});
+  final String content;
+  final Future<bool> Function(String)? onTapUrl;
+
+  @override
+  State<NoticeBody> createState() => _NoticeBodyState();
+}
+
+class _NoticeBodyState extends State<NoticeBody> {
+  String get content => widget.content;
+  Future<bool> Function(String)? get onTapUrl => widget.onTapUrl;
+  (String, bool, Color, Color, Color)? _cacheKey;
+  dom.DocumentFragment? _fragment;
+  String _html = '';
+  Object? _bodyKey;
+  Widget? _body;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final compact = constraints.maxWidth < 760;
+      final cacheKey = (
+        content,
+        compact,
+        EcjtuColors.textFor(context),
+        EcjtuColors.surfaceFor(context),
+        EcjtuColors.borderFor(context),
+      );
+      if (_cacheKey != cacheKey) {
+        final parsed = html_parser.parseFragment(content);
+        for (final element in parsed.querySelectorAll(
+          'iframe,video,audio,source,object,embed,script,link,base,svg',
+        )) {
+          element.remove();
+        }
+        _applyAuthorStyles(parsed);
+        for (final element in parsed.querySelectorAll('*')) {
+          element.attributes.remove('srcset');
+          element.attributes.remove('poster');
+          if (element.localName != 'img' ||
+              !(element.attributes['src'] ?? '').startsWith('data:image/')) {
+            element.attributes.remove('src');
+          }
+          if ((element.attributes['style'] ?? '').toLowerCase().contains(
+            'url(',
+          )) {
+            element.attributes.remove('style');
+          }
+        }
+        _adaptRightAlignedFooters(parsed);
+        _normalize(parsed);
+        _adaptStyles(parsed, context, compact: compact);
+        _fragment = parsed;
+        _html = parsed.outerHtml;
+        _cacheKey = cacheKey;
+      }
+      final bodyKey = (
+        cacheKey,
+        onTapUrl,
+        Theme.of(context).textTheme.bodyMedium,
+        EcjtuMetrics.fontSmallFor(MediaQuery.sizeOf(context)),
+      );
+      if (_bodyKey == bodyKey && _body != null) return _body!;
+      _bodyKey = bodyKey;
+      final fragment = _fragment!;
+      Widget? imageBuilder(dom.Element element) => _buildImage(
+        element,
+        onOpen: (bytes, tag) =>
+            _openImages(context, fragment, element, bytes, tag),
+      );
+      final html = _html;
+      if (html.trim().isEmpty) return _body = const Text('暂无正文');
+      return _body = SelectionArea(
+        contextMenuBuilder: buildEcjtuPlatformSelectionContextMenu,
+        child: HtmlWidget(
+          html,
+          // Reuse the built document across input/viewport updates. Large HTML
+          // keeps the package's isolate parser rather than blocking the UI.
+          enableCaching: true,
+          onLoadingBuilder: (_, _, _) =>
+              const SmartWorkLoading(message: '正在读取通知详情'),
+          textStyle: Theme.of(context).textTheme.bodyMedium!.copyWith(
+            color: EcjtuColors.textFor(context),
+            fontSize: compact
+                ? (EcjtuMetrics.fontSmallFor(MediaQuery.sizeOf(context)) * .85)
+                      .clamp(14.0, 22.0)
+                : EcjtuMetrics.fontSmallFor(MediaQuery.sizeOf(context)),
+            height: 1.75,
+          ),
+          customWidgetBuilder: (element) {
+            if (element.localName == 'table') {
+              return _NoticeTable(
+                onTapUrl: onTapUrl,
+                html: element.outerHtml,
+                imageBuilder: imageBuilder,
+                textStyle: Theme.of(context).textTheme.bodyMedium!.copyWith(
+                  color: EcjtuColors.textFor(context),
+                  fontSize: compact
+                      ? (EcjtuMetrics.fontSmallFor(MediaQuery.sizeOf(context)) *
+                                .85)
+                            .clamp(14.0, 22.0)
+                      : EcjtuMetrics.fontSmallFor(MediaQuery.sizeOf(context)),
+                  height: 1.5,
+                ),
+              );
+            }
+            return imageBuilder(element);
+          },
+          onTapUrl: onTapUrl ?? (_) => true,
+        ),
+      );
+    },
+  );
+
+  void _adaptRightAlignedFooters(dom.DocumentFragment fragment) {
+    final blocks = fragment.querySelectorAll('p,div,section').where((element) {
+      for (
+        var parent = element.parent;
+        parent != null;
+        parent = parent.parent
+      ) {
+        if (const {
+          'table',
+          'td',
+          'th',
+          'pre',
+          'code',
+          'li',
+        }.contains(parent.localName)) {
+          return false;
+        }
+      }
+      if (element.children.isNotEmpty &&
+          element.querySelector('p,div,section,table,img,pre,code') != null) {
+        return false;
+      }
+      return element.text.trim().isNotEmpty;
+    }).toList();
+    for (var index = 0; index < blocks.length; index++) {
+      final element = blocks[index];
+      final style = element.attributes['style'] ?? '';
+      final explicit = RegExp(
+        r'text-align\s*:\s*(right|end)\b',
+        caseSensitive: false,
+      ).hasMatch(style);
+      if (!explicit && index < blocks.length - 4) continue;
+      final text = element.text;
+      final plain = text.replaceAll(RegExp(r'[\s\u00a0\u3000]+'), '');
+      final padded = RegExp(
+        r'^(?:[ \t\u00a0]{4,}|[\u3000]{2,})',
+      ).hasMatch(text);
+      final shifted =
+          !explicit &&
+          !padded &&
+          RegExp(
+                r'(?:text-indent|padding-left|margin-left)\s*:\s*([\d.]+)(px|pt|em|rem)',
+              )
+              .allMatches(
+                [
+                  style,
+                  ...element
+                      .querySelectorAll('[style]')
+                      .map((child) => child.attributes['style']!),
+                ].join(';'),
+              )
+              .any((match) {
+                final amount = double.tryParse(match[1]!) ?? 0;
+                return amount >=
+                    (match[2] == 'px' || match[2] == 'pt' ? 80 : 4);
+              });
+      final date = RegExp(
+        r'^20\d{2}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日$',
+      ).hasMatch(plain);
+      final organization =
+          plain.length <= 32 &&
+          !RegExp(r'[，。；：:！？,.!?]').hasMatch(plain) &&
+          RegExp(r'(中心|办公室|委员会|学院|大学|教务处|研究院|集团)$').hasMatch(plain);
+      if (!explicit && !((padded || shifted) && (date || organization))) {
+        continue;
+      }
+      final texts = <dom.Text>[];
+      void collect(dom.Node node) {
+        for (final child in node.nodes) {
+          if (child is dom.Text) {
+            texts.add(child);
+          } else {
+            collect(child);
+          }
+        }
+      }
+
+      collect(element);
+      for (final node in texts) {
+        node.data = node.data.replaceFirst(RegExp(r'^[\s\u00a0\u3000]+'), '');
+        if (node.data.isNotEmpty) break;
+      }
+      for (final node in texts.reversed) {
+        node.data = node.data.replaceFirst(RegExp(r'[\s\u00a0\u3000]+$'), '');
+        if (node.data.isNotEmpty) break;
+      }
+      if (date) {
+        for (final node in texts) {
+          node.data = node.data.replaceAll(RegExp(r'[\s\u00a0\u3000]+'), '');
+        }
+        for (final br in element.querySelectorAll('br')) {
+          br.remove();
+        }
+      }
+      element.attributes['style'] =
+          '$style;text-align:right;width:100%;text-indent:0;margin-left:0;margin-right:0;padding-left:0;padding-right:0';
+      for (final child in element.querySelectorAll('*')) {
+        final inherited = child.attributes['style'] ?? '';
+        child.attributes['style'] =
+            '$inherited;text-indent:0;margin-left:0;margin-right:0;padding-left:0;padding-right:0';
+      }
+    }
+  }
+
+  void _adaptStyles(
+    dom.DocumentFragment fragment,
+    BuildContext context, {
+    required bool compact,
+  }) {
+    String css(Color color) =>
+        '#${(color.toARGB32() & 0xffffff).toRadixString(16).padLeft(6, '0')}';
+    bool neutral(String raw) {
+      var value = raw.toLowerCase().replaceAll('!important', '').trim();
+      if (const {
+        'black',
+        'white',
+        'gray',
+        'grey',
+        'silver',
+        'windowtext',
+        'window',
+        '#101a2c',
+        '#111c2e',
+      }.contains(value)) {
+        return true;
+      }
+      int? r, g, b;
+      if (value.startsWith('#')) {
+        value = value.substring(1);
+        if (value.length == 3) {
+          value = value.split('').map((v) => '$v$v').join();
+        }
+        if (value.length != 6) return false;
+        r = int.tryParse(value.substring(0, 2), radix: 16);
+        g = int.tryParse(value.substring(2, 4), radix: 16);
+        b = int.tryParse(value.substring(4, 6), radix: 16);
+      } else {
+        final m = RegExp(
+          r'^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)',
+        ).firstMatch(value);
+        if (m != null) {
+          r = int.parse(m[1]!);
+          g = int.parse(m[2]!);
+          b = int.parse(m[3]!);
+        }
+      }
+      if (r == null || g == null || b == null) return false;
+      final channels = [r, g, b]..sort();
+      return channels.last - channels.first <= 18;
+    }
+
+    final textColor = css(EcjtuColors.textFor(context));
+    final borderColor = css(EcjtuColors.borderFor(context));
+    final colors = RegExp(
+      r'(^|;)\s*(color|background(?:-color)?|border(?:-(?:top|right|bottom|left))?-color)\s*:\s*([^;]+)',
+      caseSensitive: false,
+    );
+    final dimensions = RegExp(
+      r'(font-size|line-height|width|min-width|padding(?:-left|-right)?)\s*:\s*([\d.]+)\s*(px|pt)',
+      caseSensitive: false,
+    );
+    for (final element in fragment.querySelectorAll('*')) {
+      final color = element.attributes['color'];
+      if (color != null && neutral(color)) {
+        element.attributes['color'] = textColor;
+      }
+      if (compact && const {'td', 'th', 'col'}.contains(element.localName)) {
+        final width = double.tryParse(element.attributes['width'] ?? '');
+        if (width != null) element.attributes['width'] = '${width * .85}';
+      }
+      var style = element.attributes['style'];
+      if (style == null) continue;
+      style = style.replaceAllMapped(colors, (m) {
+        if (!neutral(m[3]!)) return m[0]!;
+        final property = m[2]!.toLowerCase();
+        final value = property.startsWith('background')
+            ? 'transparent'
+            : property == 'color'
+            ? textColor
+            : borderColor;
+        return '${m[1]}${m[2]}:$value';
+      });
+      if (compact) {
+        style = style.replaceAllMapped(dimensions, (match) {
+          final pixels =
+              double.parse(match[2]!) *
+              (match[3]!.toLowerCase() == 'pt' ? 4 / 3 : 1);
+          final property = match[1]!.toLowerCase();
+          final scaled = property == 'font-size'
+              ? (pixels * .85).clamp(14.0, 22.0)
+              : pixels * .85;
+          return '$property:${scaled}px';
+        });
+      }
+      element.attributes['style'] = style;
+    }
+  }
+
+  Widget? _buildImage(
+    dom.Element element, {
+    required Future<void> Function(Uint8List, Object) onOpen,
+  }) {
+    if (element.localName != 'img') return null;
+    final raw =
+        element.attributes['src'] ??
+        element.attributes['data-src'] ??
+        element.attributes['data-original'] ??
+        '';
+    if (raw.startsWith('data:image/')) {
+      try {
+        return _NoticeImage(
+          bytes: UriData.parse(raw).contentAsBytes(),
+          onOpen: onOpen,
+        );
+      } catch (_) {
+        return const SizedBox.shrink();
+      }
+    }
+    return const SizedBox.shrink();
+  }
+
+  Future<void> _openImages(
+    BuildContext context,
+    dom.DocumentFragment fragment,
+    dom.Element selected,
+    Uint8List bytes,
+    Object tag,
+  ) async {
+    String source(dom.Element element) =>
+        element.attributes['src'] ??
+        element.attributes['data-src'] ??
+        element.attributes['data-original'] ??
+        '';
+    final selectedSource = source(selected);
+    final images = <GalleryImage>[];
+    var initialIndex = 0;
+    final seen = <String>{};
+    for (final element in fragment.querySelectorAll('img')) {
+      final raw = source(element);
+      if (raw.isEmpty || !seen.add(raw)) continue;
+      if (raw == selectedSource) {
+        initialIndex = images.length;
+        images.add(GalleryImage(bytes: bytes, heroTag: tag));
+      } else if (raw.startsWith('data:image/')) {
+        images.add(
+          GalleryImage(
+            loadBytes: () async => UriData.parse(raw).contentAsBytes(),
+          ),
+        );
+      }
+    }
+    if (context.mounted) {
+      await openImageGallery(context, images, initialIndex: initialIndex);
+    }
+  }
+
+  void _applyAuthorStyles(dom.DocumentFragment fragment) {
+    final rules =
+        <
+          ({String selector, String declarations, int specificity, int order})
+        >[];
+    var order = 0;
+    for (final sheet in fragment.querySelectorAll('style')) {
+      final css = sheet.text.replaceAll(RegExp(r'/\*[\s\S]*?\*/'), '');
+      for (final rule in RegExp(r'([^{}]+)\{([^{}]*)\}').allMatches(css)) {
+        for (final selector in rule.group(1)!.split(',')) {
+          final value = selector.trim();
+          if (value.isEmpty || value.startsWith('@')) continue;
+          rules.add((
+            selector: value,
+            declarations: rule.group(2)!,
+            specificity:
+                RegExp(r'#[\w-]+').allMatches(value).length * 100 +
+                RegExp(
+                      r'\.[\w-]+|\[[^\]]+\]|:[\w-]+',
+                    ).allMatches(value).length *
+                    10 +
+                RegExp(r'(^|\s|[>+~])\w+').allMatches(value).length,
+            order: order++,
+          ));
+        }
+      }
+    }
+    rules.sort(
+      (a, b) => a.specificity == b.specificity
+          ? a.order.compareTo(b.order)
+          : a.specificity.compareTo(b.specificity),
+    );
+    final authored = <dom.Element, List<String>>{};
+    for (final rule in rules) {
+      try {
+        for (final element in fragment.querySelectorAll(rule.selector)) {
+          authored.putIfAbsent(element, () => []).add(rule.declarations);
+        }
+      } on FormatException {
+        continue;
+      }
+    }
+    for (final entry in authored.entries) {
+      entry.key.attributes['style'] = [
+        ...entry.value,
+        entry.key.attributes['style'] ?? '',
+      ].join(';');
+    }
+  }
+
+  // Office/editor dimensions apply to the source page rather than to the
+  // displayed bitmap. Block images must use their decoded aspect ratio.
+  ({bool image, bool tableOrRule, bool text}) _normalize(
+    dom.Node node, {
+    bool inTable = false,
+  }) {
+    // Fold descendant flags into the existing post-order pass. Each DOM
+    // querySelector call would parse a selector and scan the subtree again.
+    var image = false;
+    var tableOrRule = false;
+    var text = false;
+    for (final child in node.nodes.toList()) {
+      if (child is dom.Text) {
+        text = text || child.data.trim().isNotEmpty;
+        continue;
+      }
+      if (child is! dom.Element) continue;
+      final tag = child.localName;
+      if (const {
+        'script',
+        'style',
+        'iframe',
+        'object',
+        'embed',
+        'form',
+        'input',
+        'button',
+        'video',
+        'audio',
+        'meta',
+        'link',
+      }.contains(tag)) {
+        child.remove();
+        continue;
+      }
+      final contents = _normalize(child, inTable: inTable || tag == 'table');
+      final styles = <String, String>{};
+      for (final declaration in (child.attributes['style'] ?? '').split(';')) {
+        final colon = declaration.indexOf(':');
+        if (colon > 0) {
+          styles[declaration.substring(0, colon).trim().toLowerCase()] =
+              declaration.substring(colon + 1).trim();
+        }
+      }
+      final background = child.attributes.remove('bgcolor');
+      if (background != null) {
+        styles.putIfAbsent('background-color', () => background);
+      }
+      child.attributes.remove('background');
+      styles.remove('background-image');
+      final cell = const {'td', 'th', 'col', 'colgroup'}.contains(tag);
+      if (inTable || tag == 'table') {
+        child.attributes.remove('height');
+        for (final key in [
+          'height',
+          'min-height',
+          'max-height',
+          'mso-height-source',
+          'mso-line-height-rule',
+        ]) {
+          styles.remove(key);
+        }
+        styles.remove('line-height');
+        if (!cell) {
+          styles['margin-left'] = '0';
+          styles['margin-right'] = '0';
+          styles['padding-left'] = '0';
+          styles['padding-right'] = '0';
+          styles['text-indent'] = '0';
+        }
+      }
+      if (tag == 'table') {
+        child.attributes.remove('width');
+        for (final key in ['width', 'min-width', 'max-width']) {
+          styles.remove(key);
+        }
+      }
+      final alignment = (styles['text-align'] ?? child.attributes['align'])
+          ?.toLowerCase()
+          .replaceAll('!important', '')
+          .trim();
+      if (cell) {
+        if (tag == 'td' || tag == 'th') {
+          styles.putIfAbsent('padding-left', () => '8px');
+          styles.putIfAbsent('padding-right', () => '8px');
+          styles.putIfAbsent('padding-top', () => '4px');
+          styles.putIfAbsent('padding-bottom', () => '4px');
+        }
+        child.attributes.remove('width');
+        for (final key in ['width', 'min-width', 'max-width']) {
+          // HtmlTable assigns the column first; CssSizing would apply a cell
+          // percentage a second time to the text subtree inside that column.
+          styles.remove(key);
+        }
+      }
+      if (const {'span', 'font'}.contains(tag)) {
+        for (final key in ['width', 'min-width', 'max-width']) {
+          styles.remove(key);
+        }
+        if (styles['display'] == 'inline-block') styles.remove('display');
+      }
+      if (inTable && !cell) {
+        // Editor paragraph widths must not constrain text inside an expanded cell.
+        child.attributes.remove('width');
+        for (final key in ['width', 'min-width', 'max-width']) {
+          styles.remove(key);
+        }
+      }
+      if (!inTable && const {'p', 'div', 'section'}.contains(tag)) {
+        child.attributes.remove('width');
+        for (final key in ['width', 'min-width', 'max-width']) {
+          styles.remove(key);
+        }
+        styles['width'] = '100%';
+      }
+      if (alignment == 'right' || alignment == 'end') {
+        styles['text-align'] = alignment!;
+        styles['text-indent'] = '0';
+        styles['margin-left'] = '0';
+        styles['margin-right'] = '0';
+        styles['padding-left'] = '0';
+        styles['padding-right'] = '0';
+      }
+      final imageOnly = contents.image && !contents.text;
+      if (tag == 'img' || imageOnly) {
+        if (imageOnly) {
+          for (final br in child.querySelectorAll('br')) {
+            br.remove();
+          }
+        }
+        for (final key in [
+          'height',
+          'min-height',
+          'max-height',
+          'width',
+          'min-width',
+          'max-width',
+        ]) {
+          styles.remove(key);
+        }
+        child.attributes.remove('height');
+        child.attributes.remove('width');
+        if (tag == 'img') {
+          child.attributes.remove('width');
+          styles.addAll({
+            'display': 'block',
+            'max-width': '100%',
+            'height': 'auto',
+          });
+        }
+      }
+      if (styles.containsKey('font-family')) {
+        styles['font-family'] = _fontFamilies(styles['font-family']!);
+      }
+      if (child.attributes.containsKey('face')) {
+        child.attributes['face'] = _fontFamilies(child.attributes['face']!);
+      }
+      if (styles.isNotEmpty) {
+        child.attributes['style'] = styles.entries
+            .map((e) => '${e.key}:${e.value}')
+            .join(';');
+      } else {
+        child.attributes.remove('style');
+      }
+      if (const {'p', 'div', 'span', 'section'}.contains(tag) &&
+          !contents.image &&
+          !contents.tableOrRule &&
+          !contents.text) {
+        child.remove();
+        continue;
+      }
+      image = image || tag == 'img' || contents.image;
+      tableOrRule =
+          tableOrRule || tag == 'table' || tag == 'hr' || contents.tableOrRule;
+      text = text || contents.text;
+    }
+    return (image: image, tableOrRule: tableOrRule, text: text);
+  }
+
+  String _fontFamilies(String value) => value
+      .split(',')
+      .map((family) {
+        final name = family.trim().replaceAll(RegExp('["\']'), '');
+        final windows = const {
+          '仿宋': 'FangSong',
+          '仿宋_GB2312': 'FangSong_GB2312,FangSong',
+          '宋体': 'SimSun',
+          '新宋体': 'NSimSun',
+          '楷体': 'KaiTi',
+          '楷体_GB2312': 'KaiTi_GB2312,KaiTi',
+          '黑体': 'SimHei',
+          '微软雅黑': 'Microsoft YaHei',
+        };
+        if (Platform.isAndroid) {
+          if ({'楷体', '楷体_GB2312', 'KaiTi', 'KaiTi_GB2312'}.contains(name)) {
+            return 'LXGWWenKai';
+          }
+          if ({
+            '仿宋',
+            '仿宋_GB2312',
+            'FangSong',
+            'FangSong_GB2312',
+            '宋体',
+            '新宋体',
+            'SimSun',
+            'NSimSun',
+          }.contains(name)) {
+            return '${windows[name] ?? name},serif';
+          }
+        }
+        return windows[name] ?? name;
+      })
+      .join(',');
+}
+
+class _NoticeImage extends StatefulWidget {
+  const _NoticeImage({required this.bytes, required this.onOpen});
+  final Uint8List bytes;
+  final Future<void> Function(Uint8List, Object) onOpen;
+  @override
+  State<_NoticeImage> createState() => _NoticeImageState();
+}
+
+class _NoticeImageState extends State<_NoticeImage> {
+  final _tag = Object();
+  bool _viewing = false;
+  Future<void> _open(Uint8List bytes) async {
+    if (_viewing) return;
+    if (Platform.isAndroid || Platform.isIOS) setState(() => _viewing = true);
+    try {
+      await widget.onOpen(bytes, _tag);
+    } finally {
+      if (mounted && _viewing) setState(() => _viewing = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Align(
+    alignment: Alignment.centerLeft,
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 960),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: MouseRegion(
+          cursor: SystemMouseCursors.zoomIn,
+          child: SelectionContainer.disabled(
+            child: GestureDetector(
+              onTap: () => _open(widget.bytes),
+              onSecondaryTapDown: (details) => showEcjtuImageMenu(
+                context,
+                details.globalPosition,
+                bytes: widget.bytes,
+              ),
+              child: Hero(
+                tag: _tag,
+                createRectTween: (a, b) => RectTween(begin: a, end: b),
+                flightShuttleBuilder: (_, _, _, _, _) =>
+                    Image.memory(widget.bytes, fit: BoxFit.contain),
+                child: Opacity(
+                  opacity: _viewing ? 0 : 1,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(6),
+                    child: Image.memory(
+                      widget.bytes,
+                      fit: BoxFit.contain,
+                      alignment: Alignment.topLeft,
+                      filterQuality: FilterQuality.medium,
+                      errorBuilder: (_, _, _) => const Text('图片读取失败'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+class _NoticeTable extends StatelessWidget {
+  const _NoticeTable({
+    required this.html,
+    required this.textStyle,
+    required this.imageBuilder,
+    this.onTapUrl,
+  });
+  final Widget? Function(dom.Element) imageBuilder;
+  final Future<bool> Function(String)? onTapUrl;
+  final String html;
+  final TextStyle textStyle;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) => HtmlWidget(
+      html,
+      rebuildTriggers: [constraints.maxWidth],
+      buildAsync: false,
+      onLoadingBuilder: (_, _, _) =>
+          const SmartWorkLoading(message: '正在读取通知详情'),
+      textStyle: textStyle,
+      customWidgetBuilder: imageBuilder,
+      onTapUrl: onTapUrl ?? (_) => true,
+      factoryBuilder: () => _NoticeTableFactory(),
+    ),
+  );
+}
+
+class _NoticeTableFactory extends WidgetFactory {
+  @override
+  Widget buildHorizontalScrollView(BuildTree tree, Widget child) =>
+      _NoticeTableScroll(child: child);
+}
+
+class _NoticeTableScroll extends StatefulWidget {
+  const _NoticeTableScroll({required this.child});
+  final Widget child;
+  @override
+  State<_NoticeTableScroll> createState() => _NoticeTableScrollState();
+}
+
+class _NoticeTableScrollState extends State<_NoticeTableScroll> {
+  final _controller = ScrollController();
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) => Builder(
+      builder: (context) {
+        final content = Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: SingleChildScrollView(
+            controller: _controller,
+            scrollDirection: Axis.horizontal,
+            // A nonzero minimum width makes HtmlTable skip intrinsic column sizing.
+            child: widget.child,
+          ),
+        );
+        final platform = Theme.of(context).platform;
+        if (platform == TargetPlatform.android ||
+            platform == TargetPlatform.iOS) {
+          return ScrollConfiguration(
+            behavior: ScrollConfiguration.of(
+              context,
+            ).copyWith(scrollbars: false),
+            child: content,
+          );
+        }
+        return EcjtuScrollbar(
+          controller: _controller,
+          thumbVisibility: true,
+          notificationPredicate: (notification) =>
+              notification.metrics.axis == Axis.horizontal,
+          child: content,
+        );
+      },
+    ),
+  );
+}

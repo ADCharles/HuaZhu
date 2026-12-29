@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="paper" x1="64" y1="3" x2="64" y2="125" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.53" stop-color="#fbfdff"/>
+      <stop offset="0.84" stop-color="#eaf4ff"/>
+      <stop offset="1" stop-color="#dceafe"/>
+    </linearGradient>
+    <linearGradient id="ink" x1="22" y1="23" x2="97" y2="95" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#344ed2"/>
+      <stop offset="0.48" stop-color="#176de0"/>
+      <stop offset="1" stop-color="#0b99dc"/>
+    </linearGradient>
+  </defs>
+  <g stroke="url(#ink)" stroke-width="8" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M24.25 47.5C38.25 34.5 45.25 33.5 37.25 52.5Q28.25 72.5 23.25 89.5M19.25 69.5Q42.25 64.5 66.25 54.5C80.25 48.5 104.25 40.5 106.25 46.5C108.25 53.5 80.25 70.5 71.25 83.5M68.25 35.5Q54.25 64.5 50.25 92.5"/>
+  </g>
+  <path id="sweep" fill="url(#ink)" d="M67.96 81.22C62.25 89.46 66.25 96 78.25 93C90.25 90 101.25 86.5 111.75 87.2C115.25 87.43 115.85 83.4 112.45 82.65C100.65 80.05 86.25 82.7 73.65 86.3L74.54 85.78Z"/>
+</svg>

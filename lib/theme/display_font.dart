@@ -209,7 +209,7 @@ class WindowDisplayFont {
     if (family == _requested) return;
     _requested = family;
     value = null;
-    if (family == null || family.isEmpty) return;
+    if (family == null || family == 'SourceHanSansCN') return;
     if (!family.startsWith(DisplayFonts._familyPrefix)) {
       value = DisplayFont(
         family: family,

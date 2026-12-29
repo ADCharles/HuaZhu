@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="14 30 182.5 69">
+  <defs>
+    <linearGradient id="paper" x1="64" y1="3" x2="64" y2="125" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.53" stop-color="#fbfdff"/>
+      <stop offset="0.84" stop-color="#eaf4ff"/>
+      <stop offset="1" stop-color="#dceafe"/>
+    </linearGradient>
+    <linearGradient id="ink" x1="22" y1="23" x2="97" y2="95" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#344ed2"/>
+      <stop offset="0.48" stop-color="#176de0"/>
+      <stop offset="1" stop-color="#0b99dc"/>
+    </linearGradient>
+  </defs>
+  <g stroke="url(#ink)" stroke-width="8" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M24.25 47.5C38.25 34.5 45.25 33.5 37.25 52.5Q28.25 72.5 23.25 89.5M19.25 69.5Q42.25 64.5 66.25 54.5C80.25 48.5 104.25 40.5 106.25 46.5C108.25 53.5 80.25 70.5 71.25 83.5M68.25 35.5Q54.25 64.5 50.25 92.5"/>
+  </g>
+  <path id="sweep" fill="url(#ink)" d="M67.96 81.22C62.25 89.46 66.25 96 78.25 93C90.25 90 101.25 86.5 111.75 87.2C115.25 87.43 115.85 83.4 112.45 82.65C100.65 80.05 86.25 82.7 73.65 86.3L74.54 85.78Z"/>
+  <g transform="translate(126 65) scale(2.25) translate(-75 -97)" id="edition" fill="none" stroke="#2076d8" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M75.6 99.1Q80.4 96.8 86.4 97.6M81.5 98.1Q79.5 102.1 78.1 107.7M83 105Q88.5 104.1 87.9 101.8C87.3 100.3 83.2 102.1 83.1 105.7C83 108.6 86.5 107.1 88.3 105.5M96.4 101.6C94.7 100.6 91.5 101.6 91.6 103.1C91.7 104.4 95.4 104 95.1 105.6C94.8 107.3 91.2 108 90.1 106.7M102.3 98Q100.1 102.1 99.3 105.7C98.8 108.6 102.3 106.9 104 104.9M97.8 102.4L104.7 101.3"/>
+  </g>
+</svg>

@@ -1,0 +1,140 @@
+enum RemoteFeature {
+  calendar('日历'),
+  diary('日记'),
+  customCalendar('自定义日历'),
+  academic('教务'),
+  schedule('课程表'),
+  exams('考试安排'),
+  retakes('补考安排'),
+  experiments('实验安排'),
+  scores('成绩查询'),
+  academicTools('教务工具'),
+  curriculum('培养方案'),
+  classrooms('空教室查询'),
+  credits('学分统计'),
+  smallClasses('小班序号查询'),
+  teacherSchedule('教师课表'),
+  teacherAssignments('教师授课情况'),
+  classSchedule('班级课表'),
+  studentWorkbook('学生手册'),
+  teachingEvaluation('快速评教'),
+  communications('通讯'),
+  mail('站内信'),
+  contacts('通讯录'),
+  chatMessages('聊天'),
+  sendMessages('发送消息'),
+  browser('浏览器'),
+  aiDesktop('电脑操作'),
+  aiActions('应用操作'),
+  aiData('数据查询'),
+  scorePlanning('绩点规划'),
+  scoreExport('成绩导出'),
+  smartWork('智慧学工'),
+  smartWorkInfo('学工信息'),
+  smartWorkServices('学工服务'),
+  smartWorkNotifications('学工通知'),
+  notices('通知'),
+  schoolCalendar('校历'),
+  physics('物理实验'),
+  mobileApplications('移动应用'),
+  campusApplications('交大应用'),
+  enhancements('增强插件'),
+  quickLeave('快速请假'),
+  counselorEvaluation('辅导员评价'),
+  mutualEvaluation('学生互评'),
+  electricity('电费充值'),
+  campusNetwork('校园网登录'),
+  onlineLearning('学习通网页版'),
+  noticePdf('导出 PDF'),
+  noticeAttachments('附件下载'),
+  noticePreview('通知预览'),
+  ai('AI 助手'),
+  aiChat('AI 对话'),
+  aiAgent('Agent'),
+  aiConnection('AI 连接'),
+  aiTools('AI 工具'),
+  aiBrowser('AI 网页操作'),
+  automaticUpdates('自动更新'),
+  aiAppImages('AI 读取应用图片');
+
+  const RemoteFeature(this.label);
+  final String label;
+}
+
+enum ServiceState {
+  info('提示'),
+  degraded('服务波动'),
+  maintenance('维护中'),
+  outage('暂不可用'),
+  recovered('已恢复');
+
+  const ServiceState(this.label);
+  final String label;
+  bool get blocking => this == maintenance || this == outage;
+}
+
+typedef ServiceNotice = ({ServiceState state, String message});
+
+const featureGroups = <RemoteFeature, Set<RemoteFeature>>{
+  RemoteFeature.ai: {RemoteFeature.aiChat, RemoteFeature.aiTools},
+  RemoteFeature.aiChat: {RemoteFeature.aiAgent},
+  RemoteFeature.aiTools: {
+    RemoteFeature.aiAgent,
+    RemoteFeature.aiConnection,
+    RemoteFeature.aiBrowser,
+    RemoteFeature.aiDesktop,
+    RemoteFeature.aiActions,
+    RemoteFeature.aiData,
+    RemoteFeature.aiAppImages,
+  },
+  RemoteFeature.calendar: {RemoteFeature.diary, RemoteFeature.customCalendar},
+  RemoteFeature.academic: {
+    RemoteFeature.schedule,
+    RemoteFeature.exams,
+    RemoteFeature.retakes,
+    RemoteFeature.experiments,
+    RemoteFeature.scores,
+    RemoteFeature.academicTools,
+  },
+  RemoteFeature.academicTools: {
+    RemoteFeature.curriculum,
+    RemoteFeature.classrooms,
+    RemoteFeature.credits,
+    RemoteFeature.smallClasses,
+    RemoteFeature.teacherSchedule,
+    RemoteFeature.teacherAssignments,
+    RemoteFeature.classSchedule,
+    RemoteFeature.studentWorkbook,
+    RemoteFeature.teachingEvaluation,
+  },
+  RemoteFeature.communications: {
+    RemoteFeature.mail,
+    RemoteFeature.contacts,
+    RemoteFeature.chatMessages,
+    RemoteFeature.sendMessages,
+  },
+  RemoteFeature.browser: {RemoteFeature.aiBrowser},
+  RemoteFeature.scores: {
+    RemoteFeature.scorePlanning,
+    RemoteFeature.scoreExport,
+  },
+  RemoteFeature.smartWork: {
+    RemoteFeature.smartWorkServices,
+    RemoteFeature.smartWorkInfo,
+    RemoteFeature.smartWorkNotifications,
+  },
+  RemoteFeature.enhancements: {
+    RemoteFeature.quickLeave,
+    RemoteFeature.teachingEvaluation,
+    RemoteFeature.counselorEvaluation,
+    RemoteFeature.mutualEvaluation,
+    RemoteFeature.electricity,
+    RemoteFeature.campusNetwork,
+    RemoteFeature.onlineLearning,
+  },
+  RemoteFeature.notices: {
+    RemoteFeature.noticePreview,
+    RemoteFeature.noticePdf,
+    RemoteFeature.noticeAttachments,
+  },
+};
