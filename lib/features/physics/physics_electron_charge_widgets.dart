@@ -643,8 +643,8 @@ class _DeflectionResultCard extends StatelessWidget {
               alignment: Alignment.centerLeft,
               child: OutlinedButton(
                 onPressed: () => onExport(result),
-                style: physicsSecondaryButtonStyle(context),
                 child: const Text('下载此图 PDF'),
+                style: physicsSecondaryButtonStyle(context),
               ),
             ),
           ],

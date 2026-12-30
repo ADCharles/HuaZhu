@@ -617,12 +617,10 @@ class EcjtuTheme {
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: WidgetStateColor.resolveWith((states) {
-          if (states.contains(WidgetState.disabled)) {
+          if (states.contains(WidgetState.disabled))
             return dark ? const Color(0xFF101B2A) : const Color(0xFFF2F4F7);
-          }
-          if (states.contains(WidgetState.focused)) {
+          if (states.contains(WidgetState.focused))
             return dark ? const Color(0xFF18283D) : Colors.white;
-          }
           return dark ? const Color(0xFF152235) : const Color(0xFFF8FAFC);
         }),
         hoverColor: primary.withValues(alpha: 0.035),

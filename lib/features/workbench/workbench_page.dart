@@ -45,13 +45,13 @@ class WorkbenchCatalog {
     WorkbenchEntry(
       destination: WorkbenchDestination.physics,
       title: '物理实验',
-      detail: '实验数据处理与计算',
+      detail: '实验平台与数据处理计算',
       icon: 'smart_work_physics.svg',
     ),
     WorkbenchEntry(
       destination: WorkbenchDestination.enhancements,
       title: '增强插件',
-      detail: '快速评教、请假填写等辅助功能',
+      detail: '学生互评、请假填写等辅助功能',
       icon: 'smart_work_enhance.svg',
     ),
   ];
@@ -60,7 +60,7 @@ class WorkbenchCatalog {
     WorkbenchEntry(
       destination: WorkbenchDestination.mobileApplications,
       title: '移动应用',
-      detail: '课表、成绩、校历与通知',
+      detail: '官方手机端特有的电表、门禁、邮箱等服务',
       icon: 'smart_work_mobile_phone.svg',
     ),
   ];

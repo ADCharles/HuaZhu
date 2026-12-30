@@ -105,8 +105,8 @@ class MillikanChartCard extends StatelessWidget {
             const SizedBox(height: 7),
             OutlinedButton(
               onPressed: onExport,
-              style: physicsSecondaryButtonStyle(context),
               child: const Text('下载此图 PDF'),
+              style: physicsSecondaryButtonStyle(context),
             ),
           ],
         ],

@@ -189,9 +189,8 @@ class EcjtuBackGestureRegistry extends ChangeNotifier {
     EcjtuBackGestureEntry? selected;
     for (final entry in _entries) {
       if ((selected == null || entry.depth >= selected.depth) &&
-          entry.driver.ownsBack) {
+          entry.driver.ownsBack)
         selected = entry;
-      }
     }
     return selected?.driver;
   }

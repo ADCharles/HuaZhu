@@ -370,6 +370,78 @@ final class IosTextMenuPresenter: NSObject, UIEditMenuInteractionDelegate {
   }
 }
 
+#if DEBUG || targetEnvironment(simulator)
+/// Isolated visual preview; never installed as an application settings entry.
+final class IosNativeInputPreview: UIViewController {
+  private let stack = UIStackView()
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    title = "原生输入框预览"
+    view.backgroundColor = .white
+    view.tintColor = UIColor(red: 4/255, green: 117/255, blue: 204/255, alpha: 1)
+    navigationItem.rightBarButtonItem = UIBarButtonItem(title: "完成", style: .done,
+      target: self, action: #selector(close))
+    let scroll = UIScrollView()
+    scroll.translatesAutoresizingMaskIntoConstraints = false
+    view.addSubview(scroll)
+    stack.axis = .vertical; stack.spacing = 18
+    stack.translatesAutoresizingMaskIntoConstraints = false
+    scroll.addSubview(stack)
+    NSLayoutConstraint.activate([
+      scroll.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+      scroll.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
+      scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+      scroll.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+      stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 22),
+      stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -22),
+      stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 24),
+      stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -24),
+      stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -44)
+    ])
+    label("UIKit · 单行输入")
+    let field = UITextField()
+    field.borderStyle = .roundedRect; field.placeholder = "请输入内容"
+    field.font = .preferredFont(forTextStyle: .body)
+    field.accessibilityIdentifier = "preview-single-line"
+    field.heightAnchor.constraint(equalToConstant: 44).isActive = true
+    stack.addArrangedSubview(field)
+    label("UIKit · 密码输入")
+    let password = UITextField(); password.borderStyle = .roundedRect
+    password.isSecureTextEntry = true; password.placeholder = "请输入密码"
+    password.heightAnchor.constraint(equalToConstant: 44).isActive = true
+    stack.addArrangedSubview(password)
+    label("UIKit · 搜索")
+    let search = UISearchBar(); search.placeholder = "搜索"; search.searchBarStyle = .minimal
+    search.heightAnchor.constraint(equalToConstant: 52).isActive = true
+    stack.addArrangedSubview(search)
+    label("UIKit · 多行输入")
+    let text = UITextView(); text.font = .preferredFont(forTextStyle: .body)
+    text.text = "这是一段用于查看光标、选择和编辑菜单的示例文字。"
+    text.backgroundColor = .secondarySystemBackground
+    text.layer.cornerRadius = 10; text.textContainerInset = UIEdgeInsets(top: 12,left: 10,bottom: 12,right: 10)
+    text.heightAnchor.constraint(equalToConstant: 112).isActive = true
+    stack.addArrangedSubview(text)
+    label("系统开关 · 未设置滑块颜色、未缩放")
+    let row = UIStackView(); row.distribution = .equalSpacing
+    for on in [false, true] {
+      let control = UISwitch(); control.isOn = on; control.onTintColor = view.tintColor
+      control.sizeToFit()
+      print("NATIVE_SWITCH_GEOMETRY intrinsic=\(control.intrinsicContentSize) fitted=\(control.sizeThatFits(.zero)) actual=\(control.bounds.size)")
+      let host = UIView(); host.heightAnchor.constraint(equalToConstant: 48).isActive = true
+      host.widthAnchor.constraint(equalToConstant: 90).isActive = true
+      host.addSubview(control); control.center = CGPoint(x: 45,y: 24)
+      row.addArrangedSubview(host)
+    }
+    stack.addArrangedSubview(row)
+  }
+  private func label(_ text: String) {
+    let label = UILabel(); label.text = text; label.numberOfLines = 0
+    label.font = .preferredFont(forTextStyle: .subheadline); label.textColor = .secondaryLabel
+    stack.addArrangedSubview(label)
+  }
+  @objc private func close() { dismiss(animated: true) }
+}
+#endif
 
 final class IosTextFieldFactory: NSObject, FlutterPlatformViewFactory {
   private let messenger: FlutterBinaryMessenger
@@ -653,7 +725,8 @@ private final class IosTextFieldView: NSObject, FlutterPlatformView, UITextField
       if editor.spellCheckingType != spelling { editor.spellCheckingType = spelling }
     }
     let hints = args["autofill"] as? [String] ?? []
-    let content: UITextContentType? = hints.contains("email") ? .emailAddress : nil
+    let content: UITextContentType? = hints.contains("password") ? .password : hints.contains("username") ? .username
+      : hints.contains("oneTimeCode") ? .oneTimeCode : hints.contains("email") ? .emailAddress : nil
     if field?.textContentType != content { field?.textContentType = content }
     if textView?.textContentType != content { textView?.textContentType = content }
     if let textView = textView {
@@ -1091,6 +1164,9 @@ private final class IosSearchNavigationView: NSObject, FlutterPlatformView,
     let stateChanged = requested != active || previousRequest != requestID
     let nowVisible = values["visible"] as? Bool != false
     if active != requested || visible != nowVisible {
+      #if DEBUG || targetEnvironment(simulator)
+      NSLog("[IosSearchLifecycle] update request=%d active=%d visible=%d", requestID, requested ? 1 : 0, nowVisible ? 1 : 0)
+      #endif
       revision += 1
       needsPresentation = requested && nowVisible
     }
@@ -1185,6 +1261,11 @@ private final class IosSearchNavigationView: NSObject, FlutterPlatformView,
     searchTransitioning = false
     synchronizeSearchAccessories()
     host.requestContentAlignment()
+    #if targetEnvironment(simulator)
+    let field = search.searchBar.searchTextField
+    NSLog("[IosSearchGeometry] bounds=%@ text=%@ left=%@ leftMode=%d clearMode=%d", NSCoder.string(for: field.bounds), NSCoder.string(for: field.editingRect(forBounds: field.bounds)), NSCoder.string(for: field.leftViewRect(forBounds: field.bounds)), field.leftViewMode.rawValue, field.clearButtonMode.rawValue)
+    NSLog("[IosSearchGeometry] bar=%@ field=%@ host=%@", NSCoder.string(for: search.searchBar.convert(search.searchBar.bounds, to: host.surface)), NSCoder.string(for: field.convert(field.bounds, to: host.surface)), NSCoder.string(for: host.bounds))
+    #endif
     if !active { search.isActive = false }
     if !wantsFocus || !visible { search.searchBar.resignFirstResponder() }
     wantsFocus = false
@@ -1200,11 +1281,17 @@ private final class IosSearchNavigationView: NSObject, FlutterPlatformView,
     channel.invokeMethod("focus", arguments: false)
   }
   func willDismissSearchController(_ searchController: UISearchController) {
+    #if DEBUG || targetEnvironment(simulator)
+    NSLog("[IosSearchLifecycle] willDismissSearchController request=%d active=%d", requestID, active ? 1 : 0)
+    #endif
     dismissing = true
     searchTransitioning = true
     if visible { beginDismissalFade() }
   }
   func didDismissSearchController(_ searchController: UISearchController) {
+    #if DEBUG || targetEnvironment(simulator)
+    NSLog("[IosSearchLifecycle] didDismissSearchController request=%d active=%d", requestID, active ? 1 : 0)
+    #endif
     searchTransitioning = false
     dismissing = false
     guard !disposed else { return }
@@ -1261,9 +1348,15 @@ private final class IosSearchNavigationView: NSObject, FlutterPlatformView,
     searchBar.resignFirstResponder()
   }
   @objc private func closeSearch() {
+    #if targetEnvironment(simulator)
+    NSLog("[IosSearchHit] external close")
+    #endif
     searchBarCancelButtonClicked(search.searchBar)
   }
   func searchBarCancelButtonClicked(_ searchBar: UISearchBar) {
+    #if targetEnvironment(simulator)
+    NSLog("[IosSearchHit] cancel textCount=%d", (searchBar.text ?? "").count)
+    #endif
     needsPresentation = false
     cancelledRequestID = requestID
     active = false

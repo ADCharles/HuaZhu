@@ -430,15 +430,13 @@ class _ComposerCaretFollowerState extends State<_ComposerCaretFollower> {
     final composing = widget.controller.value.composing;
     if (defaultTargetPlatform == TargetPlatform.iOS &&
         composing.isValid &&
-        !composing.isCollapsed) {
+        !composing.isCollapsed)
       return;
-    }
     _scheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _scheduled = false;
-      if (!mounted || !widget.enabled || !widget.controller.selection.isValid) {
+      if (!mounted || !widget.enabled || !widget.controller.selection.isValid)
         return;
-      }
       EditableTextState? editor;
       void visit(Element element) {
         if (element is StatefulElement &&

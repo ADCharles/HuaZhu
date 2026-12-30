@@ -242,9 +242,11 @@ final class ToolbarModel: ObservableObject {
   @Published private(set) var progress: Int?
   let browser: Bool
   let plain: Bool
+  let collapsible: Bool
   var select: ((Int) -> Void)?
 
   init(_ values: [String: Any]) {
+    collapsible = values["visible"] != nil
     browser = values["browser"] as? Bool == true
     plain = values["plain"] as? Bool == true
     update(values)
@@ -269,7 +271,8 @@ final class ToolbarModel: ObservableObject {
     }
     let percent = values["progress"] as? Int
     if percent != progress { progress = percent }
-    if items != next { items = next }
+    let shown = (values["visible"] as? Bool) == false ? [] : next
+    if items != shown { items = shown }
   }
 }
 
@@ -289,6 +292,27 @@ struct NativeToolbar: View {
     }
   }
 
+  private func action(_ item: ToolbarModel.Item) -> some View {
+    Button {
+      if let index = model.items.firstIndex(of: item), item.enabled { model.select?(index) }
+    } label: {
+      ZStack {
+        glyph(item.symbol)
+          .id(item.symbol)
+          .transition(.blurReplace)
+      }
+      .foregroundStyle(item.enabled ? model.tint : Color(uiColor: .tertiaryLabel))
+      .frame(width: model.plain ? 34 : 44, height: model.plain ? 34 : 44)
+      .contentShape(Rectangle())
+    }
+    .accessibilityLabel(Text(item.label))
+    .buttonStyle(.plain)
+    .disabled(!item.enabled)
+    .glassEffect(model.plain ? .identity : .regular.interactive(), in: .capsule)
+    .glassEffectUnion(id: groupID(item), namespace: group)
+    .glassEffectID(item.id, in: shapes)
+  }
+
   private func groupID(_ item: ToolbarModel.Item) -> Int {
     guard model.browser else { return 0 }
     switch item.id {
@@ -305,24 +329,11 @@ struct NativeToolbar: View {
           if model.browser && (item.id == 2 || item.id == 3) {
             Spacer(minLength: 0)
           }
-          Button {
-            if let index = model.items.firstIndex(of: item), item.enabled { model.select?(index) }
-          } label: {
-            ZStack {
-              glyph(item.symbol)
-                .id(item.symbol)
-                .transition(.blurReplace)
-            }
-            .foregroundStyle(item.enabled ? model.tint : Color(uiColor: .tertiaryLabel))
-            .frame(width: model.plain ? 34 : 44, height: model.plain ? 34 : 44)
-            .contentShape(Rectangle())
+          if model.collapsible {
+            action(item).glassEffectTransition(.materialize)
+          } else {
+            action(item)
           }
-          .accessibilityLabel(Text(item.label))
-          .buttonStyle(.plain)
-          .disabled(!item.enabled)
-          .glassEffect(model.plain ? .identity : .regular.interactive(), in: .capsule)
-          .glassEffectUnion(id: groupID(item), namespace: group)
-          .glassEffectID(item.id, in: shapes)
         }
       }
     }

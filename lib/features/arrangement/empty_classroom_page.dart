@@ -19,6 +19,7 @@ class EmptyClassroomPage extends StatefulWidget {
     this.weixinClient,
     this.preferWechat = false,
     this.onSourceChanged,
+    this.onRefresh,
     this.initialCatalog,
   });
   final VoidCallback onBack;
@@ -26,9 +27,11 @@ class EmptyClassroomPage extends StatefulWidget {
   final String? currentTerm;
   final int? currentWeek;
 
+  /// 微信端空教室客户端（空则隐藏微信数据源入口）。
   final WeixinEmptyClassroomClient? weixinClient;
   final bool preferWechat;
   final ValueChanged<bool>? onSourceChanged;
+  final VoidCallback? onRefresh;
   final EmptyClassroomCatalog? initialCatalog;
 
   @override
@@ -36,7 +39,7 @@ class EmptyClassroomPage extends StatefulWidget {
 }
 
 class _EmptyClassroomPageState extends State<EmptyClassroomPage> {
-  List<String> get _preferred => _catalog?.buildings.map(_buildingKey).toList() ?? const [];
+  static const _preferred = ['31栋', '25栋', '14栋'];
   static const _quickRanges = <(int, int)>[
     (1, 2),
     (3, 4),
@@ -51,6 +54,7 @@ class _EmptyClassroomPageState extends State<EmptyClassroomPage> {
   String? _term;
   String? _building;
 
+  /// 数据源：false=教务端（需登录），true=微信端（免登录）。
   bool _weixinSource = false;
   int _sourceRevision = 0;
 
@@ -165,6 +169,7 @@ class _EmptyClassroomPageState extends State<EmptyClassroomPage> {
         }
       });
     } catch (_) {
+      // The query endpoint can still be used when the optional form is unavailable.
     }
   }
 
@@ -186,9 +191,7 @@ class _EmptyClassroomPageState extends State<EmptyClassroomPage> {
   Future<void> _loadOptions() async {
     // The initial form is obtained without querying every building.
     if (!mounted || widget.onSearch == null ||
-        (_catalog != null && !_catalog!.needsRefresh)) {
-      return;
-    }
+        (_catalog != null && !_catalog!.needsRefresh)) return;
     final revision = _sourceRevision;
     setState(() {
       _loadingOptions = _catalog == null;
@@ -244,15 +247,15 @@ class _EmptyClassroomPageState extends State<EmptyClassroomPage> {
         _loadingOptions = false;
       });
     } catch (error) {
-      if (mounted && revision == _sourceRevision && _catalog == null) {
+      if (mounted && revision == _sourceRevision && _catalog == null)
         setState(() {
           _loadingOptions = false;
           _error = error.toString().replaceFirst('Bad state: ', '');
         });
-      }
     }
   }
 
+  /// 微信端学期候选：教务学期接口不可用时按当前日期推算最近 4 个学期，
   /// 形如 `2026.1`（8 月起的第一学期记 1，春季学期记 2）。
   static List<String> _recentTerms() {
     final now = DateTime.now();
@@ -271,6 +274,7 @@ class _EmptyClassroomPageState extends State<EmptyClassroomPage> {
     return result;
   }
 
+  /// 学期下拉选项：教务学期接口优先，微信端/教务端共用。
   List<String> _termOptions(EmptyClassroomCatalog? catalog) {
     if (_weixinSource && _weixinOptions?.terms.isNotEmpty == true) {
       return _weixinOptions!.terms;
@@ -285,10 +289,11 @@ class _EmptyClassroomPageState extends State<EmptyClassroomPage> {
     return options;
   }
 
+  /// 楼栋排序键：纯数字楼栋加「栋」（31→31栋），便于与首选列表匹配。
   static String _buildingKey(String building) =>
       RegExp(r'^\d+$').hasMatch(building) ? '$building栋' : building;
 
-  int _buildingRank(String building) {
+  static int _buildingRank(String building) {
     final index = _preferred.indexOf(_buildingKey(building));
     return index < 0 ? 99 : index;
   }
@@ -300,7 +305,7 @@ class _EmptyClassroomPageState extends State<EmptyClassroomPage> {
       });
 
   /// 微信端结果按常用楼栋优先，其余按楼栋、教室号升序。
-  int _compareWeixinRecords(
+  static int _compareWeixinRecords(
     WeixinEmptyClassroomRecord a,
     WeixinEmptyClassroomRecord b,
   ) {
@@ -336,7 +341,7 @@ class _EmptyClassroomPageState extends State<EmptyClassroomPage> {
           day: _day,
           classSpan: _weixinClassSpan,
         );
-        if (mounted && revision == _sourceRevision) {
+        if (mounted && revision == _sourceRevision)
           setState(() {
             _searched = true;
             _loading = false;
@@ -362,14 +367,12 @@ class _EmptyClassroomPageState extends State<EmptyClassroomPage> {
                   record,
             ];
           });
-        }
       } catch (error) {
-        if (mounted && revision == _sourceRevision) {
+        if (mounted && revision == _sourceRevision)
           setState(() {
             _loading = false;
             _error = error.toString().replaceFirst('Bad state: ', '');
           });
-        }
       }
       return;
     }
@@ -390,20 +393,18 @@ class _EmptyClassroomPageState extends State<EmptyClassroomPage> {
           building: _building!,
         ),
       );
-      if (mounted && revision == _sourceRevision) {
+      if (mounted && revision == _sourceRevision)
         setState(() {
           _catalog = result;
           _searched = true;
           _loading = false;
         });
-      }
     } catch (error) {
-      if (mounted && revision == _sourceRevision) {
+      if (mounted && revision == _sourceRevision)
         setState(() {
           _loading = false;
           _error = error.toString().replaceFirst('Bad state: ', '');
         });
-      }
     }
   }
 
@@ -546,6 +547,7 @@ class _EmptyClassroomPageState extends State<EmptyClassroomPage> {
               runSpacing: 8,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
+                // 数据源切换：教务端（需登录）/ 微信端（免登录）。
                 if (widget.weixinClient != null)
                   _select(
                     _weixinSource,

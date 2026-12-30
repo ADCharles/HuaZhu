@@ -190,7 +190,6 @@ class GlassMorphController extends ChangeNotifier {
 
   /// Opens the morph animation from the current position.
   void open() {
-    carryTrigger = false;
     final bool inFlight =
         _animationController.value > 0.001 && !(_isClosing && _hasHandedOff);
     _openStartProgress =
@@ -238,7 +237,6 @@ class GlassMorphController extends ChangeNotifier {
 
   /// Immediately resets the controller to its resting closed state (`0.0`).
   void reset() {
-    carryTrigger = false;
     _animationController.stop();
     _isClosing = false;
     _hasHandedOff = false;
@@ -342,9 +340,6 @@ class GlassMorphController extends ChangeNotifier {
   bool anchoredMenu = false;
   bool sourceMenu = false;
 
-  // A circular source can still be recoiling after the platter crosses zero.
-  bool carryTrigger = false;
-
   SpringDescription get _effectiveSpring {
     if (sourceMenu && !_isInstantProfile && speed == MorphSpeed.normal) {
       return _isClosing
@@ -443,10 +438,9 @@ class GlassMorphController extends ChangeNotifier {
     if (anchoredMenu && _isClosing) {
       final start = _animationController.value;
       final velocity = math.min(velocityHint, 3 * start * speedMultiplier);
-      _animationController.animateBackWith(carryTrigger && !_isInstantProfile
-          ? SpringSimulation(_effectiveSpring, start, 0, velocity,
-              snapToEnd: true, tolerance: tolerance)
-          : _MenuReturnSpring(_effectiveSpring, start, velocity));
+      _animationController.animateBackWith(
+        _MenuReturnSpring(_effectiveSpring, start, velocity),
+      );
       return;
     }
     _animationController.animateWith(SpringSimulation(

@@ -14,6 +14,7 @@ import 'diary_source_location.dart';
 import 'diary_selection_scroll.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
+import 'package:url_launcher/url_launcher.dart';
 import '../../theme/ecjtu_theme.dart';
 import '../../widgets/ecjtu_widgets.dart';
 import '../../widgets/ecjtu_mobile_insets.dart';
@@ -743,9 +744,8 @@ class DiaryPageState extends State<DiaryPage> with WidgetsBindingObserver {
           TargetPlatform.linux,
           TargetPlatform.macOS,
         ].contains(platform) ||
-        event.buttons != kPrimaryMouseButton) {
+        event.buttons != kPrimaryMouseButton)
       return;
-    }
     final hits = HitTestResult();
     WidgetsBinding.instance.hitTestInView(hits, event.position, event.viewId);
     final formula = hits.path
@@ -768,9 +768,8 @@ class DiaryPageState extends State<DiaryPage> with WidgetsBindingObserver {
           found = true;
           return;
         }
-        if (render is RenderMetaData && render.metaData == formula.metaData) {
+        if (render is RenderMetaData && render.metaData == formula.metaData)
           occurrence++;
-        }
         element.visitChildren(count);
       }
 
@@ -779,9 +778,8 @@ class DiaryPageState extends State<DiaryPage> with WidgetsBindingObserver {
         _body.text,
       )) {
         if ((match[1] ?? match[2] ?? match[3] ?? match[4])?.trim() !=
-            expression.trim()) {
+            expression.trim())
           continue;
-        }
         if (occurrence-- > 0) continue;
         selection = TextSelection(
           baseOffset: match.start,
@@ -807,9 +805,8 @@ class DiaryPageState extends State<DiaryPage> with WidgetsBindingObserver {
           found = true;
           return;
         }
-        if (render is RenderParagraph && render.text.toPlainText() == text) {
+        if (render is RenderParagraph && render.text.toPlainText() == text)
           occurrence++;
-        }
         element.visitChildren(count);
       }
 
@@ -821,9 +818,8 @@ class DiaryPageState extends State<DiaryPage> with WidgetsBindingObserver {
               .getBoxesForSelection(
                 TextSelection(baseOffset: offset - 1, extentOffset: offset),
               )
-              .any((box) => box.toRect().contains(local))) {
+              .any((box) => box.toRect().contains(local)))
         offset--;
-      }
       selection = diarySourceLocation(
         _body.text,
         text,
@@ -1016,25 +1012,11 @@ class _DiaryBodyState extends State<DiaryBody> {
       ),
       imageBuilder: (uri, title, alt) => _image(uri.toString(), alt),
       onTapLink: (text, href, title) async {
-        if (HardwareKeyboard.instance.isControlPressed ||
-            href == null ||
-            href.isEmpty) {
-          return;
+        if (HardwareKeyboard.instance.isControlPressed) return;
+        final uri = Uri.tryParse(href ?? '');
+        if (uri != null && ['https', 'http'].contains(uri.scheme)) {
+          await launchUrl(uri, mode: LaunchMode.externalApplication);
         }
-        final copy = await showEcjtuDialog<bool>(
-          context: context,
-          builder: (dialog) => EcjtuDialog(
-            title: const Text('链接'),
-            content: SelectableText(href),
-            actions: [
-              EcjtuDialogAction(
-                label: '复制链接',
-                onPressed: () => Navigator.of(dialog).pop(true),
-              ),
-            ],
-          ),
-        );
-        if (copy == true) await Clipboard.setData(ClipboardData(text: href));
       },
     );
     return _selection(rendered, context);

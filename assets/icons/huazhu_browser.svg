@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <radialGradient id="radPool" cx="62" cy="76" r="74" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2a4399"/>
+      <stop offset="0.48" stop-color="#182f79"/>
+      <stop offset="0.73" stop-color="#10448f"/>
+      <stop offset="0.91" stop-color="#1061b5"/>
+      <stop offset="1" stop-color="#197bc6"/>
+    </radialGradient>
+    <linearGradient id="curl" x1="18" y1="87" x2="101" y2="3" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1851b8"/>
+      <stop offset="0.34" stop-color="#087ae1"/>
+      <stop offset="0.67" stop-color="#17a3e7"/>
+      <stop offset="1" stop-color="#5edff5"/>
+    </linearGradient>
+    <linearGradient id="wave" x1="36" y1="122" x2="114" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#4b40b4"/>
+      <stop offset="0.31" stop-color="#5957de"/>
+      <stop offset="0.61" stop-color="#3279ee"/>
+      <stop offset="0.84" stop-color="#229fea"/>
+      <stop offset="1" stop-color="#37afdf"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="13" y1="100" x2="124" y2="53" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#6257c8"/>
+      <stop offset="0.22" stop-color="#736cdb"/>
+      <stop offset="0.48" stop-color="#618be6"/>
+      <stop offset="0.71" stop-color="#469edd"/>
+      <stop offset="0.88" stop-color="#60bddf"/>
+      <stop offset="1" stop-color="#3eacd9"/>
+    </linearGradient>
+    <linearGradient id="current" x1="41" y1="103" x2="90" y2="32" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#386dcc"/>
+      <stop offset="0.32" stop-color="#4b8ada"/>
+      <stop offset="0.59" stop-color="#599fe1"/>
+      <stop offset="0.82" stop-color="#4399db"/>
+      <stop offset="1" stop-color="#338ed3"/>
+    </linearGradient>
+    <linearGradient id="grid" x1="66" y1="30" x2="58" y2="70" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#19548e"/>
+      <stop offset="0.52" stop-color="#428fcf"/>
+      <stop offset="1" stop-color="#235d9a"/>
+    </linearGradient>
+  </defs>
+  <path d="M116 8C112 56 72 75 43 112Q23 108 11 96C6.3 87.5 3 78 3 66C3 33 29 8 64 8C87 8 100 12 112 6Q116 4 116 8Z" fill="url(#radPool)"/>
+  <path d="M49 36Q45 56 65 69L55 75Q39 55 49 36Z" fill="url(#grid)"/>
+  <path d="M71 26Q67 40 87 54L80 57Q62 40 71 26Z" fill="url(#grid)"/>
+  <path d="M29 70Q57 41 96 39C68 43 45 60 29 76Z" fill="url(#grid)"/>
+  <path d="M3 66C3 33 29 8 64 8C87 8 100 12 112 6Q116 4 116 8C101 37 78 17 48 41C28 57 29 80 37 93Q24 104 11 96C6.3 87.5 3 78 3 66Z" fill="url(#curl)"/>
+  <path d="M11 96C38 108 35 64 70 54C98 46 111 27 116 8C116 46 86 59 65 72C42 87 36 107 11 96Z" fill="url(#current)"/>
+  <path d="M11 96C46 119 59 77.2 93 68C107 64.2 115 57.5 122 46Q125 41.5 125 48C129 96 101 125 64 125C41 125 21 114 11 96Z" fill="url(#wave)"/>
+  <path d="M11 96C46 119 59 77.2 93 68C107 64.2 115 57.5 122 46C113 68 98 66 79 80C59 94.74 38 125 11 96Z" fill="url(#rim)"/>
+</svg>

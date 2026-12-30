@@ -41,9 +41,8 @@ class _AiChatTimelineState extends State<AiChatTimeline> {
       if (!mounted ||
           !_following ||
           _scrolling ||
-          !widget.controller.hasClients) {
+          !widget.controller.hasClients)
         return;
-      }
       final position = widget.controller.position;
       if (!widget.latestFirst && position.pixels != position.maxScrollExtent) {
         widget.controller.jumpTo(position.maxScrollExtent);

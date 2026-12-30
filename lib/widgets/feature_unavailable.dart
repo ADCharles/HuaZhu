@@ -91,12 +91,11 @@ class FeatureAdvisory extends StatelessWidget {
         final service = remote.status(scope);
         if (service != null) items[service.message] = service;
         final note = remote.note(scope);
-        if (note != null) {
+        if (note != null)
           items.putIfAbsent(
             note,
             () => (state: ServiceState.info, message: note),
           );
-        }
       }
       if (items.isEmpty) return const SizedBox.shrink();
       final content = Column(

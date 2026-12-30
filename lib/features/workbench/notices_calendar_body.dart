@@ -10,9 +10,19 @@ import '../../theme/ecjtu_theme.dart';
 import '../../widgets/ecjtu_text_context_menu.dart';
 import '../../widgets/ecjtu_image_gallery.dart';
 
+typedef NoticeBodyAssetLoader = Future<Uint8List> Function(Uri url);
+
 class NoticeBody extends StatefulWidget {
-  const NoticeBody({super.key, required this.content, this.onTapUrl});
+  const NoticeBody({
+    super.key,
+    required this.content,
+    required this.baseUrl,
+    required this.loadAsset,
+    this.onTapUrl,
+  });
   final String content;
+  final Uri? baseUrl;
+  final NoticeBodyAssetLoader loadAsset;
   final Future<bool> Function(String)? onTapUrl;
 
   @override
@@ -21,6 +31,8 @@ class NoticeBody extends StatefulWidget {
 
 class _NoticeBodyState extends State<NoticeBody> {
   String get content => widget.content;
+  Uri? get baseUrl => widget.baseUrl;
+  NoticeBodyAssetLoader get loadAsset => widget.loadAsset;
   Future<bool> Function(String)? get onTapUrl => widget.onTapUrl;
   (String, bool, Color, Color, Color)? _cacheKey;
   dom.DocumentFragment? _fragment;
@@ -41,25 +53,7 @@ class _NoticeBodyState extends State<NoticeBody> {
       );
       if (_cacheKey != cacheKey) {
         final parsed = html_parser.parseFragment(content);
-        for (final element in parsed.querySelectorAll(
-          'iframe,video,audio,source,object,embed,script,link,base,svg',
-        )) {
-          element.remove();
-        }
         _applyAuthorStyles(parsed);
-        for (final element in parsed.querySelectorAll('*')) {
-          element.attributes.remove('srcset');
-          element.attributes.remove('poster');
-          if (element.localName != 'img' ||
-              !(element.attributes['src'] ?? '').startsWith('data:image/')) {
-            element.attributes.remove('src');
-          }
-          if ((element.attributes['style'] ?? '').toLowerCase().contains(
-            'url(',
-          )) {
-            element.attributes.remove('style');
-          }
-        }
         _adaptRightAlignedFooters(parsed);
         _normalize(parsed);
         _adaptStyles(parsed, context, compact: compact);
@@ -69,6 +63,7 @@ class _NoticeBodyState extends State<NoticeBody> {
       }
       final bodyKey = (
         cacheKey,
+        baseUrl,
         onTapUrl,
         Theme.of(context).textTheme.bodyMedium,
         EcjtuMetrics.fontSmallFor(MediaQuery.sizeOf(context)),
@@ -78,8 +73,7 @@ class _NoticeBodyState extends State<NoticeBody> {
       final fragment = _fragment!;
       Widget? imageBuilder(dom.Element element) => _buildImage(
         element,
-        onOpen: (bytes, tag) =>
-            _openImages(context, fragment, element, bytes, tag),
+        onOpen: (bytes, tag) => _openImages(context, fragment, element, bytes, tag),
       );
       final html = _html;
       if (html.trim().isEmpty) return _body = const Text('暂无正文');
@@ -92,6 +86,7 @@ class _NoticeBodyState extends State<NoticeBody> {
           enableCaching: true,
           onLoadingBuilder: (_, _, _) =>
               const SmartWorkLoading(message: '正在读取通知详情'),
+          baseUrl: baseUrl,
           textStyle: Theme.of(context).textTheme.bodyMedium!.copyWith(
             color: EcjtuColors.textFor(context),
             fontSize: compact
@@ -106,6 +101,7 @@ class _NoticeBodyState extends State<NoticeBody> {
                 onTapUrl: onTapUrl,
                 html: element.outerHtml,
                 imageBuilder: imageBuilder,
+                baseUrl: baseUrl,
                 textStyle: Theme.of(context).textTheme.bodyMedium!.copyWith(
                   color: EcjtuColors.textFor(context),
                   fontSize: compact
@@ -139,9 +135,8 @@ class _NoticeBodyState extends State<NoticeBody> {
           'pre',
           'code',
           'li',
-        }.contains(parent.localName)) {
+        }.contains(parent.localName))
           return false;
-        }
       }
       if (element.children.isNotEmpty &&
           element.querySelector('p,div,section,table,img,pre,code') != null) {
@@ -194,11 +189,10 @@ class _NoticeBodyState extends State<NoticeBody> {
       final texts = <dom.Text>[];
       void collect(dom.Node node) {
         for (final child in node.nodes) {
-          if (child is dom.Text) {
+          if (child is dom.Text)
             texts.add(child);
-          } else {
+          else
             collect(child);
-          }
         }
       }
 
@@ -248,15 +242,13 @@ class _NoticeBodyState extends State<NoticeBody> {
         'window',
         '#101a2c',
         '#111c2e',
-      }.contains(value)) {
+      }.contains(value))
         return true;
-      }
       int? r, g, b;
       if (value.startsWith('#')) {
         value = value.substring(1);
-        if (value.length == 3) {
+        if (value.length == 3)
           value = value.split('').map((v) => '$v$v').join();
-        }
         if (value.length != 6) return false;
         r = int.tryParse(value.substring(0, 2), radix: 16);
         g = int.tryParse(value.substring(2, 4), radix: 16);
@@ -337,13 +329,24 @@ class _NoticeBodyState extends State<NoticeBody> {
       try {
         return _NoticeImage(
           bytes: UriData.parse(raw).contentAsBytes(),
+          loadAsset: loadAsset,
           onOpen: onOpen,
         );
       } catch (_) {
         return const SizedBox.shrink();
       }
     }
-    return const SizedBox.shrink();
+    final uri = Uri.tryParse(raw);
+    final resolved = uri == null
+        ? null
+        : uri.hasScheme
+        ? uri
+        : baseUrl?.resolveUri(uri);
+    if (resolved == null ||
+        !{'http', 'https'}.contains(resolved.scheme) ||
+        resolved.userInfo.isNotEmpty)
+      return const SizedBox.shrink();
+    return _NoticeImage(url: resolved, loadAsset: loadAsset, onOpen: onOpen);
   }
 
   Future<void> _openImages(
@@ -374,11 +377,22 @@ class _NoticeBodyState extends State<NoticeBody> {
             loadBytes: () async => UriData.parse(raw).contentAsBytes(),
           ),
         );
+      } else {
+        final uri = Uri.tryParse(raw);
+        final url = uri == null
+            ? null
+            : uri.hasScheme
+            ? uri
+            : baseUrl?.resolveUri(uri);
+        if (url == null ||
+            !{'http', 'https'}.contains(url.scheme) ||
+            url.userInfo.isNotEmpty)
+          continue;
+        images.add(GalleryImage(loadBytes: () => loadAsset(url)));
       }
     }
-    if (context.mounted) {
+    if (context.mounted)
       await openImageGallery(context, images, initialIndex: initialIndex);
-    }
   }
 
   void _applyAuthorStyles(dom.DocumentFragment fragment) {
@@ -470,15 +484,13 @@ class _NoticeBodyState extends State<NoticeBody> {
       final styles = <String, String>{};
       for (final declaration in (child.attributes['style'] ?? '').split(';')) {
         final colon = declaration.indexOf(':');
-        if (colon > 0) {
+        if (colon > 0)
           styles[declaration.substring(0, colon).trim().toLowerCase()] =
               declaration.substring(colon + 1).trim();
-        }
       }
       final background = child.attributes.remove('bgcolor');
-      if (background != null) {
+      if (background != null)
         styles.putIfAbsent('background-color', () => background);
-      }
       child.attributes.remove('background');
       styles.remove('background-image');
       final cell = const {'td', 'th', 'col', 'colgroup'}.contains(tag);
@@ -527,9 +539,8 @@ class _NoticeBodyState extends State<NoticeBody> {
         }
       }
       if (const {'span', 'font'}.contains(tag)) {
-        for (final key in ['width', 'min-width', 'max-width']) {
+        for (final key in ['width', 'min-width', 'max-width'])
           styles.remove(key);
-        }
         if (styles['display'] == 'inline-block') styles.remove('display');
       }
       if (inTable && !cell) {
@@ -585,16 +596,14 @@ class _NoticeBodyState extends State<NoticeBody> {
       if (styles.containsKey('font-family')) {
         styles['font-family'] = _fontFamilies(styles['font-family']!);
       }
-      if (child.attributes.containsKey('face')) {
+      if (child.attributes.containsKey('face'))
         child.attributes['face'] = _fontFamilies(child.attributes['face']!);
-      }
-      if (styles.isNotEmpty) {
+      if (styles.isNotEmpty)
         child.attributes['style'] = styles.entries
             .map((e) => '${e.key}:${e.value}')
             .join(';');
-      } else {
+      else
         child.attributes.remove('style');
-      }
       if (const {'p', 'div', 'span', 'section'}.contains(tag) &&
           !contents.image &&
           !contents.tableOrRule &&
@@ -613,7 +622,7 @@ class _NoticeBodyState extends State<NoticeBody> {
   String _fontFamilies(String value) => value
       .split(',')
       .map((family) {
-        final name = family.trim().replaceAll(RegExp('["\']'), '');
+        final name = family.trim().replaceAll(RegExp('[\"\']'), '');
         final windows = const {
           '仿宋': 'FangSong',
           '仿宋_GB2312': 'FangSong_GB2312,FangSong',
@@ -647,8 +656,15 @@ class _NoticeBodyState extends State<NoticeBody> {
 }
 
 class _NoticeImage extends StatefulWidget {
-  const _NoticeImage({required this.bytes, required this.onOpen});
-  final Uint8List bytes;
+  const _NoticeImage({
+    this.url,
+    this.bytes,
+    required this.loadAsset,
+    required this.onOpen,
+  });
+  final Uri? url;
+  final Uint8List? bytes;
+  final NoticeBodyAssetLoader loadAsset;
   final Future<void> Function(Uint8List, Object) onOpen;
   @override
   State<_NoticeImage> createState() => _NoticeImageState();
@@ -666,54 +682,79 @@ class _NoticeImageState extends State<_NoticeImage> {
       if (mounted && _viewing) setState(() => _viewing = false);
     }
   }
+  late Future<Uint8List> _future;
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
 
   @override
-  Widget build(BuildContext context) => Align(
-    alignment: Alignment.centerLeft,
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 960),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 6),
-        child: MouseRegion(
-          cursor: SystemMouseCursors.zoomIn,
-          child: SelectionContainer.disabled(
-            child: GestureDetector(
-              onTap: () => _open(widget.bytes),
-              onSecondaryTapDown: (details) => showEcjtuImageMenu(
-                context,
-                details.globalPosition,
-                bytes: widget.bytes,
-              ),
-              child: Hero(
-                tag: _tag,
-                createRectTween: (a, b) => RectTween(begin: a, end: b),
-                flightShuttleBuilder: (_, _, _, _, _) =>
-                    Image.memory(widget.bytes, fit: BoxFit.contain),
-                child: Opacity(
-                  opacity: _viewing ? 0 : 1,
-                  child: ClipRRect(
+  void didUpdateWidget(covariant _NoticeImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.url != widget.url || oldWidget.bytes != widget.bytes) _load();
+  }
+
+  void _load() {
+    _future = widget.bytes != null
+        ? Future.value(widget.bytes!)
+        : widget.loadAsset(widget.url!);
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Uint8List>(
+    key: ObjectKey(_future),
+    future: _future,
+    initialData: widget.bytes,
+    builder: (context, snapshot) {
+      if (snapshot.hasError) return const Text('图片读取失败');
+      if (!snapshot.hasData) return const SmartWorkLoading(message: '正在读取通知图片');
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 960),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: MouseRegion(
+              cursor: SystemMouseCursors.zoomIn,
+              child: SelectionContainer.disabled(
+                child: GestureDetector(
+                  onTap: () => _open(snapshot.data!),
+                  onSecondaryTapDown: (details) => showEcjtuImageMenu(
+                    context,
+                    details.globalPosition,
+                    bytes: snapshot.data!,
+                  ),
+                  child: Hero(
+                    tag: _tag,
+                    createRectTween: (a,b) => RectTween(begin:a,end:b),
+                    flightShuttleBuilder: (_, _, _, _, _) => Image.memory(snapshot.data!, fit: BoxFit.contain),
+                    child: Opacity(
+                      opacity: _viewing ? 0 : 1,
+                      child: ClipRRect(
                     borderRadius: BorderRadius.circular(6),
                     child: Image.memory(
-                      widget.bytes,
+                      snapshot.data!,
                       fit: BoxFit.contain,
                       alignment: Alignment.topLeft,
                       filterQuality: FilterQuality.medium,
                       errorBuilder: (_, _, _) => const Text('图片读取失败'),
                     ),
-                  ),
+                  ))),
                 ),
               ),
             ),
           ),
         ),
-      ),
-    ),
+      );
+    },
   );
 }
 
 class _NoticeTable extends StatelessWidget {
   const _NoticeTable({
     required this.html,
+    required this.baseUrl,
     required this.textStyle,
     required this.imageBuilder,
     this.onTapUrl,
@@ -721,6 +762,7 @@ class _NoticeTable extends StatelessWidget {
   final Widget? Function(dom.Element) imageBuilder;
   final Future<bool> Function(String)? onTapUrl;
   final String html;
+  final Uri? baseUrl;
   final TextStyle textStyle;
 
   @override
@@ -731,6 +773,7 @@ class _NoticeTable extends StatelessWidget {
       buildAsync: false,
       onLoadingBuilder: (_, _, _) =>
           const SmartWorkLoading(message: '正在读取通知详情'),
+      baseUrl: baseUrl,
       textStyle: textStyle,
       customWidgetBuilder: imageBuilder,
       onTapUrl: onTapUrl ?? (_) => true,

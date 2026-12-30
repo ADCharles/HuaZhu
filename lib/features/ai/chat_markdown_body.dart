@@ -10,6 +10,7 @@ class AiChatMarkdownBody extends StatefulWidget {
     super.key,
     required this.data,
     this.styleSheet,
+    this.onTapLink,
     this.imageBuilder,
     this.selectable = true,
     this.renderInterval = const Duration(milliseconds: 32),
@@ -19,6 +20,7 @@ class AiChatMarkdownBody extends StatefulWidget {
 
   final String data;
   final MarkdownStyleSheet? styleSheet;
+  final MarkdownTapLinkCallback? onTapLink;
   final MarkdownImageBuilder? imageBuilder;
   final bool selectable;
   final Duration renderInterval;
@@ -70,8 +72,11 @@ class _AiChatMarkdownBodyState extends State<AiChatMarkdownBody> {
   }
 
   // Parent builders can replace their closures without changing the document.
+  void _onTapLink(String text, String? href, String title) =>
+      widget.onTapLink?.call(text, href, title);
+
   Widget _buildImage(Uri uri, String? title, String? alt) =>
-      widget.imageBuilder?.call(uri, title, alt) ?? Text(alt ?? '图片');
+      widget.imageBuilder!(uri, title, alt);
 
   @override
   Widget build(BuildContext context) {
@@ -80,7 +85,8 @@ class _AiChatMarkdownBodyState extends State<AiChatMarkdownBody> {
       fitContent: false,
       selectable: false,
       styleSheet: widget.styleSheet,
-      imageBuilder: _buildImage,
+      onTapLink: widget.onTapLink == null ? null : _onTapLink,
+      imageBuilder: widget.imageBuilder == null ? null : _buildImage,
     );
     if (!widget.selectable) return body;
     // Only the builder below the selection controls depends on streamed text.
@@ -107,5 +113,6 @@ class _MarkdownScope extends InheritedWidget {
   bool updateShouldNotify(_MarkdownScope oldWidget) =>
       !identical(body.data, oldWidget.body.data) ||
       !identical(body.styleSheet, oldWidget.body.styleSheet) ||
+      body.onTapLink != oldWidget.body.onTapLink ||
       body.imageBuilder != oldWidget.body.imageBuilder;
 }

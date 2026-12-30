@@ -1,17 +1,23 @@
+import '../../data/campus_data.dart';
 import '../../app/remote_features.dart';
 import '../../app/business_updates.dart';
 import '../../widgets/feature_unavailable.dart';
 import '../../app/business_access.dart';
+import '../../widgets/ios_glass.dart';
+import '../../platform/ios_platform.dart';
 import 'package:huazhu/widgets/ecjtu_feedback.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as liquid;
 import '../../platform/native_document_save.dart';
 import '../../widgets/ecjtu_swipe_back.dart';
 import '../../widgets/ecjtu_back_gesture.dart' show EcjtuNavigationActivity;
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 
+import '../../data/demo_mode_data.dart';
 import '../../theme/ecjtu_theme.dart';
 import '../../widgets/ecjtu_widgets.dart';
 import '../../widgets/ecjtu_desktop_navigation_scope.dart';
@@ -33,6 +39,7 @@ typedef SmartWorkServiceMenuLoader =
     Future<List<SmartWorkServiceMenuItem>> Function();
 typedef SmartWorkPersonalMenuLoader =
     Future<List<SmartWorkPersonalMenuItem>> Function();
+typedef SmartWorkUrlOpener = Future<void> Function(Uri url, {String? title});
 typedef SmartWorkNotificationPageLoader =
     Future<SmartWorkNotificationPageResult> Function({
       required int modular,
@@ -42,6 +49,20 @@ typedef SmartWorkNotificationPageLoader =
     });
 typedef SmartWorkNotificationReadMarker =
     Future<void> Function({required int modular, required int sendUid});
+
+const _applicationItems = <String>{
+  '学科竞赛',
+  '体育竞赛',
+  '文艺竞赛',
+  '论文专著',
+  '文艺作品',
+  '专利发明',
+  '课题项目',
+  '媒体文章',
+  '技能证书',
+  '社会实践',
+  '社会工作',
+};
 
 class SmartWorkGenericTarget {
   const SmartWorkGenericTarget({required this.name, required this.url});
@@ -189,10 +210,20 @@ class SmartWorkPage extends StatefulWidget {
     required this.markNotificationGroupRead,
     required this.onBack,
     this.onShortcutBack,
+    this.authenticated = false,
+    this.authenticating = false,
+    this.readHasSavedPassword,
+    this.onManageAccounts,
+    this.onLogin,
+    this.onOpenUrl,
     this.onDownloadEnrollment,
+    this.onOpenCertificate,
     this.initialGeneric,
     this.initialView = SmartWorkPageView.module,
     this.onNavigationChanged,
+    this.offline = false,
+    this.demoMode = false,
+    this.localDemoAccount = false,
     this.adaptiveMobileNavigation = false,
   });
 
@@ -213,11 +244,21 @@ class SmartWorkPage extends StatefulWidget {
   final SmartWorkNotificationReadMarker markNotificationGroupRead;
   final VoidCallback onBack;
   final bool Function()? onShortcutBack;
+  final bool authenticated;
+  final bool authenticating;
+  final Future<bool> Function()? readHasSavedPassword;
+  final VoidCallback? onManageAccounts;
+  final Future<void> Function()? onLogin;
+  final SmartWorkUrlOpener? onOpenUrl;
   final Future<({String fileName, Uint8List bytes})> Function()?
   onDownloadEnrollment;
+  final Future<void> Function(Uri url)? onOpenCertificate;
   final SmartWorkGenericTarget? initialGeneric;
   final SmartWorkPageView initialView;
   final ValueChanged<SmartWorkPageView>? onNavigationChanged;
+  final bool offline;
+  final bool demoMode;
+  final bool localDemoAccount;
   final bool adaptiveMobileNavigation;
 
   @override
@@ -258,6 +299,7 @@ class SmartWorkPageState extends State<SmartWorkPage> {
   String? _error;
   String? _genericError;
   List<String> _failures = const <String>[];
+  String _loginError = '';
   bool _enrollmentDownloading = false;
   void _showMessage(String message) {
     if (!mounted) return;
@@ -267,8 +309,11 @@ class SmartWorkPageState extends State<SmartWorkPage> {
   int _loadGeneration = 0;
   int _genericGeneration = 0;
   bool? _active;
+  bool? _hasSavedPassword;
+  bool _loginBusy = false;
   int _unreadCount = 0;
   bool _unreadInitialized = false;
+  Timer? _notificationPoll;
   List<SmartWorkNotificationGroup> _notificationGroups = const [];
   SmartWorkNotificationGroup? _selectedNotificationGroup;
   List<SmartWorkNotification> _notifications = const [];
@@ -294,7 +339,8 @@ class SmartWorkPageState extends State<SmartWorkPage> {
       );
       _genericLoading = true;
     }
-    unawaited(_refreshUnreadCount());
+    _loadAccountState();
+    _startNotificationPolling();
     _loadPersonal();
     if (_selectedGeneric != null) {
       unawaited(_loadGeneric(_selectedGeneric!));
@@ -322,16 +368,12 @@ class SmartWorkPageState extends State<SmartWorkPage> {
   }
 
   Object get _requestRevision => (
-    _view,
-    _loadGeneration,
-    _serviceMenuGeneration,
-    _genericGeneration,
-    _groupGeneration,
-    _notificationGeneration,
+    _view, _loadGeneration, _serviceMenuGeneration, _genericGeneration,
+    _groupGeneration, _notificationGeneration,
   );
 
   void refreshCurrentView({bool personalSynced = false}) {
-    if (_active != true) return;
+    if (_active != true || widget.offline) return;
     _openingSnapshot = null;
     if (_view == SmartWorkPageView.notifications) {
       unawaited(_reloadNotifications());
@@ -347,8 +389,11 @@ class SmartWorkPageState extends State<SmartWorkPage> {
   @override
   void didUpdateWidget(covariant SmartWorkPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final accountChanged = oldWidget.studentId != widget.studentId;
-    if (accountChanged) {
+    final accountChanged =
+        oldWidget.studentId != widget.studentId ||
+        oldWidget.demoMode != widget.demoMode;
+    final offlineChanged = oldWidget.offline != widget.offline;
+    if (accountChanged || offlineChanged) {
       ++_serviceMenuGeneration;
       ++_genericGeneration;
       ++_unreadGeneration;
@@ -356,23 +401,25 @@ class SmartWorkPageState extends State<SmartWorkPage> {
       ++_notificationGeneration;
       _notificationsLoading = false;
     }
-    if (accountChanged || oldWidget.readCached != widget.readCached) {
+    if (accountChanged ||
+        offlineChanged ||
+        oldWidget.localDemoAccount != widget.localDemoAccount ||
+        oldWidget.readCached != widget.readCached) {
       _openingSnapshot = null;
     }
     final initialGenericChanged =
         oldWidget.initialGeneric?.name != widget.initialGeneric?.name ||
         oldWidget.initialGeneric?.url != widget.initialGeneric?.url;
-    if (!accountChanged &&
-        (oldWidget.initialView != widget.initialView ||
+    if (!accountChanged && (oldWidget.initialView != widget.initialView ||
             initialGenericChanged) &&
         (initialGenericChanged || _view != widget.initialView)) {
       _view = widget.initialView;
-      _serviceOrigin = false;
-      _retainedBusiness = null;
-      if (_view == SmartWorkPageView.serviceMenu) {
+      if (_view == SmartWorkPageView.serviceMenu &&
+          !offlineChanged &&
+          !accountChanged) {
         unawaited(_loadServiceMenu());
       }
-      if (_view == SmartWorkPageView.notifications) {
+      if (_view == SmartWorkPageView.notifications && !offlineChanged) {
         _selectedNotificationGroup = null;
         unawaited(_loadNotificationGroups());
       }
@@ -387,16 +434,39 @@ class SmartWorkPageState extends State<SmartWorkPage> {
       _genericRecords = null;
       _genericError = null;
       _genericLoading = _selectedGeneric != null;
-      if (_selectedGeneric != null) unawaited(_loadGeneric(_selectedGeneric!));
-      if (_personalViewTitle != null || _view == SmartWorkPageView.menu) {
+      if (_selectedGeneric != null && !offlineChanged) unawaited(_loadGeneric(_selectedGeneric!));
+      if (oldWidget.studentId == widget.studentId &&
+          oldWidget.demoMode == widget.demoMode &&
+          oldWidget.offline == widget.offline &&
+          (_personalViewTitle != null || _view == SmartWorkPageView.menu)) {
         unawaited(_loadPersonal());
       }
+    }
+    if (offlineChanged && !accountChanged) {
+      _startNotificationPolling();
+      if (!widget.offline && _view == SmartWorkPageView.notifications) {
+        unawaited(_reloadNotifications());
+      }
+      if (_view == SmartWorkPageView.serviceMenu && !accountChanged) {
+        unawaited(_loadServiceMenu());
+      }
+      if (_selectedGeneric != null) {
+        _genericLoading = true;
+        _genericError = null;
+        unawaited(_loadGeneric(_selectedGeneric!));
+      }
+      unawaited(_loadPersonal());
+    }
+    if (!oldWidget.authenticated &&
+        widget.authenticated &&
+        oldWidget.studentId == widget.studentId &&
+        _view == SmartWorkPageView.menu) {
+      unawaited(_loadPersonal());
     }
     if (!accountChanged) {
       return;
     }
     ++_notificationGeneration;
-    _identityVisible = _familyVisible = false;
     _snapshot = const SmartWorkPersonalSnapshot();
     _serviceItems = null;
     _serviceSections = const [];
@@ -413,7 +483,7 @@ class SmartWorkPageState extends State<SmartWorkPage> {
     _notificationsError = null;
     _notificationTotals.clear();
     _notificationNextPages.clear();
-    unawaited(_refreshUnreadCount());
+    _startNotificationPolling();
     _view = widget.initialView;
     _retainedBusiness = null;
     final target = widget.initialGeneric;
@@ -421,10 +491,12 @@ class SmartWorkPageState extends State<SmartWorkPage> {
         ? _PersonalMenuTarget(name: target.name, url: target.url)
         : null;
     _genericLoading = _selectedGeneric != null;
-    _serviceOrigin = false;
     if (_selectedGeneric != null) unawaited(_loadGeneric(_selectedGeneric!));
     _genericRecords = null;
     _genericError = null;
+    _hasSavedPassword = null;
+    _loginError = '';
+    _loadAccountState();
     _loadPersonal();
     if (_view == SmartWorkPageView.serviceMenu) {
       unawaited(_loadServiceMenu());
@@ -442,7 +514,18 @@ class SmartWorkPageState extends State<SmartWorkPage> {
   void dispose() {
     _serviceScroll.dispose();
     _notificationScroll.dispose();
+    _notificationPoll?.cancel();
     super.dispose();
+  }
+
+  void _startNotificationPolling() {
+    _notificationPoll?.cancel();
+    if (widget.studentId.isEmpty || widget.offline || widget.demoMode) return;
+    unawaited(_refreshUnreadCount());
+    _notificationPoll = Timer.periodic(
+      const Duration(minutes: 1),
+      (_) => unawaited(_refreshUnreadCount()),
+    );
   }
 
   Future<void> _refreshUnreadCount() async {
@@ -452,28 +535,37 @@ class SmartWorkPageState extends State<SmartWorkPage> {
     try {
       final count = await widget.loadUnreadCount();
       if (!BusinessAccess.notifications) return;
-      if (!mounted ||
-          widget.studentId != studentId ||
-          generation != _unreadGeneration) {
-        return;
-      }
+      if (!mounted || widget.studentId != studentId || generation != _unreadGeneration) return;
       final isNew = _unreadInitialized && count > _unreadCount;
       if (_unreadInitialized && count == _unreadCount) return;
       setState(() {
         _unreadCount = count;
         _unreadInitialized = true;
       });
-      if (isNew &&
-          _active == true &&
-          _view == SmartWorkPageView.notifications) {
+      if (isNew && _active == true && _view == SmartWorkPageView.notifications) {
         unawaited(_reloadNotifications());
       }
-    } catch (_) {
-      if (mounted &&
-          widget.studentId == studentId &&
-          generation == _unreadGeneration) {
-        setState(() => _unreadInitialized = false);
+      if (isNew &&
+          (Platform.isAndroid || Platform.isIOS) &&
+          ModalRoute.of(context)?.isCurrent == true) {
+        final navigator = Navigator.of(context, rootNavigator: true);
+        final open = IosPlatform.usesSystemGlass
+            ? await showIosGlassAlert(context, title: '学工通知',
+                message: '有 $count 条未读通知', cancel: '稍后查看', action: '查看')
+            : await liquid.GlassDialog.show<bool>(
+          context: context,
+          title: '学工通知',
+          message: '有 $count 条未读通知',
+          barrierDismissible: true,
+          actions: [
+            liquid.GlassDialogAction(label: '稍后查看', onPressed: () => navigator.pop(false)),
+            liquid.GlassDialogAction(label: '查看', isPrimary: true, onPressed: () => navigator.pop(true)),
+          ],
+        );
+        if (mounted && open == true && widget.studentId == studentId) _openNotifications();
       }
+    } catch (_) {
+      // Keep the last known count while the session or network is unavailable.
     }
   }
 
@@ -580,24 +672,16 @@ class SmartWorkPageState extends State<SmartWorkPage> {
   bool get _hasCurrentSection {
     final profile = _snapshot.studentProfile;
     return switch (_view) {
-      SmartWorkPageView.family =>
-        _snapshot.profileSectionUpdatedAt.containsKey('family') ||
-            profile?.familyMembers.isNotEmpty == true,
-      SmartWorkPageView.dormitory =>
-        _snapshot.profileSectionUpdatedAt.containsKey('dormitory') ||
-            profile?.dormitoryMembers.isNotEmpty == true,
-      SmartWorkPageView.changes =>
-        _snapshot.profileSectionUpdatedAt.containsKey('changes') ||
-            profile?.enrollmentChanges.isNotEmpty == true,
+      SmartWorkPageView.family => _snapshot.profileSectionUpdatedAt.containsKey('family') ||
+          profile?.familyMembers.isNotEmpty == true,
+      SmartWorkPageView.dormitory => _snapshot.profileSectionUpdatedAt.containsKey('dormitory') ||
+          profile?.dormitoryMembers.isNotEmpty == true,
+      SmartWorkPageView.changes => _snapshot.profileSectionUpdatedAt.containsKey('changes') ||
+          profile?.enrollmentChanges.isNotEmpty == true,
       SmartWorkPageView.profile => profile != null,
-      SmartWorkPageView.sport =>
-        _snapshot.sportUpdatedAt != null || _snapshot.sportGrades.isNotEmpty,
-      SmartWorkPageView.scholarships =>
-        _snapshot.scholarshipUpdatedAt != null ||
-            _snapshot.scholarships.isNotEmpty,
-      SmartWorkPageView.evaluation =>
-        _snapshot.evaluationUpdatedAt != null ||
-            _snapshot.evaluations.isNotEmpty,
+      SmartWorkPageView.sport => _snapshot.sportUpdatedAt != null || _snapshot.sportGrades.isNotEmpty,
+      SmartWorkPageView.scholarships => _snapshot.scholarshipUpdatedAt != null || _snapshot.scholarships.isNotEmpty,
+      SmartWorkPageView.evaluation => _snapshot.evaluationUpdatedAt != null || _snapshot.evaluations.isNotEmpty,
       _ => false,
     };
   }
@@ -684,10 +768,7 @@ class SmartWorkPageState extends State<SmartWorkPage> {
                 icon: 'smart_work_grid.svg',
                 title: '学工服务',
                 detail: EcjtuMetrics.phoneLayout(context) ? '' : '查看原版智慧学工全部服务',
-                onPressed: _entry(
-                  RemoteFeature.smartWorkServices,
-                  _openServiceMenu,
-                ),
+                onPressed: _entry(RemoteFeature.smartWorkServices, _openServiceMenu),
               ),
             ),
             SizedBox(height: workbenchEntryGap(context)),
@@ -716,10 +797,7 @@ class SmartWorkPageState extends State<SmartWorkPage> {
                     detail: EcjtuMetrics.phoneLayout(context)
                         ? ''
                         : '查看学工消息与审批通知',
-                    onPressed: _entry(
-                      RemoteFeature.smartWorkNotifications,
-                      _openNotifications,
-                    ),
+                    onPressed: _entry(RemoteFeature.smartWorkNotifications, _openNotifications),
                   ),
                   if (_unreadCount > 0)
                     Positioned(
@@ -731,6 +809,17 @@ class SmartWorkPageState extends State<SmartWorkPage> {
               ),
             ),
           ],
+        ),
+        Align(
+          alignment: Alignment.topLeft,
+          child: SmartWorkSessionStatus(
+            authenticated: widget.authenticated,
+            pending: _loginBusy || widget.authenticating,
+            title: _sessionTitle,
+            detail: _sessionDetail,
+            actionLabel: _sessionActionLabel,
+            onAction: _sessionAction,
+          ),
         ),
       ],
     );
@@ -753,17 +842,17 @@ class SmartWorkPageState extends State<SmartWorkPage> {
     final generation = ++_notificationGeneration;
     _notificationsLoading = false;
     await _loadNotificationGroups();
-    if (!mounted ||
-        generation != _notificationGeneration ||
-        _view != SmartWorkPageView.notifications ||
-        _selectedNotificationGroup == null) {
-      return;
-    }
+    if (!mounted || generation != _notificationGeneration ||
+        _view != SmartWorkPageView.notifications || _selectedNotificationGroup == null) return;
     await _loadNextNotificationPage(restart: true);
   }
 
   Future<void> _loadNotificationGroups() async {
     final generation = ++_groupGeneration;
+    if (widget.offline) {
+      if (mounted) setState(() => _notificationsLoading = false);
+      return;
+    }
     final studentId = widget.studentId;
     try {
       final groups = await widget.loadNotificationGroups();
@@ -800,9 +889,7 @@ class SmartWorkPageState extends State<SmartWorkPage> {
 
   void _selectNotificationGroup(String key) {
     if (_selectedNotificationGroup case final selected?) {
-      if (_notificationGroupKey(selected) == key && _notificationsError == null) {
-        return;
-      }
+      if (_notificationGroupKey(selected) == key && _notificationsError == null) return;
     }
     ++_notificationGeneration;
     final group = key.isEmpty
@@ -819,7 +906,7 @@ class SmartWorkPageState extends State<SmartWorkPage> {
       _notificationsError = null;
     });
     if (group != null) unawaited(_loadNextNotificationPage(restart: true));
-    if (group != null && group.unreadCount > 0) {
+    if (!widget.offline && group != null && group.unreadCount > 0) {
       unawaited(_markNotificationGroupRead(group));
     }
   }
@@ -834,11 +921,9 @@ class SmartWorkPageState extends State<SmartWorkPage> {
         modular: group.modular,
         sendUid: group.sendUid,
       );
-      if (!mounted || widget.studentId != studentId) return;
+      if (!mounted || widget.studentId != studentId || widget.offline) return;
       await _refreshUnreadCount();
-      if (mounted &&
-          widget.studentId == studentId &&
-          generation == _groupGeneration) {
+      if (mounted && widget.studentId == studentId && generation == _groupGeneration) {
         setState(() {
           _notificationGroups = [
             for (final item in _notificationGroups)
@@ -882,7 +967,9 @@ class SmartWorkPageState extends State<SmartWorkPage> {
   }
 
   Future<void> _loadNextNotificationPage({bool restart = false}) async {
-    if (_notificationsLoading || _selectedNotificationGroup == null) {
+    if (_notificationsLoading ||
+        widget.offline ||
+        _selectedNotificationGroup == null) {
       return;
     }
     final generation = _notificationGeneration;
@@ -931,9 +1018,7 @@ class SmartWorkPageState extends State<SmartWorkPage> {
           _notificationTotals[key] = results[index].items.isEmpty
               ? items.length
               : results[index].total;
-          _notificationNextPages[key] = restart
-              ? 2
-              : (_notificationNextPages[key] ?? 1) + 1;
+          _notificationNextPages[key] = restart ? 2 : (_notificationNextPages[key] ?? 1) + 1;
         }
         _notifications = [
           for (final group in activeGroups)
@@ -1057,14 +1142,10 @@ class SmartWorkPageState extends State<SmartWorkPage> {
             if (_notifications.isNotEmpty) _notificationList(lazy: lazy),
             if (_notificationsLoading)
               const SmartWorkLoading(message: '正在读取学工通知'),
-            if ((_notificationTotals.containsKey(
-                      _notificationGroupKey(selected),
-                    ) ||
-                    (!_notificationsLoading && _notificationsError == null)) &&
+            if ((_notificationTotals.containsKey(_notificationGroupKey(selected)) ||
+                (!_notificationsLoading && _notificationsError == null)) &&
                 _notifications.isEmpty)
-              SmartWorkPersonalNote(
-                message: BusinessUpdates.layout('学工通知').empty ?? '暂无通知',
-              ),
+              SmartWorkPersonalNote(message: BusinessUpdates.layout('学工通知').empty ?? '暂无通知'),
             if (!_notificationsLoading && _notificationHasMore)
               TextButton(
                 onPressed: () => unawaited(_loadNextNotificationPage()),
@@ -1095,19 +1176,9 @@ class SmartWorkPageState extends State<SmartWorkPage> {
       return _SmartWorkNotificationRow(
         item: item,
         first: index == 0,
-        onPressed: () => showEcjtuDialog<void>(
-          context: context,
-          builder: (dialogContext) => EcjtuDialog(
-            title: Text(item.sender.isEmpty ? '学工通知' : item.sender),
-            content: SelectableText(item.content),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext),
-                child: const Text('关闭'),
-              ),
-            ],
-          ),
-        ),
+        onPressed: item.link == null || widget.onOpenUrl == null
+            ? null
+            : () => widget.onOpenUrl!(item.link!, title: '学工通知'),
       );
     }
 
@@ -1214,9 +1285,7 @@ class SmartWorkPageState extends State<SmartWorkPage> {
     if (_serviceMenuLoading || _serviceSections.isEmpty) {
       return SliverList.list(children: sections);
     }
-    if (_serviceMenuError != null) {
-      return SmartWorkTileGrid.sliverList(sections);
-    }
+    if (_serviceMenuError != null) return SmartWorkTileGrid.sliverList(sections);
     final cached = _serviceSliver;
     if (cached != null &&
         cached.sections == _serviceSections &&
@@ -1224,11 +1293,7 @@ class SmartWorkPageState extends State<SmartWorkPage> {
       return cached.sliver;
     }
     final list = SmartWorkTileGrid.sliverList(sections);
-    _serviceSliver = (
-      sections: _serviceSections,
-      compact: compact,
-      sliver: list,
-    );
+    _serviceSliver = (sections: _serviceSections, compact: compact, sliver: list);
     return list;
   }
 
@@ -1251,7 +1316,10 @@ class SmartWorkPageState extends State<SmartWorkPage> {
   }
 
   Widget _buildMenu() {
-    final reading = _view == SmartWorkPageView.menu && _personalRefreshing;
+    final reading =
+        widget.authenticated &&
+        _view == SmartWorkPageView.menu &&
+        _personalRefreshing;
     final targets = reading ? const <_PersonalMenuTarget>[] : _menuTargets();
     final hasSnapshot = _hasSnapshot;
     return _page(
@@ -1259,13 +1327,24 @@ class SmartWorkPageState extends State<SmartWorkPage> {
       backTitle: '返回智慧学工',
       onBack: _goModule,
       children: [
-        if (_error != null)
-          SmartWorkInlineMessage(message: _error!, error: true),
-        if (_failures.isNotEmpty && hasSnapshot)
-          SmartWorkLoading(message: _failures.join('\n')),
-        if (reading) const SmartWorkLoading(message: '正在读取学工信息'),
-        if (!reading && !_loading && targets.isEmpty && _error == null)
-          const SmartWorkPersonalNote(message: '暂无已保存的学工信息'),
+        // Not signed in: never surface a sync failure panel. The note below
+        // already explains the state, and an error banner here is what made
+        // the page look broken before the user had signed in at all.
+        if (!widget.authenticated) ...[
+          const SmartWorkPersonalNote(message: '你当前未登录，将显示本地缓存信息'),
+          if (_loading && !hasSnapshot)
+            const SmartWorkLoading(message: '正在读取本地缓存'),
+          if (!_loading && targets.isEmpty && !hasSnapshot)
+            const SmartWorkPersonalNote(message: '暂无已保存的学工信息'),
+        ] else ...[
+          if (_error != null)
+            SmartWorkInlineMessage(message: _error!, error: true),
+          if (_failures.isNotEmpty && hasSnapshot)
+            SmartWorkLoading(message: _failures.join('\n')),
+          if (reading) const SmartWorkLoading(message: '正在读取学工信息'),
+          if (!reading && !_loading && targets.isEmpty && _error == null)
+            const SmartWorkPersonalNote(message: '暂无已保存的学工信息'),
+        ],
         if (targets.isNotEmpty)
           SmartWorkTileGrid(
             itemCount: targets.length,
@@ -1281,9 +1360,7 @@ class SmartWorkPageState extends State<SmartWorkPage> {
                 icon: _personalIconFor(target),
                 compact: compact,
                 onPressed: () {
-                  if (_view == SmartWorkPageView.menu && _personalRefreshing) {
-                    return;
-                  }
+                  if (_view == SmartWorkPageView.menu && _personalRefreshing) return;
                   _openTarget(target);
                 },
               );
@@ -1297,20 +1374,31 @@ class SmartWorkPageState extends State<SmartWorkPage> {
   Widget _buildProfile() {
     final profile = _snapshot.studentProfile;
     final profileError = _error ?? _failureFor('学籍信息');
-    final avatarSource = profile?.avatar.trim() ?? '';
+    final officialUrl = _snapshot.menuItems
+        .where((item) => item.name == '学籍信息')
+        .map((item) => item.url.trim())
+        .firstWhere((url) => url.isNotEmpty, orElse: () => '');
+    final avatarSource = profile == null
+        ? ''
+        : (profile.avatar.trim().isNotEmpty
+              ? profile.avatar.trim()
+              : profile.avatarUrl.trim());
     return _page(
       title: '学籍信息',
       backTitle: '返回学工信息',
       onBack: _goMenu,
       children: [
         if (_loading && profile == null)
-          const SmartWorkLoading(message: '正在读取学籍信息'),
-        if (profileError != null) SmartWorkLoading(message: profileError),
+          const SmartWorkLoading(message: '正在同步学籍信息'),
+        if (profileError != null)
+          SmartWorkLoading(message: profileError),
         if (profile == null &&
             !_loading &&
             _error == null &&
             profileError == null)
-          SmartWorkPersonalNote(message: '暂无可同步的学籍信息'),
+          SmartWorkPersonalNote(
+            message: widget.authenticated ? '暂无可同步的学籍信息' : '当前没有本地缓存的学籍信息',
+          ),
         if (profile != null) ...[
           SmartWorkProfileCard(
             profile: profile,
@@ -1321,6 +1409,11 @@ class SmartWorkPageState extends State<SmartWorkPage> {
                 ? null
                 : () => _showAvatar(avatarSource),
           ),
+          if (widget.authenticated &&
+              !_personalRefreshing &&
+              profileError == null &&
+              officialUrl.isNotEmpty)
+            _openOfficialButton('前往官网修改', officialUrl),
           SmartWorkUpdatedLabel(updatedAt: _snapshot.studentUpdatedAt),
         ],
       ],
@@ -1350,11 +1443,13 @@ class SmartWorkPageState extends State<SmartWorkPage> {
       onBack: _goMenu,
       children: [
         if (_loading && profile == null)
-          const SmartWorkLoading(message: '正在读取学籍信息'),
+          const SmartWorkLoading(message: '正在同步学籍信息'),
         if (error.isNotEmpty && profile == null)
           SmartWorkLoading(message: error),
         if (profile == null && !_loading)
-          SmartWorkPersonalNote(message: '暂无可同步的学籍信息'),
+          SmartWorkPersonalNote(
+            message: widget.authenticated ? '暂无可同步的学籍信息' : '当前没有本地缓存的学籍信息',
+          ),
         if (profile != null) ...[
           if (error.isNotEmpty) SmartWorkLoading(message: error),
           SmartWorkStudentSection(
@@ -1364,8 +1459,7 @@ class SmartWorkPageState extends State<SmartWorkPage> {
               onPressed: () => setState(() => _familyVisible = !_familyVisible),
               label: '家庭信息',
             ),
-            child: _recordTable(
-              '家庭信息',
+            child: _recordTable('家庭信息',
               columns: const ['姓名', '关系', '出生日期', '年龄', '联系方式', '工作单位'],
               rows: rows,
               emptyLabel: '暂无家庭信息',
@@ -1373,9 +1467,7 @@ class SmartWorkPageState extends State<SmartWorkPage> {
               embedded: true,
             ),
           ),
-          SmartWorkUpdatedLabel(
-            updatedAt: _snapshot.profileSectionUpdatedAt['family'],
-          ),
+          SmartWorkUpdatedLabel(updatedAt: _snapshot.profileSectionUpdatedAt['family']),
         ],
       ],
     );
@@ -1393,7 +1485,9 @@ class SmartWorkPageState extends State<SmartWorkPage> {
       children: [
         if (error.isNotEmpty) SmartWorkLoading(message: error),
         if (profile == null)
-          SmartWorkPersonalNote(message: '暂无宿舍信息')
+          SmartWorkPersonalNote(
+            message: widget.authenticated ? '暂无宿舍信息' : '当前没有本地缓存的宿舍信息',
+          )
         else ...[
           SmartWorkStudentSection(
             title: '宿舍成员',
@@ -1404,9 +1498,7 @@ class SmartWorkPageState extends State<SmartWorkPage> {
                 ? const SmartWorkPersonalNote(message: '暂无宿舍成员信息')
                 : SmartWorkDormitoryGrid(members: members),
           ),
-          SmartWorkUpdatedLabel(
-            updatedAt: _snapshot.profileSectionUpdatedAt['dormitory'],
-          ),
+          SmartWorkUpdatedLabel(updatedAt: _snapshot.profileSectionUpdatedAt['dormitory']),
         ],
       ],
     );
@@ -1419,15 +1511,27 @@ class SmartWorkPageState extends State<SmartWorkPage> {
         profile?.enrollmentChanges
             .map(
               (record) => <String>[
-                for (final field in const [
-                  '异动操作',
-                  '类型',
+                _pick(record, const ['异动操作', 'operation', 'operate', 'action']),
+                _pick(record, const ['类型', 'type', 'changeType']),
+                _pick(record, const [
                   '原专业班级',
+                  'oldClass',
+                  'beforeClass',
+                  'oldbjname',
+                ]),
+                _pick(record, const [
                   '新专业班级',
+                  'newClass',
+                  'afterClass',
+                  'newbjname',
+                ]),
+                _pick(record, const [
                   '异动时间',
-                  '原因',
-                ])
-                  record[field] ?? '',
+                  'changeTime',
+                  'createtime',
+                  'updatetime',
+                ]),
+                _pick(record, const ['原因', 'reason', 'remark', 'beizhu']),
               ],
             )
             .toList(growable: false) ??
@@ -1438,17 +1542,18 @@ class SmartWorkPageState extends State<SmartWorkPage> {
       onBack: _goMenu,
       children: [
         if (_loading && profile == null)
-          const SmartWorkLoading(message: '正在读取学籍信息'),
+          const SmartWorkLoading(message: '正在同步学籍信息'),
         if (error.isNotEmpty && profile == null)
           SmartWorkLoading(message: error),
         if (profile == null && !_loading)
-          SmartWorkPersonalNote(message: '暂无可同步的学籍信息'),
+          SmartWorkPersonalNote(
+            message: widget.authenticated ? '暂无可同步的学籍信息' : '当前没有本地缓存的学籍信息',
+          ),
         if (profile != null) ...[
           if (error.isNotEmpty) SmartWorkLoading(message: error),
           SmartWorkStudentSection(
             title: '学籍异动',
-            child: _recordTable(
-              '学籍异动',
+            child: _recordTable('学籍异动',
               columns: const ['异动操作', '类型', '原专业班级', '新专业班级', '异动时间', '原因'],
               rows: rows,
               emptyLabel: '暂无学籍异动记录',
@@ -1456,9 +1561,7 @@ class SmartWorkPageState extends State<SmartWorkPage> {
               embedded: true,
             ),
           ),
-          SmartWorkUpdatedLabel(
-            updatedAt: _snapshot.profileSectionUpdatedAt['changes'],
-          ),
+          SmartWorkUpdatedLabel(updatedAt: _snapshot.profileSectionUpdatedAt['changes']),
         ],
       ],
     );
@@ -1472,10 +1575,13 @@ class SmartWorkPageState extends State<SmartWorkPage> {
       onBack: _goMenu,
       children: [
         if (_loading && _snapshot.sportGrades.isEmpty)
-          const SmartWorkLoading(message: '正在读取体测成绩'),
-        if (sportError != null) SmartWorkLoading(message: sportError),
+          const SmartWorkLoading(message: '正在同步体测成绩'),
+        if (sportError != null)
+          SmartWorkLoading(message: sportError),
         if (_snapshot.sportGrades.isEmpty && !_loading)
-          SmartWorkPersonalNote(message: '已同步，暂无体测成绩'),
+          SmartWorkPersonalNote(
+            message: widget.authenticated ? '已同步，暂无体测成绩' : '当前没有本地缓存的体测成绩',
+          ),
         for (final grade in _snapshot.sportGrades)
           SmartWorkSportCard(grade: grade),
         SmartWorkUpdatedLabel(updatedAt: _snapshot.sportUpdatedAt),
@@ -1549,6 +1655,7 @@ class SmartWorkPageState extends State<SmartWorkPage> {
     if (confirmed != true || !mounted) return;
     setState(() => _enrollmentDownloading = true);
     try {
+      // 先取内容与官方文件名（含姓名学号），再用它作为保存对话框的建议名。
       final file = await download();
       if (file.bytes.length < 4 ||
           file.bytes[0] != 0x50 ||
@@ -1565,9 +1672,13 @@ class SmartWorkPageState extends State<SmartWorkPage> {
           XTypeGroup(label: 'Word', extensions: ['docx']),
         ],
       );
-      if (path != null && mounted) _showMessage('入学登记表已保存');
-    } catch (_) {
-      if (mounted) _showMessage('入学登记表保存失败');
+      if (path != null && mounted) _showMessage('入学登记表已保存到 $path');
+    } catch (error, stackTrace) {
+      debugPrint('入学登记表下载失败：${error.runtimeType}');
+      debugPrintStack(stackTrace: stackTrace);
+      if (mounted) {
+        _showMessage(error.toString().replaceFirst('Bad state: ', '').trim());
+      }
     } finally {
       if (mounted) setState(() => _enrollmentDownloading = false);
     }
@@ -1581,10 +1692,13 @@ class SmartWorkPageState extends State<SmartWorkPage> {
       onBack: _goMenu,
       children: [
         if (_loading && _snapshot.evaluations.isEmpty)
-          const SmartWorkLoading(message: '正在读取综测信息'),
-        if (evaluationError != null) SmartWorkLoading(message: evaluationError),
+          const SmartWorkLoading(message: '正在同步综测信息'),
+        if (evaluationError != null)
+          SmartWorkLoading(message: evaluationError),
         if (_snapshot.evaluations.isEmpty && !_loading)
-          SmartWorkPersonalNote(message: '已同步，暂无综测信息'),
+          SmartWorkPersonalNote(
+            message: widget.authenticated ? '已同步，暂无综测信息' : '当前没有本地缓存的综测信息',
+          ),
         for (final evaluation in _snapshot.evaluations)
           SmartWorkEvaluationCard(evaluation: evaluation),
         SmartWorkUpdatedLabel(updatedAt: _snapshot.evaluationUpdatedAt),
@@ -1607,12 +1721,9 @@ class SmartWorkPageState extends State<SmartWorkPage> {
         if (scholarshipError != null)
           SmartWorkLoading(message: scholarshipError),
         if (_snapshot.scholarships.isEmpty && !_loading)
-          SmartWorkPersonalNote(
-            message: BusinessUpdates.layout('我的奖学金').empty ?? '暂无奖学金信息',
-          ),
+          SmartWorkPersonalNote(message: BusinessUpdates.layout('我的奖学金').empty ?? '暂无奖学金信息'),
         if (_snapshot.scholarships.isNotEmpty)
-          _recordTable(
-            '我的奖学金',
+          _recordTable('我的奖学金',
             columns: const ['学年学期', '奖学金', '课程成绩'],
             rows: rows,
             emptyLabel: '暂无奖学金信息',
@@ -1649,8 +1760,8 @@ class SmartWorkPageState extends State<SmartWorkPage> {
     final name = target?.name ?? _genericRecords?.name ?? '个人记录';
     final records = _genericRecords;
     final rawRows = records?.records ?? const <Map<String, String>>[];
-    if (name == '我的奖状' || name == '我的荣誉') {
-      return _buildHonor(name, records, rawRows);
+    if (name == '我的奖状') {
+      return _buildHonor(name, target, records, rawRows);
     }
     final columns = rawRows.isEmpty
         ? _genericColumns(name)
@@ -1667,12 +1778,17 @@ class SmartWorkPageState extends State<SmartWorkPage> {
           SmartWorkLoading(message: '正在读取$name'),
         if (_genericError != null) SmartWorkLoading(message: _genericError!),
         if (records != null || (!_genericLoading && _genericError == null))
-          _recordTable(
-            name,
+          _recordTable(name,
             columns: columns,
             rows: rows,
             emptyLabel: '暂无$name',
           ),
+        if (!_genericLoading &&
+            _genericError == null &&
+            records != null &&
+            _applicationItems.contains(name) &&
+            target?.url.isNotEmpty == true)
+          _openOfficialButton('+ $name申报', target!.url),
         SmartWorkUpdatedLabel(updatedAt: records?.updatedAt),
       ],
     );
@@ -1680,6 +1796,7 @@ class SmartWorkPageState extends State<SmartWorkPage> {
 
   Widget _buildHonor(
     String name,
+    _PersonalMenuTarget? target,
     SmartWorkGenericRecords? records,
     List<Map<String, String>> rawRows,
   ) {
@@ -1691,13 +1808,20 @@ class SmartWorkPageState extends State<SmartWorkPage> {
         if (_genericLoading && records == null)
           const SmartWorkLoading(message: '正在读取奖状'),
         if (_genericError != null) SmartWorkLoading(message: _genericError!),
-        if (rawRows.isEmpty &&
-            (records != null || (!_genericLoading && _genericError == null)))
-          SmartWorkGenericEmpty(
-            message: BusinessUpdates.layout(name).empty ?? '暂无荣誉',
-          ),
+        if (rawRows.isEmpty && (records != null || (!_genericLoading && _genericError == null)))
+          SmartWorkGenericEmpty(message: BusinessUpdates.layout(name).empty ?? '暂无奖状'),
         for (var index = 0; index < rawRows.length; index++)
-          _HonorCertificate(record: rawRows[index]),
+          _HonorCertificate(
+            record: rawRows[index],
+            url: _certificateUrl(rawRows[index]),
+            onOpenUrl: widget.onOpenUrl,
+            onOpenCertificate: widget.onOpenCertificate,
+          ),
+        if (!_genericLoading &&
+            _genericError == null &&
+            records?.source == 'award-management' &&
+            target?.url.isNotEmpty == true)
+          _openOfficialButton('前往官网奖状管理', target!.url),
         SmartWorkUpdatedLabel(updatedAt: records?.updatedAt),
       ],
     );
@@ -1719,7 +1843,7 @@ class SmartWorkPageState extends State<SmartWorkPage> {
     );
     final gap = SizedBox(height: EcjtuMetrics.pageHeaderGapFor(context));
     final sections = _withSpacing(children, compact ? 14 : 18);
-    final advisory = FeatureAdvisory(switch (_view) {
+    final advisory = FeatureAdvisory(switch(_view) {
       SmartWorkPageView.module => RemoteFeature.smartWork,
       SmartWorkPageView.notifications => RemoteFeature.smartWorkNotifications,
       SmartWorkPageView.serviceMenu => RemoteFeature.smartWorkServices,
@@ -1747,7 +1871,7 @@ class SmartWorkPageState extends State<SmartWorkPage> {
           child: Align(alignment: Alignment.topLeft, child: header),
         ),
         SliverToBoxAdapter(child: gap),
-        SliverToBoxAdapter(child: advisory),
+        SliverToBoxAdapter(child:advisory),
         _serviceList(sections, compact),
       ];
       return LayoutBuilder(
@@ -1755,7 +1879,7 @@ class SmartWorkPageState extends State<SmartWorkPage> {
         builder: (context, constraints) {
           final size = constraints.biggest;
           final metrics = EcjtuMetrics.columnForContext(context, size);
-
+          // SliverPadding adds its leading inset to the list's cache origin.
           return EcjtuPageSlivers(
             controller: sectionScroll,
             scrollCacheExtent: ScrollCacheExtent.pixels(
@@ -1788,12 +1912,8 @@ class SmartWorkPageState extends State<SmartWorkPage> {
 
   void _openTarget(_PersonalMenuTarget target) {
     if (target.section == _view ||
-        (_view == SmartWorkPageView.generic &&
-            _selectedGeneric?.name == target.name &&
-            _selectedGeneric?.url == target.url &&
-            _genericError == null)) {
-      return;
-    }
+        (_view == SmartWorkPageView.generic && _selectedGeneric?.name == target.name &&
+            _selectedGeneric?.url == target.url && _genericError == null)) return;
     if (target.section == SmartWorkPageView.enrollment) {
       unawaited(_downloadEnrollment());
       return;
@@ -1851,6 +1971,8 @@ class SmartWorkPageState extends State<SmartWorkPage> {
   int _serviceMenuGeneration = 0;
   Future<SmartWorkPersonalSnapshot>? _openingSnapshot;
 
+  // The directory and the personal pane can open in the same update. Only
+  // share a pending read, so later entries see cache writes and invalidations.
   Future<SmartWorkPersonalSnapshot> _readOpeningSnapshot() {
     final pending = _openingSnapshot;
     if (pending != null) return pending;
@@ -1871,6 +1993,7 @@ class SmartWorkPageState extends State<SmartWorkPage> {
     final generation = ++_serviceMenuGeneration;
     final studentId = widget.studentId;
     final loadServiceMenu = widget.loadServiceMenu;
+    final offline = widget.offline;
     List<SmartWorkServiceMenuItem>? fallback;
     bool current() =>
         mounted &&
@@ -1878,15 +2001,14 @@ class SmartWorkPageState extends State<SmartWorkPage> {
         widget.studentId == studentId;
 
     setState(() {
-      _serviceMenuLoading = widget.serviceMenuFresh?.call() != true;
+      _serviceMenuLoading = !offline && widget.serviceMenuFresh?.call() != true;
       _serviceMenuError = null;
     });
     try {
       final cached = await _readOpeningSnapshot();
       if (!current()) return;
-      final fresh =
-          cached.serviceMenu.isNotEmpty &&
-          widget.serviceMenuFresh?.call() == true;
+      final fresh = offline ||
+          (cached.serviceMenu.isNotEmpty && widget.serviceMenuFresh?.call() == true);
       fallback = cached.serviceMenu;
       if (!fresh && !_serviceMenuLoading) {
         setState(() => _serviceMenuLoading = true);
@@ -1907,40 +2029,42 @@ class SmartWorkPageState extends State<SmartWorkPage> {
     }
   }
 
-  bool _serviceOrigin = false;
-
   void _openService(SmartWorkServiceMenuItem item) {
     if (_serviceMenuLoading || _serviceItems?.contains(item) != true) return;
-    final target = _menuTargets()
-        .where((target) => target.name == item.name)
-        .firstOrNull;
-    _serviceOrigin = target?.section != SmartWorkPageView.enrollment;
-    _openTarget(target ?? _PersonalMenuTarget(name: item.name, url: item.url));
+    if (widget.localDemoAccount) {
+      final target = _menuTargets()
+          .where((target) => target.name == item.name)
+          .firstOrNull;
+      _openTarget(
+        target ?? _PersonalMenuTarget(name: item.name, url: item.url),
+      );
+      return;
+    }
+    final callback = widget.onOpenUrl;
+    if (callback == null) return;
+    final url = Uri.tryParse(item.url);
+    if (url == null) return;
+    callback(url, title: item.name);
   }
 
   Future<void> _loadGeneric(_PersonalMenuTarget target) async {
     final studentId = widget.studentId;
     final generation = ++_genericGeneration;
-    const source = '';
-    bool current() =>
-        mounted &&
-        widget.studentId == studentId &&
-        generation == _genericGeneration &&
-        identical(_selectedGeneric, target);
+    final source = target.name == '我的奖状' ? 'award-management' : '';
+    bool current() => mounted && widget.studentId == studentId &&
+        generation == _genericGeneration && identical(_selectedGeneric, target);
     try {
       final snapshot = await _readOpeningSnapshot();
       if (!current()) return;
-      final cached = snapshot.genericRecords[target.name];
+      final cached = (widget.demoMode && !widget.localDemoAccount
+          ? DemoModeData.smartWork(snapshot) : snapshot).genericRecords[target.name];
       setState(() {
-        _genericRecords =
-            cached != null &&
-                cached.source == source &&
-                (cached.url == target.url || cached.url.isEmpty)
-            ? cached
-            : null;
-        _genericLoading = true;
+        _genericRecords = cached != null && cached.source == source &&
+            (cached.url == target.url || cached.url.isEmpty) ? cached : null;
+        _genericLoading = !widget.offline;
         _genericError = null;
       });
+      if (widget.offline) return;
       final records = await widget.loadGeneric(
         name: target.name,
         url: target.url,
@@ -1948,11 +2072,14 @@ class SmartWorkPageState extends State<SmartWorkPage> {
       );
       if (!current()) return;
       setState(() {
-        _genericRecords = records;
+        final displayed = widget.demoMode && !widget.localDemoAccount
+            ? DemoModeData.genericRecords(records)
+            : records;
+        _genericRecords = displayed;
         _snapshot = _snapshot.copyWith(
           genericRecords: <String, SmartWorkGenericRecords>{
             ..._snapshot.genericRecords,
-            target.name: records,
+            target.name: displayed,
           },
         );
         _genericLoading = false;
@@ -1968,19 +2095,7 @@ class SmartWorkPageState extends State<SmartWorkPage> {
   }
 
   void _goMenu() {
-    if (_view != SmartWorkPageView.module &&
-        widget.onShortcutBack?.call() == true) {
-      return;
-    }
-    if (_view == widget.initialView && _view != SmartWorkPageView.module) {
-      widget.onBack();
-      return;
-    }
-    if (_serviceOrigin) {
-      _serviceOrigin = false;
-      _openServiceMenu();
-      return;
-    }
+    if (_view != SmartWorkPageView.module && widget.onShortcutBack?.call() == true) return;
     if (_view == SmartWorkPageView.menu) return;
     setState(() {
       _view = SmartWorkPageView.menu;
@@ -1994,12 +2109,7 @@ class SmartWorkPageState extends State<SmartWorkPage> {
   }
 
   void _goModule() {
-    if (_view == widget.initialView && _view != SmartWorkPageView.module) {
-      widget.onBack();
-      return;
-    }
-    if (EcjtuDesktopNavigationScope.secondaryOf(context) &&
-        widget.initialView != SmartWorkPageView.module) {
+    if (EcjtuDesktopNavigationScope.secondaryOf(context)) {
       _goMenu();
       return;
     }
@@ -2023,7 +2133,9 @@ class SmartWorkPageState extends State<SmartWorkPage> {
     SmartWorkPersonalSnapshot? fallback;
     setState(() {
       _personalRefreshing = requestedView == SmartWorkPageView.menu
-          ? widget.personalMenuFresh?.call() != true
+          ? widget.authenticated &&
+                !widget.offline &&
+                widget.personalMenuFresh?.call() != true
           : _personalViewTitle != null;
       _error = null;
       _failures = const <String>[];
@@ -2032,22 +2144,23 @@ class SmartWorkPageState extends State<SmartWorkPage> {
     try {
       final cached = await _readOpeningSnapshot();
       if (!mounted || generation != _loadGeneration) return;
-      fallback = cached;
-      final fetchMenu =
-          requestedView == SmartWorkPageView.menu &&
-          !cachedOnly &&
-          (cached.menuItems.isEmpty ||
-              widget.personalMenuFresh?.call() != true);
+      final displayCached = widget.demoMode && !widget.localDemoAccount
+          ? DemoModeData.smartWork(cached)
+          : cached;
+      fallback = displayCached;
+      final fetchMenu = requestedView == SmartWorkPageView.menu &&
+          !widget.offline && !cachedOnly && widget.authenticated &&
+          (cached.menuItems.isEmpty || widget.personalMenuFresh?.call() != true);
       setState(() {
-        _snapshot = cached;
+        _snapshot = displayCached;
         _loading = false;
         if (requestedView == SmartWorkPageView.menu) {
           _personalRefreshing = fetchMenu;
-        } else if (cachedOnly) {
+        } else if (widget.offline || cachedOnly) {
           _personalRefreshing = false;
         }
       });
-      if (cachedOnly) return;
+      if (widget.offline || cachedOnly) return;
       if (_personalViewTitle == null) {
         if (requestedView == SmartWorkPageView.menu) {
           if (fetchMenu) {
@@ -2060,7 +2173,9 @@ class SmartWorkPageState extends State<SmartWorkPage> {
               menuUpdatedAt: cachedMenu.menuUpdatedAt,
             );
             setState(() {
-              _snapshot = snapshot;
+              _snapshot = widget.demoMode && !widget.localDemoAccount
+                  ? DemoModeData.smartWork(snapshot)
+                  : snapshot;
             });
           }
           setState(() => _personalRefreshing = false);
@@ -2081,12 +2196,17 @@ class SmartWorkPageState extends State<SmartWorkPage> {
           ? await widget.loadPersonalSection!(section)
           : await widget.loadPersonal(refresh: true);
       if (!mounted || generation != _loadGeneration) return;
+      final displaySnapshot = widget.demoMode && !widget.localDemoAccount
+          ? DemoModeData.smartWork(result.snapshot)
+          : result.snapshot;
       setState(() {
-        _snapshot = result.snapshot;
+        _snapshot = displaySnapshot;
         _loading = false;
         _personalRefreshing = false;
         _failures = result.failures;
-        _error = result.failures.isNotEmpty ? result.failures.join('\n') : null;
+        _error = result.failures.isNotEmpty
+            ? result.failures.join('\n')
+            : null;
       });
     } catch (error) {
       if (!mounted || generation != _loadGeneration) return;
@@ -2096,6 +2216,74 @@ class SmartWorkPageState extends State<SmartWorkPage> {
         _personalRefreshing = false;
         _error = error.toString().replaceFirst('Bad state: ', '');
       });
+    }
+  }
+
+  Future<void> _loadAccountState() async {
+    final loader = widget.readHasSavedPassword;
+    final studentId = widget.studentId;
+    if (loader == null || widget.studentId.trim().isEmpty) {
+      if (mounted) setState(() => _hasSavedPassword = false);
+      return;
+    }
+    try {
+      final value = await loader();
+      if (mounted && widget.studentId == studentId) setState(() => _hasSavedPassword = value);
+    } catch (_) {
+      if (mounted && widget.studentId == studentId) setState(() => _hasSavedPassword = false);
+    }
+  }
+
+  String? get _sessionTitle {
+    if (widget.authenticated) return '智慧学工会话可用';
+    if (_loginBusy || widget.authenticating) return '正在登录';
+    if (_hasSavedPassword == false) return '尚未登录';
+    if (_hasSavedPassword == true) return '未登录';
+    return '未确认登录状态';
+  }
+
+  String? get _sessionDetail {
+    if (widget.authenticated || _loginBusy || widget.authenticating) return '';
+    if (_loginError.isNotEmpty) return _loginError;
+    if (_hasSavedPassword == false) return '当前账号没有保存智慧交大密码';
+    if (_hasSavedPassword == true) return '可使用已保存的智慧交大密码登录';
+    return '可先查看本地保存的学工信息，有网络后可重新登录';
+  }
+
+  String? get _sessionActionLabel {
+    if (widget.authenticated || _loginBusy || widget.authenticating)
+      return null;
+    if (_hasSavedPassword == false) return '账户管理';
+    if (_hasSavedPassword == true) return '重新登录智慧学工';
+    return null;
+  }
+
+  VoidCallback? get _sessionAction {
+    if (widget.authenticated || _loginBusy || widget.authenticating)
+      return null;
+    if (_hasSavedPassword == false) return widget.onManageAccounts;
+    if (_hasSavedPassword == true) return _loginSmartWork;
+    return null;
+  }
+
+  Future<void> _loginSmartWork() async {
+    final login = widget.onLogin;
+    if (login == null || _loginBusy) return;
+    setState(() {
+      _loginBusy = true;
+      _loginError = '';
+    });
+    try {
+      await login();
+      await _loadPersonal();
+    } catch (error) {
+      if (mounted) {
+        setState(
+          () => _loginError = error.toString().replaceFirst('Bad state: ', ''),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _loginBusy = false);
     }
   }
 
@@ -2159,16 +2347,75 @@ class SmartWorkPageState extends State<SmartWorkPage> {
     return '${text.substring(0, 1)}${'*' * stars}';
   }
 
+  Widget _openOfficialButton(String label, String value) {
+    if (widget.localDemoAccount || widget.onOpenUrl == null)
+      return const SizedBox.shrink();
+    final size = MediaQuery.sizeOf(context);
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: TextButton(
+        onPressed: () => widget.onOpenUrl!(Uri.parse(value), title: label),
+        style: TextButton.styleFrom(
+          foregroundColor: EcjtuColors.textFrom(
+            context,
+            Theme.of(context).brightness == Brightness.dark
+                ? const Color(0xFF9ACDF0)
+                : const Color(0xFF176795),
+          ),
+          backgroundColor: EcjtuColors.surfaceFrom(
+            context,
+            Theme.of(context).brightness == Brightness.dark
+                ? const Color(0xFF12263A)
+                : const Color(0xFFF5FBFF),
+          ),
+          minimumSize: const Size(0, 36),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(6),
+            side: BorderSide(
+              color: EcjtuColors.borderFrom(
+                context,
+                Theme.of(context).brightness == Brightness.dark
+                    ? const Color(0xFF315D7E)
+                    : const Color(0xFFA8C9E1),
+              ),
+            ),
+          ),
+          textStyle: EcjtuTheme.buttonTextStyle(
+            fontSize: EcjtuMetrics.fontSmallFor(size),
+            fontWeight: FontWeight.w600,
+            height: 1,
+          ),
+        ),
+        child: Text(label),
+      ),
+    );
+  }
+
+  String? _certificateUrl(Map<String, String> record) {
+    final path = _pick(record, const [
+      'downloadpath',
+      'downloadPath',
+      'pdfUrl',
+      'fileUrl',
+    ]);
+    if (path.isEmpty ||
+        (widget.onOpenUrl == null && widget.onOpenCertificate == null)) {
+      return null;
+    }
+    return path.startsWith('http')
+        ? path
+        : 'https://${CampusData.studentHost}/${path.startsWith('/') ? path.substring(1) : path}';
+  }
+
   String _personalIconFor(_PersonalMenuTarget target) {
     if (!target.syntheticSection) return 'smart_work_id_card.svg';
     final category = target.section?.name ?? '学工信息';
     final text = '${target.name} $category ${target.url}'.toLowerCase();
-    if (text.contains('功能列表') || text.contains('学工服务')) {
+    if (text.contains('功能列表') || text.contains('学工服务'))
       return 'smart_work_grid.svg';
-    }
-    if (text.contains('个人信息') || text.contains('学工信息')) {
+    if (text.contains('个人信息') || text.contains('学工信息'))
       return 'smart_work_id_card.svg';
-    }
     if (text.contains('学籍')) return 'smart_work_graduation.svg';
     if (text.contains('体测')) return 'smart_work_heart.svg';
     if (text.contains('综测')) return 'smart_work_chart.svg';
@@ -2236,12 +2483,10 @@ class SmartWorkPageState extends State<SmartWorkPage> {
     if (RegExp(r'学生服务|用户|联系人|人员|社团|user|contact').hasMatch(text)) {
       return 'smart_work_users.svg';
     }
-    if (text.contains('功能列表') || text.contains('学工服务')) {
+    if (text.contains('功能列表') || text.contains('学工服务'))
       return 'smart_work_grid.svg';
-    }
-    if (text.contains('个人信息') || text.contains('学工信息')) {
+    if (text.contains('个人信息') || text.contains('学工信息'))
       return 'smart_work_id_card.svg';
-    }
     return 'smart_work_book.svg';
   }
 
@@ -2249,6 +2494,14 @@ class SmartWorkPageState extends State<SmartWorkPage> {
     if (name == '社会工作') return const ['工作名称', '审核状态'];
     if (name == '我的处分') return const ['处分种类', '状态'];
     return const ['项目名称', '审核状态'];
+  }
+
+  String _pick(Map<String, String> record, List<String> keys) {
+    for (final key in keys) {
+      final value = record[key]?.trim() ?? '';
+      if (value.isNotEmpty) return value;
+    }
+    return '';
   }
 
   String? _failureFor(String label) {
@@ -2274,18 +2527,53 @@ class SmartWorkPageState extends State<SmartWorkPage> {
 }
 
 class _HonorCertificate extends StatelessWidget {
-  const _HonorCertificate({required this.record});
+  const _HonorCertificate({
+    required this.record,
+    this.url,
+    this.onOpenUrl,
+    this.onOpenCertificate,
+  });
 
   final Map<String, String> record;
+  final String? url;
+  final SmartWorkUrlOpener? onOpenUrl;
+  final Future<void> Function(Uri url)? onOpenCertificate;
 
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final size = MediaQuery.sizeOf(context);
-    final year = record['学年'] ?? record['学年学期'] ?? '';
-    final honor = record['荣誉名称'] ?? record['获奖名称'] ?? record['奖项名称'] ?? '';
-    final recipient = record['姓名'] ?? record['学生姓名'] ?? '';
-    final issuedAt = record['颁发日期'] ?? record['获奖日期'] ?? record['日期'] ?? '';
+    final year = _pick(record, const [
+      '学年',
+      '学年学期',
+      'academicyear',
+      'xnxq',
+      'schoolYear',
+      'year',
+    ]);
+    final honor = _pick(record, const [
+      '荣誉名称',
+      '获奖名称',
+      '奖项名称',
+      'awardname',
+      'awardName',
+      'honorName',
+      'name',
+      'title',
+    ]);
+    final recipient = _pick(record, const ['姓名', '学生姓名', 'xm', 'studentName']);
+    final awardYear = _pick(record, const ['awardyear']);
+    final awardMonth = _pick(record, const ['awardmonth']);
+    final issuedAt = awardYear.isNotEmpty
+        ? '$awardYear年${awardMonth.isEmpty ? '' : '$awardMonth月'}'
+        : _pick(record, const [
+            '颁发日期',
+            '获奖日期',
+            '日期',
+            'issueDate',
+            'awardDate',
+            'createTime',
+          ]);
     return Container(
       width: double.infinity,
       constraints: const BoxConstraints(minHeight: 176),
@@ -2303,7 +2591,7 @@ class _HonorCertificate extends StatelessWidget {
         children: [
           Center(
             child: Text(
-              BusinessUpdates.layout('我的荣誉').certificateTitle ?? '荣誉证书',
+              BusinessUpdates.layout('我的奖状').certificateTitle ?? '荣誉证书',
               style: TextStyle(
                 color: dark ? const Color(0xFFFFC66D) : const Color(0xFFD89225),
                 fontFamily: EcjtuMetrics.phoneLayout(context)
@@ -2372,7 +2660,7 @@ class _HonorCertificate extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            issuedAt,
+            '华东交通大学${issuedAt.isEmpty ? '' : issuedAt}',
             style: TextStyle(
               color: EcjtuColors.mutedFrom(
                 context,
@@ -2382,8 +2670,48 @@ class _HonorCertificate extends StatelessWidget {
               height: 1.4,
             ),
           ),
+          if (url != null &&
+              (onOpenCertificate != null || onOpenUrl != null)) ...[
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: () {
+                  final target = Uri.parse(url!);
+                  if (onOpenCertificate != null) {
+                    onOpenCertificate!(target);
+                  } else {
+                    onOpenUrl!(target);
+                  }
+                },
+                style: TextButton.styleFrom(
+                  textStyle: EcjtuTheme.buttonTextStyle(
+                    fontSize: EcjtuMetrics.fontCaptionFor(size),
+                    fontWeight: FontWeight.w600,
+                    height: 1.2,
+                  ),
+                ),
+                child: const Text('查看证书'),
+              ),
+            ),
+          ] else
+            Text(
+              '学校未上传证书信息',
+              style: TextStyle(
+                color: dark ? const Color(0xFFFFC66D) : const Color(0xFFA26F2D),
+                fontSize: EcjtuMetrics.fontCaptionFor(size),
+              ),
+            ),
         ],
       ),
     );
   }
+}
+
+String _pick(Map<String, String> record, List<String> keys) {
+  for (final key in keys) {
+    final value = record[key]?.trim() ?? '';
+    if (value.isNotEmpty) return value;
+  }
+  return '';
 }

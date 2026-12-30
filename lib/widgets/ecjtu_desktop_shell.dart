@@ -9,7 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../theme/ecjtu_glass.dart';
-import '../app/app_edition.dart';
+import '../features/authentication/authentication_copy.dart';
 import '../features/settings/settings_sync_status.dart';
 import '../theme/ecjtu_desktop_tokens.dart';
 import '../platform/windows_close.dart';
@@ -270,7 +270,7 @@ class EcjtuDesktopTitleBar extends StatelessWidget {
           final bylineWidth =
               12 +
               measure(
-                AppEdition.byline,
+                AuthenticationCopy.byline,
                 EcjtuDesktopType.caption,
                 FontWeight.w400,
               );
@@ -322,7 +322,7 @@ class EcjtuDesktopTitleBar extends StatelessWidget {
                     if (showByline) ...[
                       const SizedBox(width: 12),
                       Text(
-                        AppEdition.byline,
+                        AuthenticationCopy.byline,
                         maxLines: 1,
                         softWrap: false,
                         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
@@ -994,9 +994,7 @@ class _EcjtuDesktopSecondaryGroupState extends State<EcjtuDesktopSecondaryGroup>
             final glass = EcjtuGlass.of(context);
             if (states.contains(WidgetState.pressed)) return glass.selected;
             if (states.contains(WidgetState.hovered) ||
-                states.contains(WidgetState.focused)) {
-              return glass.panelHighlight;
-            }
+                states.contains(WidgetState.focused)) return glass.panelHighlight;
             return Colors.transparent;
           }),
           shape: RoundedRectangleBorder(
@@ -1019,7 +1017,7 @@ class _EcjtuDesktopSecondaryGroupState extends State<EcjtuDesktopSecondaryGroup>
           animation: _controller,
           builder: (context, _) => SizeTransition(
             sizeFactor: _animation,
-            alignment: Alignment.topCenter,
+            axisAlignment: -1,
             child: FadeTransition(
               opacity: _animation,
               child: IgnorePointer(

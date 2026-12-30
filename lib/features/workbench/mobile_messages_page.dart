@@ -7,6 +7,7 @@ import '../../platform/ios_platform.dart';
 import '../../widgets/ecjtu_ios_navigation.dart';
 import '../../widgets/ecjtu_swipe_back.dart';
 import 'package:huazhu/widgets/ecjtu_text_context_menu.dart';
+import '../../widgets/ecjtu_image_cache.dart';
 import '../../widgets/ecjtu_mobile_shell.dart';
 import '../../widgets/ecjtu_image_gallery.dart';
 import 'package:file_selector/file_selector.dart';
@@ -19,13 +20,14 @@ import 'mobile_application_message_view.dart';
 import 'package:flutter/material.dart';
 
 import '../../data/app_models.dart';
+import '../../app/ai_app_messaging.dart' show AiMessagingPageBinding;
+import '../../data/demo_mode_data.dart';
 import '../../theme/ecjtu_theme.dart';
 import '../../widgets/ecjtu_widgets.dart';
 import '../../widgets/ecjtu_desktop_navigation_scope.dart';
 import '../../widgets/ecjtu_desktop_shell.dart' show EcjtuDesktopLanding;
 import 'mobile_messages_models.dart';
 import 'mobile_chat_page.dart';
-import 'mobile_chat_timeline.dart';
 import 'mobile_contact_browser.dart';
 import 'smart_work_widgets.dart';
 
@@ -67,8 +69,11 @@ class MobileMessagesPage extends StatefulWidget {
     required this.loadContact,
     required this.sendMessage,
     this.sendImageMessage,
-    required this.chatHistory,
+    required this.loadChatIdentity,
     required this.onBack,
+    this.demoMode = false,
+    this.localDemo = false,
+    this.demoAccountIndex = 1,
     this.settings = const AppSettings(),
     this.onSettingsChanged,
     this.onOpenApplicationLink,
@@ -76,6 +81,8 @@ class MobileMessagesPage extends StatefulWidget {
     this.onChatUnreadChanged,
     this.startChat = false,
     this.backLabel = '返回',
+    this.aiBinding,
+    this.aiAccountId,
     this.initialSection = 0,
     this.navigationRevision = 0,
     this.onSectionChanged,
@@ -102,8 +109,11 @@ class MobileMessagesPage extends StatefulWidget {
     List<MobileMessageImage>,
   )?
   sendImageMessage;
-  final MobileChatHistory chatHistory;
+  final MobileChatIdentityLoader loadChatIdentity;
   final VoidCallback onBack;
+  final bool demoMode;
+  final bool localDemo;
+  final int demoAccountIndex;
   final AppSettings settings;
   final ValueChanged<AppSettings>? onSettingsChanged;
   final ValueChanged<Uri>? onOpenApplicationLink;
@@ -111,6 +121,8 @@ class MobileMessagesPage extends StatefulWidget {
   final ValueChanged<int>? onChatUnreadChanged;
   final bool startChat;
   final String backLabel;
+  final AiMessagingPageBinding? aiBinding;
+  final String? aiAccountId;
   final int initialSection;
   final int navigationRevision;
   final ValueChanged<int>? onSectionChanged;
@@ -122,7 +134,8 @@ class MobileMessagesPage extends StatefulWidget {
   State<MobileMessagesPage> createState() => _MobileMessagesPageState();
 }
 
-class _MobileMessagesPageState extends State<MobileMessagesPage> {
+class _MobileMessagesPageState extends State<MobileMessagesPage>
+{
   MobileMessagesResult _result = const MobileMessagesResult();
   MobileMessage? _detail;
   bool _loading = false;
@@ -144,6 +157,7 @@ class _MobileMessagesPageState extends State<MobileMessagesPage> {
   bool _chatStarted = false;
   bool _chatConversationOpen = false;
   int _detailGeneration = 0;
+  Timer? _mailPollTimer;
   String? _applicationId;
   String _applicationName = '';
   bool _markingAll = false;
@@ -151,6 +165,8 @@ class _MobileMessagesPageState extends State<MobileMessagesPage> {
 
   @override
   void dispose() {
+    widget.aiBinding?.detachMessages(this);
+    _mailPollTimer?.cancel();
     _titleController.dispose();
     _bodyController.dispose();
     super.dispose();
@@ -159,12 +175,23 @@ class _MobileMessagesPageState extends State<MobileMessagesPage> {
   @override
   void initState() {
     super.initState();
+    _attachAiBinding();
     _chatStarted =
         (widget.startChat || _section == 1) && widget.settings.messagesEnabled;
     if (widget.settings.messagesEnabled &&
         (widget.visible || widget.startChat)) {
       unawaited(_load(force: false));
     }
+    _mailPollTimer = Timer.periodic(const Duration(seconds: 25), (_) {
+      if (widget.visible &&
+          widget.settings.messagesEnabled &&
+          widget.authMode == AuthMode.mobile &&
+          !widget.offline &&
+          !_loading &&
+          !_sending) {
+        unawaited(_load(force: true));
+      }
+    });
   }
 
   @override
@@ -174,8 +201,11 @@ class _MobileMessagesPageState extends State<MobileMessagesPage> {
         oldWidget.navigationRevision != widget.navigationRevision) {
       _applySection(widget.initialSection);
     }
-    final accountChanged = oldWidget.chatHistory != widget.chatHistory ||
-        oldWidget.authMode != widget.authMode;
+    final accountChanged = oldWidget.aiAccountId != widget.aiAccountId ||
+        oldWidget.authMode != widget.authMode ||
+        oldWidget.demoMode != widget.demoMode ||
+        oldWidget.localDemo != widget.localDemo ||
+        oldWidget.demoAccountIndex != widget.demoAccountIndex;
     final enabledChanged =
         oldWidget.settings.messagesEnabled != widget.settings.messagesEnabled;
     final offlineChanged = oldWidget.offline != widget.offline;
@@ -204,10 +234,11 @@ class _MobileMessagesPageState extends State<MobileMessagesPage> {
       _titleController.clear();
       _bodyController.clear();
     }
-    if (enabledChanged) {
-      _chatStarted = widget.settings.messagesEnabled;
-      if (!_chatStarted) _chatConversationOpen = false;
+    if (oldWidget.aiBinding != widget.aiBinding || accountChanged) {
+      oldWidget.aiBinding?.detachMessages(this);
+      _attachAiBinding();
     }
+    if (enabledChanged) _chatStarted = widget.settings.messagesEnabled;
     if (widget.startChat && widget.settings.messagesEnabled) {
       _chatStarted = true;
     }
@@ -229,13 +260,94 @@ class _MobileMessagesPageState extends State<MobileMessagesPage> {
     if (section == 1) _chatStarted = true;
   }
 
+  void _attachAiBinding() {
+    final binding = widget.aiBinding;
+    final accountId = widget.aiAccountId;
+    if (binding == null || accountId == null || accountId.isEmpty) return;
+    binding.attachMessages(
+      owner: this,
+      accountId: accountId,
+      read: () => {
+        'available':
+            mounted &&
+            widget.settings.messagesEnabled &&
+            widget.authMode == AuthMode.mobile &&
+            !widget.offline,
+        'cached': true,
+        'compose': _compose,
+        'sending': _sending,
+        'title': _titleController.text,
+        'body': _bodyController.text,
+        'recipientIds': _selectedContacts.keys.toList(),
+        'recipients': [
+          for (final contact in _selectedContacts.values)
+            {'id': contact.userId, 'name': contact.name},
+        ],
+        'imageCount': _composeImages.length,
+        'records': [
+          for (final message in _result.messages.take(50))
+            {
+              'id': message.id,
+              'title': message.title,
+              'preview': message.preview,
+              'sent': message.sent,
+              'read': message.read,
+            },
+        ],
+      },
+      submit: _submitCompose,
+      showChat: () async {
+        if (!mounted ||
+            !widget.settings.messagesEnabled ||
+            widget.authMode != AuthMode.mobile ||
+            widget.offline) {
+          throw StateError('聊天功能当前不可用');
+        }
+        setState(() {
+          _compose = false;
+          _detail = null;
+          _detailLoading = false;
+          _section = 1;
+          _chatStarted = true;
+        });
+        await WidgetsBinding.instance.endOfFrame;
+      },
+      compose: (title, body, contacts) {
+        if (!mounted ||
+            _sending ||
+            widget.authMode != AuthMode.mobile ||
+            widget.offline ||
+            !widget.settings.messagesEnabled) {
+          throw StateError('消息功能当前不可操作');
+        }
+        setState(() {
+          _section = 0;
+          _detail = null;
+          _detailLoading = false;
+          _recipientPicker = false;
+          _compose = true;
+          _composeError = null;
+          _composeImages.clear();
+          _titleController.text = title;
+          _bodyController.text = body;
+          _selectedContacts
+            ..clear()
+            ..addEntries(contacts.map((c) => MapEntry(c.userId, c)));
+          _selectedRecipients
+            ..clear()
+            ..addAll(contacts.map((c) => c.userId));
+        });
+      },
+    );
+  }
+
   bool get _wideLayout => _phoneLayout && EcjtuMobileShell.splitOf(context);
   bool get _showPhoneTabs => widget.showNavigation && widget.settings.messagesEnabled &&
       (_wideLayout || !_chatConversationOpen || _section != 1);
 
   @override
   Widget build(BuildContext context) => EcjtuSwipeBack(
-    enabled: _section != 1 || !_chatConversationOpen,
+    enabled: !_chatConversationOpen,
     onBack: _back,
     child: _buildPage(context),
   );
@@ -420,17 +532,28 @@ class _MobileMessagesPageState extends State<MobileMessagesPage> {
                             child: TickerMode(
                               enabled: chatVisible && widget.visible,
                               child: MobileChatPage(
-                                key: ValueKey(widget.chatHistory),
-                                history: widget.chatHistory,
+                                aiBinding: widget.aiBinding,
+                                aiAccountId: widget.aiAccountId,
                                 navigationHeader:
                                     (_wideLayout || chatOwnsHeader)
                                     ? _buildHeader()
                                     : null,
+                                demoMode: widget.demoMode,
+                                demoAccountIndex: widget.demoAccountIndex,
                                 visible:
                                     widget.visible &&
                                     chatVisible &&
                                     !widget.offline,
                                 enabled: !widget.offline,
+                                deviceRecovery:
+                                    widget.settings.mobileDeviceRecovery,
+                                onEnableDeviceRecovery: () =>
+                                    widget.onSettingsChanged?.call(
+                                      widget.settings.copyWith(
+                                        mobileDeviceRecovery: true,
+                                      ),
+                                    ),
+                                loadIdentity: widget.loadChatIdentity,
                                 searchContacts: widget.searchContacts,
                                 loadContact: widget.loadContact,
                                 loadDirectory: widget.loadDirectory,
@@ -439,11 +562,10 @@ class _MobileMessagesPageState extends State<MobileMessagesPage> {
                                 onConversationChanged: (header) {
                                   widget.onConversationChanged?.call(header);
                                   final open = header != null;
-                                  if (mounted && _chatConversationOpen != open) {
+                                  if (mounted && _chatConversationOpen != open)
                                     setState(
                                       () => _chatConversationOpen = open,
                                     );
-                                  }
                                 },
                               ),
                             ),
@@ -677,10 +799,7 @@ class _MobileMessagesPageState extends State<MobileMessagesPage> {
     );
     if (accepted == true && mounted) {
       widget.onSettingsChanged?.call(
-        widget.settings.copyWith(
-          messagesEnabled: enabled,
-          messagesIntroSeen: true,
-        ),
+        widget.settings.copyWith(messagesEnabled: enabled),
       );
     }
   }
@@ -718,7 +837,7 @@ class _MobileMessagesPageState extends State<MobileMessagesPage> {
     }
     if (!mounted || generation != _generation) return;
     setState(() {
-      _result = result;
+      _result = _displayResult(result);
       _error = failure;
       _markingAll = false;
     });
@@ -811,7 +930,7 @@ class _MobileMessagesPageState extends State<MobileMessagesPage> {
     Widget single(Widget content) =>
         SingleChildScrollView(key: key, padding: bottom, child: content);
     if (widget.authMode != AuthMode.mobile) {
-      return single(const _MessageStateCard(title: '当前账户暂不提供消息'));
+      return single(const _MessageStateCard(title: '当前登录系统暂不提供消息'));
     }
     if (_loading && _result.messages.isEmpty) {
       return single(const SizedBox.shrink());
@@ -976,19 +1095,14 @@ class _MobileMessagesPageState extends State<MobileMessagesPage> {
 
               contextMenuBuilder: buildEcjtuPlatformTextContextMenu,
             ),
-          for (var index = 0; index < message.images.length; index++)
+          for (var index = 0; index < message.imageUrls.length; index++)
             Padding(
               padding: const EdgeInsets.only(top: 12),
               child: InkWell(
                 onTap: () => openImageGallery(context, [
-                  for (final image in message.images)
-                    GalleryImage(bytes: image.bytes, name: image.name),
+                  for (final url in message.imageUrls) GalleryImage(url: url),
                 ], initialIndex: index),
-                child: Image.memory(
-                  message.images[index].bytes,
-                  fit: BoxFit.contain,
-                  errorBuilder: (_, _, _) => const Text('图片无法显示'),
-                ),
+                child: EcjtuCachedImage(url: message.imageUrls[index]),
               ),
             ),
         ],
@@ -1150,45 +1264,35 @@ class _MobileMessagesPageState extends State<MobileMessagesPage> {
 
   Future<void> _pickMailImages() async {
     final account = _accountGeneration;
+    final files = await openFiles(
+      acceptedTypeGroups: [
+        const XTypeGroup(
+          label: '图片',
+          uniformTypeIdentifiers: ['public.image'],
+          extensions: ['png', 'jpg', 'jpeg', 'webp'],
+        ),
+      ],
+    );
+    if (!mounted || account != _accountGeneration || files.isEmpty) return;
     try {
-      final files = await openFiles(
-        acceptedTypeGroups: [
-          const XTypeGroup(
-            label: '图片',
-            uniformTypeIdentifiers: ['public.image'],
-            extensions: ['png', 'jpg', 'jpeg', 'webp'],
-          ),
-        ],
-      );
-      if (!mounted || account != _accountGeneration || files.isEmpty) return;
       if (_composeImages.length + files.length > 9) {
-        throw const MobileMessagesRequestException('最多添加9张图片');
+        throw StateError('最多添加9张图片');
       }
       final images = <MobileMessageImage>[];
       for (final file in files) {
         if (await file.length() > 20 * 1024 * 1024) {
-          throw const MobileMessagesRequestException('每张图片不能超过20MB');
+          throw StateError('每张图片不能超过20MB');
         }
-        final bytes = await file.readAsBytes();
-        if (!mounted || account != _accountGeneration) return;
-        if (bytes.isEmpty) {
-          throw const MobileMessagesRequestException('图片为空');
-        }
-        images.add(MobileMessageImage(name: file.name, bytes: bytes));
+        images.add(
+          MobileMessageImage(name: file.name, bytes: await file.readAsBytes()),
+        );
       }
-      if (mounted && account == _accountGeneration && _compose) {
-        setState(() {
-          _composeError = null;
-          _composeImages.addAll(images);
-        });
+      if (mounted && account == _accountGeneration) {
+        setState(() => _composeImages.addAll(images));
       }
     } catch (error) {
       if (mounted && account == _accountGeneration) {
-        setState(() {
-          _composeError = error is MobileMessagesRequestException
-              ? error.message
-              : '图片读取失败，请重新选择';
-        });
+        setState(() => _composeError = _errorText(error));
       }
     }
   }
@@ -1217,7 +1321,7 @@ class _MobileMessagesPageState extends State<MobileMessagesPage> {
             );
       if (!mounted || account != _accountGeneration) return;
       setState(() {
-        _result = result;
+        _result = _displayResult(result);
         _compose = false;
         _mailTab = 1;
         _titleController.clear();
@@ -1236,6 +1340,9 @@ class _MobileMessagesPageState extends State<MobileMessagesPage> {
     }
   }
 
+  MobileMessagesResult _displayResult(MobileMessagesResult result) =>
+      widget.demoMode && !widget.localDemo ? DemoModeData.messages(result) : result;
+
   Future<void> _load({required bool force}) async {
     if (!BusinessAccess.mail) return;
     if (_loading ||
@@ -1250,6 +1357,13 @@ class _MobileMessagesPageState extends State<MobileMessagesPage> {
       _error = null;
     });
     try {
+      if (_result.messages.isEmpty && !widget.offline) {
+        final cached = await widget.loadMessages(offline: true);
+        if (!mounted || generation != _generation) return;
+        if (cached.messages.isNotEmpty || cached.updatedAt != null) {
+          setState(() => _result = _displayResult(cached));
+        }
+      }
       final result = await widget.loadMessages(
         force: force,
         offline: widget.offline,
@@ -1258,7 +1372,7 @@ class _MobileMessagesPageState extends State<MobileMessagesPage> {
       if (force || !result.cached || result.updatedAt != _result.updatedAt) {
         _detailMemory.clear();
       }
-      setState(() => _result = result);
+      setState(() => _result = _displayResult(result));
       widget.onMessagesChanged?.call(_result);
     } catch (error) {
       if (!mounted || generation != _generation) return;
@@ -1293,16 +1407,21 @@ class _MobileMessagesPageState extends State<MobileMessagesPage> {
     try {
       final detail = await widget.loadDetail(id, offline: widget.offline);
       if (!mounted || generation != _detailGeneration) return;
-      final displayed = detail.copyWith(read: true);
+      final displayDetail = detail.copyWith(read: true);
+      final displayed = widget.demoMode && !widget.localDemo
+          ? _result.messages.firstWhere((item) => item.id == id).copyWith(read: true)
+          : displayDetail;
       setState(() => _detail = displayed);
-      final result = !detail.sent && !detail.read
-          ? await widget.markRead(id, offline: widget.offline)
-          : _result;
-      if (mounted && generation == _detailGeneration) {
-        _detailMemory[id] = displayed;
-        setState(() => _result = result);
-        widget.onMessagesChanged?.call(_result);
-      }
+      try {
+        final result = id.startsWith('in:')
+            ? await widget.markRead(id, offline: widget.offline)
+            : _result;
+        if (mounted && generation == _detailGeneration) {
+          _detailMemory[id] = displayed;
+          setState(() => _result = _displayResult(result));
+          widget.onMessagesChanged?.call(_result);
+        }
+      } catch (_) {}
     } catch (error) {
       if (!mounted || generation != _detailGeneration) return;
       setState(() => _error = _errorText(error));

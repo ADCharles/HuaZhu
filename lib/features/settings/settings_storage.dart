@@ -1,111 +1,133 @@
+import '../../platform/ios_platform.dart';
 import 'dart:convert';
-
+import '../../app/app_edition.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../platform/ios_platform.dart';
 import '../../theme/display_font.dart';
 import 'settings_models.dart';
 
 class SettingsStorage {
-  SettingsStorage({DisplayFonts? fonts})
-    : _fonts = fonts ?? DisplayFonts.instance;
+  SettingsStorage({DisplayFonts? fonts}) : _fonts = fonts ?? DisplayFonts.instance;
 
   final DisplayFonts _fonts;
 
   // Preferences are shared by the shell and feature-specific writers.
   static Future<void>? _pendingWrite;
 
-  static const _messagesIntroSeenKey = 'huazhu.settings.messagesIntroSeen';
-  static const _messagesEnabledKey = 'huazhu.settings.messagesEnabled';
-  static const _hideMessagesEntryKey = 'huazhu.settings.hideMessagesEntry';
-  static const _autoConnectMessagesKey = 'huazhu.settings.autoConnectMessages';
+  Future<void> unlockFullDeveloperMode() async {
+    if (!AppEdition.isDevelopment) return;
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.setBool(_fullDeveloperModeKey, true);
+    await preferences.setBool(_dataControlsUnlockedKey, true);
+  }
+  Future<void> resetMultiAccount() async {
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.setBool(_experimentalMultiAccountKey, false);
+  }
+
+  static const _messagesIntroSeenKey = 'ecjtu.settings.messagesIntroSeen';
+  static const _messagesEnabledKey = 'ecjtu.settings.messagesEnabled';
+  static const _hideMessagesEntryKey = 'ecjtu.settings.hideMessagesEntry';
+  static const _autoConnectMessagesKey = 'ecjtu.settings.autoConnectMessages';
+  static const _mobileDeviceRecoveryKey =
+      'ecjtu.settings.mobile_device_recovery';
+  static const _browserAutoSignInKey = 'ecjtu.settings.web_sign_in_actions';
 
   static const _showAllScheduleViewsKey =
-      'huazhu.settings.show_all_schedule_views';
-  static const _themeModeKey = 'huazhu.settings.theme_mode';
-  static const _desktopColorStyleKey = 'huazhu.settings.desktop_color_style';
-  static const _fontFamilyKey = 'huazhu.settings.font_family';
-  static const _iosNativeSelectsKey = 'huazhu.settings.ios_native_selects';
-  static const _iosNativeSearchKey = 'huazhu.settings.ios_native_search';
+      'ecjtu.settings.show_all_schedule_views';
+  static const _themeModeKey = 'ecjtu.settings.theme_mode';
+  static const _desktopColorStyleKey = 'ecjtu.settings.desktop_color_style';
+  static const _fontFamilyKey = 'ecjtu.settings.font_family';
+  static const _iosNativeSelectsKey = 'ecjtu.settings.ios_native_selects';
+  static const _iosNativeSearchKey = 'ecjtu.settings.ios_native_search';
   static const _iosPageSlideAnimationKey =
-      'huazhu.settings.ios_page_slide_animation';
-  static const _iosSwipeBackKey = 'huazhu.settings.ios_swipe_back';
-  static const _componentBlurKey = 'huazhu.settings.component_blur';
-  static const _fullPageFontScaleKey = 'huazhu.settings.font_scale.full_page';
-  static const _popupFontScaleKey = 'huazhu.settings.font_scale.popup';
-  static const _academicWechatChoicesKey =
-      'huazhu.settings.academic_wechat_choices';
-  static const _calendarSourceKey = 'huazhu.settings.calendar_source';
+      'ecjtu.settings.ios_page_slide_animation';
+  static const _iosSwipeBackKey = 'ecjtu.settings.ios_swipe_back';
+  static const _componentBlurKey = 'ecjtu.settings.component_blur';
+  static const _fullPageFontScaleKey = 'ecjtu.settings.font_scale.full_page';
+  static const _popupFontScaleKey = 'ecjtu.settings.font_scale.popup';
+  static const _academicWechatChoicesKey = 'ecjtu.settings.academic_wechat_choices';
+  static const _calendarSourceKey = 'ecjtu.settings.calendar_source';
   static const _calendarSourceExplicitKey =
-      'huazhu.settings.calendar_source_explicit';
+      'ecjtu.settings.calendar_source_explicit';
   static const _calendarSourceMigratedKey =
-      'huazhu.settings.calendar_source_migrated';
-  static const _showScheduleHoursKey = 'huazhu.settings.schedule_display.hours';
+      'ecjtu.settings.calendar_source_migrated';
+  static const _showScheduleHoursKey = 'ecjtu.settings.schedule_display.hours';
   static const _showScheduleCreditKey =
-      'huazhu.settings.schedule_display.credit';
+      'ecjtu.settings.schedule_display.credit';
   static const _showScheduleSmallClassKey =
-      'huazhu.settings.schedule_display.small_class';
-  static const _autoRefreshKey = 'huazhu.settings.auto_refresh';
-  static const _lazyDataSettingsKey = 'huazhu.settings.lazy_data_v1';
+      'ecjtu.settings.schedule_display.small_class';
+  static const _autoRefreshKey = 'ecjtu.settings.auto_refresh';
+  static const _lazyDataSettingsKey = 'ecjtu.settings.lazy_data_v1';
   static const _showDataSyncControlsKey =
-      'huazhu.settings.show_data_sync_controls';
+      'ecjtu.settings.show_data_sync_controls';
   static const _showMobileHeaderAccountKey =
-      'huazhu.settings.show_mobile_header_account';
+      'ecjtu.settings.show_mobile_header_account';
   static const _showDesktopHeaderAccountKey =
-      'huazhu.settings.show_desktop_header_account';
-  static const _showBackToTopKey = 'huazhu.settings.show_back_to_top';
+      'ecjtu.settings.show_desktop_header_account';
+  static const _showBackToTopKey = 'ecjtu.settings.show_back_to_top';
+  static const _autoReloginKey = 'ecjtu.settings.auto_relogin';
   static const _offlineModeAutoRefreshMigratedKey =
-      'huazhu.settings.offline_mode_auto_refresh_migrated';
+      'ecjtu.settings.offline_mode_auto_refresh_migrated';
   static const _autoSmartWorkRefreshKey =
-      'huazhu.settings.auto_smart_work_refresh';
+      'ecjtu.settings.auto_smart_work_refresh';
   static const _calendarCacheMinutesKey =
-      'huazhu.settings.cache.calendar_minutes';
-  static const _calendarCacheDaysKey = 'huazhu.settings.cache.calendar_days';
+      'ecjtu.settings.cache.calendar_minutes';
+  static const _calendarCacheDaysKey = 'ecjtu.settings.cache.calendar_days';
   static const _smartWorkCacheMinutesKey =
-      'huazhu.settings.cache.smart_work_minutes';
+      'ecjtu.settings.cache.smart_work_minutes';
   static const _academicCacheMinutesKey =
-      'huazhu.settings.cache.academic_minutes';
+      'ecjtu.settings.cache.academic_minutes';
   static const _academicFeatureCacheMinutesKey =
-      'huazhu.settings.cache.academic_features_minutes';
+      'ecjtu.settings.cache.academic_features_minutes';
   static const _academicFeatureCachePersistentKey =
-      'huazhu.settings.cache.academic_features_persistent';
+      'ecjtu.settings.cache.academic_features_persistent';
   static const _academicCachePersistentKey =
-      'huazhu.settings.cache.academic_persistent';
+      'ecjtu.settings.cache.academic_persistent';
   static const _mobileAppsCacheMinutesKey =
-      'huazhu.settings.cache.mobile_apps_minutes';
+      'ecjtu.settings.cache.mobile_apps_minutes';
   static const _calendarCachePersistentKey =
-      'huazhu.settings.cache.calendar_persistent';
+      'ecjtu.settings.cache.calendar_persistent';
   static const _smartWorkCachePersistentKey =
-      'huazhu.settings.cache.smart_work_persistent';
+      'ecjtu.settings.cache.smart_work_persistent';
   static const _mobileAppsCachePersistentKey =
-      'huazhu.settings.cache.mobile_apps_persistent';
+      'ecjtu.settings.cache.mobile_apps_persistent';
   static const _showCalendarCacheViewerKey =
-      'huazhu.settings.show_calendar_cache_viewer';
-  static const _showNoticePreviewKey = 'huazhu.settings.show_notice_preview';
-  static const _noticePageModeKey = 'huazhu.settings.notice_page_mode';
-  static const _offlineModeKey = 'huazhu.settings.offline_mode';
+      'ecjtu.settings.show_calendar_cache_viewer';
+  static const _showNoticePreviewKey = 'ecjtu.settings.show_notice_preview';
+  static const _noticePageModeKey = 'ecjtu.settings.notice_page_mode';
+  static const _offlineModeKey = 'ecjtu.settings.offline_mode';
+  static const _originalLoginKey = 'huazhu.settings.original_login';
   static const _experimentalMultiAccountKey =
-      'huazhu.settings.experimental.multi_account';
+      'ecjtu.settings.experimental.multi_account';
   static const _experimentalDemoModeKey =
-      'huazhu.settings.experimental.demo_mode';
-  static const _customCalendarModeKey = 'huazhu.settings.custom_calendar.mode';
+      'ecjtu.settings.experimental.demo_mode';
+  static const _networkRouteModeKey =
+      'ecjtu.settings.experimental.network_route_mode';
+  static const _httpProxyKey = 'ecjtu.settings.experimental.http_proxy';
+  static const _dataControlsUnlockedKey =
+      'ecjtu.settings.developer.data_controls';
+  static const _fullDeveloperModeKey = 'ecjtu.settings.developer.full_mode_unlocked';
+  static const _legacyFullDeveloperModeKey = 'ecjtu.settings.developer.full_mode';
+  static const _customCalendarModeKey = 'ecjtu.settings.custom_calendar.mode';
   static const _customCalendarEnabledKey =
-      'huazhu.settings.custom_calendar.enabled';
+      'ecjtu.settings.custom_calendar.enabled';
+  static const _customCalendarUrlKey = 'ecjtu.settings.custom_calendar.url';
   static const _customCalendarFormatKey =
-      'huazhu.settings.custom_calendar.source';
+      'ecjtu.settings.custom_calendar.source';
   static const _manualCalendarFallbackKey =
-      'huazhu.settings.manual_calendar_fallback';
-  static const _localExamFallbackKey = 'huazhu.settings.local_exam_fallback';
-  static const _manualSemesterKey = 'huazhu.settings.manual_semester';
-  static const _manualWeekKey = 'huazhu.settings.manual_week';
-  static const _manualWeekDayKey = 'huazhu.settings.manual_week_day';
+      'ecjtu.settings.manual_calendar_fallback';
+  static const _localExamFallbackKey = 'ecjtu.settings.local_exam_fallback';
+  static const _manualSemesterKey = 'ecjtu.settings.manual_semester';
+  static const _manualWeekKey = 'ecjtu.settings.manual_week';
+  static const _manualWeekDayKey = 'ecjtu.settings.manual_week_day';
   static const _selectedScheduleTermKey =
-      'huazhu.settings.selected_schedule_term';
-  static const _selectedScoreTermKey = 'huazhu.settings.selected_score_term';
+      'ecjtu.settings.selected_schedule_term';
+  static const _selectedScoreTermKey = 'ecjtu.settings.selected_score_term';
 
-  static const _accountPrefix = 'huazhu.settings.account.';
+  static const _accountPrefix = 'ecjtu.settings.account.';
 
-  static const _scopedKeys = <String>[
+  static const _legacyKeys = <String>[
     _themeModeKey,
     _desktopColorStyleKey,
     _fontFamilyKey,
@@ -138,6 +160,9 @@ class SettingsStorage {
     _showBackToTopKey,
     _showMobileHeaderAccountKey,
     _showDesktopHeaderAccountKey,
+    _autoReloginKey,
+    _mobileDeviceRecoveryKey,
+    _browserAutoSignInKey,
     _offlineModeAutoRefreshMigratedKey,
     _autoSmartWorkRefreshKey,
     _calendarCacheMinutesKey,
@@ -149,6 +174,7 @@ class SettingsStorage {
     _offlineModeKey,
     _customCalendarModeKey,
     _customCalendarEnabledKey,
+    _customCalendarUrlKey,
     _customCalendarFormatKey,
     _manualCalendarFallbackKey,
     _localExamFallbackKey,
@@ -163,31 +189,87 @@ class SettingsStorage {
     final pending = _pendingWrite;
     if (pending != null) await pending;
     final preferences = await SharedPreferences.getInstance();
+    const migratedKey = 'ecjtu.settings.proxy_default_system_v1';
+    if (preferences.getBool(migratedKey) != true) {
+      if (preferences.getString(_networkRouteModeKey) == 'direct') {
+        await preferences.setString(_networkRouteModeKey, 'system');
+      }
+      await preferences.setBool(migratedKey, true);
+    }
     final account = _normalizeAccount(studentId);
-    final values = _readValues(preferences, account: account);
     if (account == null) {
-      if (preferences.get('theme') case final String theme) {
-        values[_themeModeKey] ??= theme;
-      }
-      if (preferences.get('fontFamily') case final String font) {
-        values[_fontFamilyKey] ??= font;
-      }
-      if (preferences.get('scale') case final double scale
-          when scale.isFinite) {
-        values[_fullPageFontScaleKey] ??= (scale * 100).round();
+      var hasSignedInAccount = false;
+      try {
+        final data = jsonDecode(
+          preferences.getString('ecjtu.auth.accounts') ?? '{}',
+        );
+        final signedOut =
+            preferences.getStringList('ecjtu.auth.signed_out') ??
+            const <String>[];
+        if (data is Map && data['accounts'] is List) {
+          hasSignedInAccount = (data['accounts'] as List).any(
+            (item) =>
+                item is Map &&
+                !signedOut.contains(item['studentId']?.toString()),
+          );
+        }
+      } catch (_) {}
+      if (!hasSignedInAccount)
+        await preferences.setBool(_experimentalMultiAccountKey, false);
+    }
+    Map<String, Object?> valuesFor(String? target) {
+      final values = _readValues(preferences, account: target);
+      values[_networkRouteModeKey] = preferences.getString(
+        _networkRouteModeKey,
+      );
+      values[_httpProxyKey] = preferences.getString(_httpProxyKey);
+      values[_dataControlsUnlockedKey] = preferences.getBool(
+        _dataControlsUnlockedKey,
+      );
+      values[_fullDeveloperModeKey] = preferences.getBool(
+        _fullDeveloperModeKey,
+      ) == true ||
+          preferences.getBool(_legacyFullDeveloperModeKey) == true ||
+          values[_fullDeveloperModeKey] == true ||
+          values[_legacyFullDeveloperModeKey] == true;
+      values[_originalLoginKey] = preferences.getBool(_originalLoginKey);
+      values[_experimentalMultiAccountKey] =
+          preferences.getBool(_experimentalMultiAccountKey) ??
+          (target == null
+              ? null
+              : preferences.getBool(
+                  _scopedKey(_experimentalMultiAccountKey, target),
+                ));
+      values[_experimentalDemoModeKey] =
+          preferences.getBool(_experimentalDemoModeKey) ??
+          (target == null
+              ? null
+              : preferences.getBool(
+                  _scopedKey(_experimentalDemoModeKey, target),
+                ));
+      values[_messagesIntroSeenKey] = preferences.getBool(
+        _messagesIntroSeenKey,
+      );
+      values[_messagesEnabledKey] = preferences.getBool(_messagesEnabledKey);
+      values[_hideMessagesEntryKey] = preferences.getBool(
+        _hideMessagesEntryKey,
+      );
+      values[_autoConnectMessagesKey] = preferences.getBool(
+        _autoConnectMessagesKey,
+      );
+      return values;
+    }
+
+    if (account != null && !_hasAccountSettings(preferences, account)) {
+      if (_hasLegacySettings(preferences)) {
+        final legacy = valuesFor(null);
+        final migrated = await _settingsFromValues(legacy);
+        await write(migrated, account);
+        await _removeLegacySettings(preferences);
+        return migrated;
       }
     }
-    for (final key in const [
-      _messagesIntroSeenKey,
-      _messagesEnabledKey,
-      _hideMessagesEntryKey,
-      _autoConnectMessagesKey,
-      _experimentalMultiAccountKey,
-      _experimentalDemoModeKey,
-    ]) {
-      values[key] = preferences.get(key);
-    }
-    return _settingsFromValues(values);
+    return _settingsFromValues(valuesFor(account));
   }
 
   Future<void> write(AppSettings settings, [String? studentId]) {
@@ -213,15 +295,13 @@ class SettingsStorage {
     }
 
     Future<void> setInt(String key, int value) async {
-      if (preferences.getInt(key) != value) {
+      if (preferences.getInt(key) != value)
         await preferences.setInt(key, value);
-      }
     }
 
     Future<void> setBool(String key, bool value) async {
-      if (preferences.getBool(key) != value) {
+      if (preferences.getBool(key) != value)
         await preferences.setBool(key, value);
-      }
     }
 
     await setBool(_messagesIntroSeenKey, settings.messagesIntroSeen);
@@ -229,7 +309,9 @@ class SettingsStorage {
     await setBool(_hideMessagesEntryKey, settings.hideMessagesEntry);
     await setBool(_autoConnectMessagesKey, settings.autoConnectMessages);
     final account = _normalizeAccount(studentId);
-    String key(String base) => _scopedKey(base, account);
+    final key = (String base) => _scopedKey(base, account);
+    await setBool(key(_mobileDeviceRecoveryKey), settings.mobileDeviceRecovery);
+    await setBool(key(_browserAutoSignInKey), settings.browserAutoSignIn);
     await setString(key(_themeModeKey), settings.themeMode.storageValue);
     await setString(
       key(_desktopColorStyleKey),
@@ -301,6 +383,7 @@ class SettingsStorage {
       key(_mobileAppsCachePersistentKey),
       settings.mobileAppsCachePersistent,
     );
+    await setBool(key(_autoReloginKey), settings.autoRelogin);
     await setBool(
       key(_offlineModeAutoRefreshMigratedKey),
       settings.offlineModeAutoRefreshMigrated,
@@ -335,11 +418,30 @@ class SettingsStorage {
       settings.noticePageMode.storageValue,
     );
     await setBool(key(_offlineModeKey), settings.offlineMode);
+    await setBool(_originalLoginKey, settings.originalLoginSystem);
     await setBool(
       _experimentalMultiAccountKey,
       settings.experimentalMultiAccount,
     );
     await setBool(_experimentalDemoModeKey, settings.experimentalDemoMode);
+    await setString(
+      _networkRouteModeKey,
+      settings.networkRouteMode.storageValue,
+    );
+    await setString(_httpProxyKey, settings.httpProxy.trim());
+    await setBool(
+      _dataControlsUnlockedKey,
+      settings.dataControlsUnlocked ||
+          settings.fullDeveloperMode ||
+          preferences.getBool(_dataControlsUnlockedKey) == true,
+    );
+    await setBool(
+      _fullDeveloperModeKey,
+      settings.fullDeveloperMode ||
+          preferences.getBool(_fullDeveloperModeKey) == true ||
+          (AppEdition.isDevelopment &&
+              preferences.getBool(_legacyFullDeveloperModeKey) == true),
+    );
     await setString(
       key(_customCalendarModeKey),
       settings.customCalendarMode.name,
@@ -348,6 +450,7 @@ class SettingsStorage {
       key(_customCalendarEnabledKey),
       settings.customCalendarEnabled,
     );
+    await setString(key(_customCalendarUrlKey), settings.customCalendarUrl);
     await setString(
       key(_customCalendarFormatKey),
       settings.customCalendarFormat.name,
@@ -367,6 +470,44 @@ class SettingsStorage {
     await setString(key(_selectedScoreTermKey), settings.selectedScoreTerm);
   }
 
+  Future<void> merge(String primaryStudentId, String aliasStudentId) async {
+    final pending = _pendingWrite;
+    if (pending != null) await pending;
+    final primary = _normalizeAccount(primaryStudentId);
+    final alias = _normalizeAccount(aliasStudentId);
+    if (primary == null || alias == null || primary == alias) return;
+    final preferences = await SharedPreferences.getInstance();
+    if (!_hasAccountSettings(preferences, primary) &&
+        _hasAccountSettings(preferences, alias)) {
+      final aliasSettings = await _settingsFromValues(
+        _readValues(preferences, account: alias),
+      );
+      await write(aliasSettings, primary);
+    }
+    await _removeAccountSettings(preferences, alias);
+  }
+
+  Future<void> clear(String studentId) async {
+    final pending = _pendingWrite;
+    if (pending != null) await pending;
+    final account = _normalizeAccount(studentId);
+    if (account == null) return;
+    final preferences = await SharedPreferences.getInstance();
+    await _removeAccountSettings(preferences, account);
+  }
+
+  Future<void> clearAll() async {
+    final pending = _pendingWrite;
+    if (pending != null) await pending;
+    final preferences = await SharedPreferences.getInstance();
+    for (final key in preferences.getKeys().where(
+      (key) => key.startsWith(_accountPrefix),
+    )) {
+      await preferences.remove(key);
+    }
+    await _removeLegacySettings(preferences);
+  }
+
   static String accountKey(String legacyKey, String studentId) {
     final target = studentId.trim();
     if (target.isEmpty) return legacyKey;
@@ -383,6 +524,8 @@ class SettingsStorage {
           ? false
           : values[_hideMessagesEntryKey] as bool? ?? false,
       autoConnectMessages: values[_autoConnectMessagesKey] as bool? ?? false,
+      mobileDeviceRecovery: values[_mobileDeviceRecoveryKey] as bool? ?? true,
+      browserAutoSignIn: values[_browserAutoSignInKey] as bool? ?? true,
       themeMode: AppThemeModeDetails.fromStorage(
         values[_themeModeKey] as String?,
       ),
@@ -391,17 +534,14 @@ class SettingsStorage {
       ),
       fontFamily: AppFontFamilyDetails.fromStorage(fontKey),
       displayFont: await _fonts.restore(fontKey),
-      iosNativeSelects:
-          values[_iosNativeSelectsKey] as bool? ?? IosPlatform.usesSystemGlass,
+      iosNativeSelects: values[_iosNativeSelectsKey] as bool? ?? IosPlatform.usesSystemGlass,
       iosNativeSearch: values[_iosNativeSearchKey] as bool?,
       componentBlur: values[_componentBlurKey] as bool? ?? true,
       iosPageSlideAnimation: values[_iosPageSlideAnimationKey] as bool? ?? true,
       iosSwipeBack: values[_iosSwipeBackKey] as bool? ?? true,
       fullPageFontScale: _scale(values[_fullPageFontScaleKey] as int?),
       popupFontScale: _scale(values[_popupFontScaleKey] as int?),
-      academicWechatChoices: _featureValues<bool>(
-        values[_academicWechatChoicesKey],
-      ),
+      academicWechatChoices: _featureValues<bool>(values[_academicWechatChoicesKey]),
       calendarSource: CalendarSourceDetails.fromStorage(
         values[_calendarSourceKey] as String?,
       ),
@@ -423,6 +563,7 @@ class SettingsStorage {
           values[_showMobileHeaderAccountKey] as bool? ?? false,
       showDesktopHeaderAccount:
           values[_showDesktopHeaderAccountKey] as bool? ?? true,
+      autoRelogin: values[_autoReloginKey] as bool? ?? true,
       offlineModeAutoRefreshMigrated:
           values[_offlineModeAutoRefreshMigratedKey] as bool? ?? false,
       autoSmartWorkRefresh:
@@ -465,11 +606,21 @@ class SettingsStorage {
         values[_noticePageModeKey] as String?,
       ),
       offlineMode: values[_offlineModeKey] as bool? ?? false,
+      originalLoginSystem: values[_originalLoginKey] == true,
       experimentalMultiAccount:
           values[_experimentalMultiAccountKey] as bool? ?? false,
       experimentalDemoMode: values[_experimentalDemoModeKey] as bool? ?? false,
+      networkRouteMode: NetworkRouteModeDetails.fromStorage(
+        values[_networkRouteModeKey] as String?,
+      ),
+      httpProxy: values[_httpProxyKey] as String? ?? '',
+      dataControlsUnlocked: values[_dataControlsUnlockedKey] as bool? ?? false,
+      fullDeveloperMode:
+          AppEdition.isDevelopment &&
+          (values[_fullDeveloperModeKey] as bool? ?? false),
       customCalendarEnabled:
           values[_customCalendarEnabledKey] as bool? ?? false,
+      customCalendarUrl: values[_customCalendarUrlKey] as String? ?? '',
       customCalendarMode: CustomCalendarMode.values.firstWhere(
         (v) => v.name == values[_customCalendarModeKey],
         orElse: () => CustomCalendarMode.overlay,
@@ -494,7 +645,7 @@ class SettingsStorage {
     String? account,
   }) {
     Object? value(String base) => preferences.get(_scopedKey(base, account));
-    return {for (final key in _scopedKeys) key: value(key)};
+    return {for (final key in _legacyKeys) key: value(key)};
   }
 
   String? _normalizeAccount(String? studentId) {
@@ -504,6 +655,29 @@ class SettingsStorage {
 
   String _scopedKey(String legacyKey, String? account) =>
       account == null ? legacyKey : accountKey(legacyKey, account);
+
+  bool _hasLegacySettings(SharedPreferences preferences) =>
+      _legacyKeys.any(preferences.containsKey);
+
+  bool _hasAccountSettings(SharedPreferences preferences, String account) =>
+      _legacyKeys.any(
+        (key) => preferences.containsKey(_scopedKey(key, account)),
+      );
+
+  Future<void> _removeLegacySettings(SharedPreferences preferences) async {
+    for (final key in _legacyKeys) {
+      await preferences.remove(key);
+    }
+  }
+
+  Future<void> _removeAccountSettings(
+    SharedPreferences preferences,
+    String account,
+  ) async {
+    for (final key in _legacyKeys) {
+      await preferences.remove(_scopedKey(key, account));
+    }
+  }
 
   int _scale(int? value) => (value ?? 100).clamp(90, 130);
 

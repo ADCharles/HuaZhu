@@ -24,6 +24,7 @@ class LiquidumMenuMorph {
   final _y = GlassSpring(response: 2 * math.pi / 18, dampingRatio: .60);
   double _elapsed = 0;
   bool? _closing;
+  bool _returnFromRest = false;
 
   void start({
     required Rect source,
@@ -33,13 +34,14 @@ class LiquidumMenuMorph {
   }) {
     final continuing = reversing && _closing != null;
     _closing = closing;
+    _returnFromRest = closing && !continuing;
     _elapsed = 0;
     final direction = (menu.center.dy - source.center.dy).sign;
     final gain = menu.height - source.height / 2;
     if (closing) {
       if (!continuing) _y.snap(menu.center.dy);
       _y.configure(2 * math.pi / 16.3, .82);
-      if (!continuing) _y.velocity += direction * (520 + 5.8 * gain);
+
     } else {
       _y.configure(2 * math.pi / 18, .60);
       if (!continuing) {
@@ -69,6 +71,12 @@ class LiquidumMenuMorph {
     final center = Offset.lerp(source.center, menu.center, p)!;
     if (reduced || _closing == null) {
       _y.snap(center.dy);
+    } else if (_returnFromRest) {
+      // Bind the vertical return to the bounds so skipped frames land on
+      // the same point as the horizontal spring.
+      final excursion = (menu.center.dy - source.center.dy).clamp(-48.0, 48.0) / 16;
+      final phase = seconds / .018;
+      _y.snap(center.dy + excursion * phase * math.exp(1 - phase) * shown);
     } else {
       _y.target = _closing! ? source.center.dy : menu.center.dy;
       if (seconds > _elapsed) {
@@ -94,6 +102,6 @@ class LiquidumMenuMorph {
 
   static double contentBlur(double shown, bool closing) {
     final collapse = 1 - shown.clamp(0.0, 1.0);
-    return closing ? 12 * math.min(1.0, collapse * 10) : 8 * collapse;
+    return closing ? 12 * collapse * collapse : 8 * collapse;
   }
 }

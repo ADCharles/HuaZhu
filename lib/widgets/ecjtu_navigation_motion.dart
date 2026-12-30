@@ -138,9 +138,8 @@ class _EcjtuPageEntranceState extends State<EcjtuPageEntrance> {
       onDidRemovePage: (page) {
         if (page is _SettingsPage &&
             identical(page.token, _pages.last.token) &&
-            page.key == ValueKey(widget.identity)) {
+            page.key == ValueKey(widget.identity))
           widget.onBack?.call();
-        }
       },
     );
   }

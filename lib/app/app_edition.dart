@@ -1,19 +1,21 @@
 import 'dart:io';
 
+import '../data/client_data.dart';
+
 const String kEcjtuEdition = String.fromEnvironment(
-  'HUAZHU_EDITION',
-  defaultValue: 'test',
+  'ECJTU_EDITION',
+  defaultValue: 'dev',
 );
 
 class AppEdition {
   const AppEdition._();
-  static const byline = 'By 阿东Charles';
 
   /// 是否为测试版构建。
   static const bool isTest = kEcjtuEdition == 'test';
   static const bool isDevelopment = kEcjtuEdition == 'dev';
   static const bool isPro = kEcjtuEdition == 'pro';
-  static const bool supportsUpdates = isPro || isTest;
+  static const bool hasUpdateSettings = isPro || isTest;
+  static const bool supportsUpdates = hasUpdateSettings && !useLocalCatalog;
   static const String channel = isDevelopment
       ? 'dev'
       : isTest
@@ -23,7 +25,7 @@ class AppEdition {
       : 'other';
   static const bool supportsFullDeveloperMode = isDevelopment || isTest;
   static const int testRevision = int.fromEnvironment(
-    'HUAZHU_TEST_REVISION',
+    'ECJTU_TEST_REVISION',
     defaultValue: 1,
   );
 
@@ -59,7 +61,7 @@ class AppEdition {
 
   /// 「关于」弹窗中的版本行。
   static String versionLabel =
-      '${const String.fromEnvironment('HUAZHU_APP_VERSION', defaultValue: '1.0.1')}+${const String.fromEnvironment('HUAZHU_BUILD_NUMBER', defaultValue: '1')}';
+      '${const String.fromEnvironment('ECJTU_APP_VERSION', defaultValue: '1.0.1')}+${const String.fromEnvironment('ECJTU_BUILD_NUMBER', defaultValue: '678')}';
   static String get productVersion => versionLabel.split('+').first;
   static String get displayVersionLabel =>
       isTest ? '$productVersion test v$testRevision' : productVersion;

@@ -74,9 +74,8 @@ TextSelection? diarySourceLocation(
         offsets[(visibleStart + prefix.length).clamp(0, offsets.length - 1)];
     if (start > 0 &&
         source.codeUnitAt(start) >= 0xDC00 &&
-        source.codeUnitAt(start) <= 0xDFFF) {
+        source.codeUnitAt(start) <= 0xDFFF)
       start--;
-    }
     final length =
         source.codeUnitAt(start) >= 0xD800 && source.codeUnitAt(start) <= 0xDBFF
         ? 2

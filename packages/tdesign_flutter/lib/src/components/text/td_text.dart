@@ -61,6 +61,8 @@ class TDText extends StatelessWidget {
     this.textWidthBasis,
     this.textHeightBehavior,
     this.forceVerticalCenter = false,
+    this.isInFontLoader = false,
+    this.fontFamilyUrl,
     Key? key,
   })  : textSpan = null,
         super(key: key);
@@ -90,6 +92,8 @@ class TDText extends StatelessWidget {
     this.textWidthBasis,
     this.textHeightBehavior,
     this.forceVerticalCenter = false,
+    this.isInFontLoader = false,
+    this.fontFamilyUrl,
   })  : data = null,
         super(key: key);
 
@@ -150,8 +154,21 @@ class TDText extends StatelessWidget {
   /// 是否强制居中
   final bool forceVerticalCenter;
 
+  /// 是否在 FontLoader 中使用
+  final bool isInFontLoader;
+
+  /// 是否禁用懒加载 FontFamily 的能力
+  final String? fontFamilyUrl;
+
   @override
   Widget build(BuildContext context) {
+    if (fontFamilyUrl?.isNotEmpty ?? false) {
+      // 如果设置了 Url，则使用 TGFontLoader
+      return TDFontLoaderWidget(
+        textWidget: this,
+        fontFamilyUrl: fontFamilyUrl!,
+      );
+    }
     if (forceVerticalCenter && kTextForceVerticalCenterEnable) {
       var config = getConfiguration(context);
       var paddingConfig = config?.paddingConfig;
@@ -240,7 +257,7 @@ class TDText extends StatelessWidget {
       // 如果需要字体懒加载，则清空 fontFamily
       fontFamily: styleFontFamily,
       fontFamilyFallback: style?.fontFamilyFallback,
-      package: stylePackage,
+      package: isInFontLoader ? null : stylePackage,
     );
   }
 

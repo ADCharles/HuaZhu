@@ -20,7 +20,7 @@ import 'ecjtu_swipe_back.dart';
 import 'ecjtu_mobile_workspace.dart';
 export 'ecjtu_mobile_workspace.dart';
 import '../platform/ios_platform.dart';
-import '../app/app_edition.dart';
+import '../features/authentication/authentication_copy.dart';
 import '../features/settings/settings_sync_status.dart';
 import 'ecjtu_ios_navigation.dart';
 import 'dart:ui' show ImageFilter;
@@ -403,13 +403,12 @@ class _EcjtuMobileDirectoryDetailState extends State<EcjtuMobileDirectoryDetail>
                 if (mounted) {
                   // Keep linear progress at the dismissed endpoint until the
                   // business back callback updates showBusiness next frame.
-                  if (!pop) {
+                  if (!pop)
                     setState(() => _backGesture = false);
-                  } else {
+                  else
                     WidgetsBinding.instance.addPostFrameCallback((_) {
                       if (mounted) setState(() => _backGesture = false);
                     });
-                  }
                 }
                 return pop && !committing;
               },
@@ -586,9 +585,8 @@ class EcjtuMobilePaneLayoutState extends State<EcjtuMobilePaneLayout>
 
   void _completeSettledWaiters(AnimationStatus status) {
     if (status != AnimationStatus.completed &&
-        status != AnimationStatus.dismissed) {
+        status != AnimationStatus.dismissed)
       return;
-    }
     for (final waiter in _settledWaiters) {
       if (!waiter.isCompleted) waiter.complete();
     }
@@ -628,6 +626,7 @@ class EcjtuMobilePaneLayoutState extends State<EcjtuMobilePaneLayout>
     curve: Curves.linearToEaseOut,
     reverseCurve: Curves.easeInOut,
   );
+  late final Animation<double> _outgoingToolbar = ReverseAnimation(_motion);
   late final Animation<Offset> _webSlide = Tween<Offset>(
     begin: const Offset(0, 1),
     end: Offset.zero,
@@ -724,13 +723,12 @@ class EcjtuMobilePaneLayoutState extends State<EcjtuMobilePaneLayout>
                 velocity,
                 cancel: cancel,
               );
-              if (!pop && mounted) {
+              if (!pop && mounted)
                 setState(() => _backGesture = false);
-              } else {
+              else
                 WidgetsBinding.instance.addPostFrameCallback((_) {
                   if (mounted) setState(() => _backGesture = false);
                 });
-              }
               return pop;
             },
           ),
@@ -802,7 +800,10 @@ class EcjtuMobilePaneLayoutState extends State<EcjtuMobilePaneLayout>
                   : dissolve
                   ? mix
                   : parentFocus?.opacity ?? 1,
-              child: paneContent,
+              child: BrowserToolbarMotion(
+                animation: vertical && !reduced ? _motion : null,
+                child: paneContent,
+              ),
             ),
           ),
         );
@@ -887,7 +888,7 @@ class EcjtuMobilePaneLayoutState extends State<EcjtuMobilePaneLayout>
             progress: verticalFlight ? 0 : progress,
             presentationGeneration: widget.presentationGeneration,
             child: BrowserToolbarMotion(
-              animation: null,
+              animation: verticalFlight && !reduced ? _outgoingToolbar : null,
               child: MobileMenuFlight(
               active: sharedMenu,
               push: sharedMenu ? pushProgress : 0,
@@ -1648,7 +1649,7 @@ class EcjtuMobileNavigationBar extends StatelessWidget {
                 children: [
                   for (final old in outgoing)
                     IgnorePointer(child: ExcludeSemantics(child: old)),
-                  ?current,
+                  if (current != null) current,
                 ],
               ),
               child: CustomPaint(
@@ -2085,7 +2086,7 @@ class EcjtuMobileHeader extends StatelessWidget {
           ),
           curve: Curves.easeOutCubic,
           tween: Tween(end: width),
-          builder: (_, base, _) {
+          builder: (_, base, __) {
             final browser = BrowserToolbarMotion.of(context);
             return AnimatedBuilder(animation: browser, builder: (_, _) {
             final time = browser.value;
@@ -2339,7 +2340,7 @@ class EcjtuMobileHeader extends StatelessWidget {
       color: colors.muted,
       fontWeight: FontWeight.w400,
     );
-    final bylineWidth = widthOf(AppEdition.byline, bylineStyle);
+    final bylineWidth = widthOf(AuthenticationCopy.byline, bylineStyle);
     final coreBrandWidth =
         widthOf(
           brandTitle,
@@ -2548,7 +2549,7 @@ class EcjtuMobileHeader extends StatelessWidget {
                           _outgoingHeaderText(
                             context,
                             Text(
-                              AppEdition.byline,
+                              AuthenticationCopy.byline,
                               maxLines: 1,
                               softWrap: false,
                               style: bylineStyle,
@@ -2795,7 +2796,7 @@ class EcjtuMobileHeader extends StatelessWidget {
                                   _outgoingHeaderText(
                                     context,
                                     Text(
-                                      AppEdition.byline,
+                                      AuthenticationCopy.byline,
                                       style: bylineStyle,
                                       maxLines: 1,
                                       softWrap: false,
@@ -2932,7 +2933,7 @@ class EcjtuMobileHeader extends StatelessWidget {
                             _outgoingHeaderText(
                               context,
                               Text(
-                                AppEdition.byline,
+                                AuthenticationCopy.byline,
                                 maxLines: 1,
                                 softWrap: false,
                                 style: bylineStyle,

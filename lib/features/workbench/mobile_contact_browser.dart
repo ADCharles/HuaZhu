@@ -29,7 +29,17 @@ class MobileContactAvatar extends StatelessWidget {
       height: stretch ? null : size,
       color: Theme.of(context).colorScheme.primary.withValues(alpha: .12),
       alignment: Alignment.center,
-      child: _initial(context),
+      child:
+          (contact.avatarUrl.startsWith('https://') ||
+              contact.avatarUrl.startsWith('http://'))
+          ? Image.network(
+              contact.avatarUrl,
+              width: size,
+              height: stretch ? null : size,
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) => _initial(context),
+            )
+          : _initial(context),
     ),
   );
   Widget _initial(BuildContext context) => Text(

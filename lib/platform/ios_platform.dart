@@ -42,9 +42,8 @@ class IosPlatform {
   static String? _appearance;
 
   static Future<ui.Image?> captureSurface(Rect rect) async {
-    if (defaultTargetPlatform != TargetPlatform.iOS || rect.isEmpty) {
+    if (defaultTargetPlatform != TargetPlatform.iOS || rect.isEmpty)
       return null;
-    }
     try {
       final pixels = await channel.invokeMapMethod<String, dynamic>(
         'captureSurface',

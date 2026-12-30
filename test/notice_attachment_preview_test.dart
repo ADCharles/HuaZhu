@@ -1,0 +1,333 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:archive/archive.dart';
+import 'package:two_dimensional_scrollables/two_dimensional_scrollables.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:huazhu/features/workbench/notice_document_pages.dart';
+import 'package:huazhu/data/demo_accounts.dart';
+import 'package:huazhu/theme/ecjtu_theme.dart';
+import 'package:huazhu/widgets/mobile_chrome_button.dart';
+import 'package:huazhu/features/workbench/notice_attachment_preview.dart';
+import 'package:huazhu/features/workbench/notice_spreadsheet.dart';
+import 'package:huazhu/features/workbench/notices_calendar_models.dart';
+
+Uint8List _workbook() {
+  final files = <String, String>{
+    'xl/workbook.xml':
+        '<workbook xmlns:r="office"><sheets><sheet name="立项名单" r:id="s1"/><sheet name="说明" r:id="s2"/></sheets></workbook>',
+    'xl/_rels/workbook.xml.rels':
+        '<Relationships><Relationship Id="s1" Target="worksheets/s1.xml"/><Relationship Id="s2" Target="/xl/worksheets/s2.xml"/></Relationships>',
+    'xl/styles.xml':
+        '<styleSheet><cellXfs><xf numFmtId="0"/><xf numFmtId="10"/><xf numFmtId="14"/></cellXfs></styleSheet>',
+    'xl/sharedStrings.xml':
+        '<sst><si><r><t>项目</t></r><r><t>名称</t></r></si></sst>',
+    'xl/worksheets/s1.xml':
+        '<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row><row r="3"><c r="A3" s="2"><v>45658</v></c><c r="C3" s="1"><f>1/4</f><v>0.25</v></c></row></sheetData><mergeCells><mergeCell ref="A1:C1"/></mergeCells></worksheet>',
+    'xl/worksheets/s2.xml':
+        '<worksheet><sheetData><row><c t="inlineStr"><is><t>分组说明</t></is></c></row></sheetData></worksheet>',
+  };
+  final archive = Archive();
+  for (final entry in files.entries) {
+    archive.addFile(ArchiveFile.string(entry.key, entry.value));
+  }
+  return ZipEncoder().encodeBytes(archive);
+}
+
+void main() {
+  for (final size in [
+    const Size(320, 604),
+    const Size(393, 852),
+    const Size(1150, 760),
+  ]) {
+    testWidgets('preview handles wide workbooks at $size', (t) async {
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = size;
+      addTearDown(t.view.reset);
+      final phone = size.width < 600;
+      final csv = utf8.encode(
+        [
+          '序号,项目名称,项目类型,申报单位,负责人,年份',
+          for (int i = 1; i <= 18; i++) '$i,高校教育教学改革与实践研究,重点项目,计算机学院,李老师,2026',
+        ].join('\n'),
+      );
+      final file = NoticeAttachment(
+        name: '2026年研究生教育教学改革项目立项名单及相关说明.csv',
+        url: Uri.https('example.invalid', '/sheet.csv'),
+      );
+      Uint8List? download;
+      await t.pumpWidget(
+        MaterialApp(
+          theme: EcjtuTheme.light.copyWith(
+            platform: phone ? TargetPlatform.android : TargetPlatform.windows,
+          ),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => GestureDetector(
+                onTap: () => showNoticeAttachmentPreview(
+                  context,
+                  file,
+                  load: (_) async => csv,
+                  download: (data) async {
+                    download = data;
+                  },
+                  source: NoticePreviewSource(
+                    original: () => fail('original available'),
+                    pages: (_) => fail('no conversion needed'),
+                    image: (_) => fail('no rasterization needed'),
+                  ),
+                ),
+                child: const Text('预览'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.tap(find.text('预览'));
+      await t.pumpAndSettle();
+      expect(find.byType(NoticeSpreadsheet), findsOneWidget);
+      if (phone) {
+        expect(find.byType(MobileChromeButton), findsNWidgets(2));
+        expect(t.getRect(find.text('年份')).right, lessThanOrEqualTo(size.width));
+        await t.tap(find.byTooltip('切换表格缩放'));
+        await t.pumpAndSettle();
+        expect(find.text('100%'), findsOneWidget);
+        await t.tap(find.byTooltip('切换表格缩放'));
+        await t.pumpAndSettle();
+        expect(t.getRect(find.text('年份')).right, lessThanOrEqualTo(size.width));
+      }
+      await t.tap(find.byTooltip('查找'));
+      await t.pumpAndSettle();
+      await t.enterText(find.byWidgetPredicate((w) => w is TextField), '学院');
+      await t.pumpAndSettle(const Duration(milliseconds: 160));
+      expect(find.text('1 / 18'), findsOneWidget);
+      await t.tap(find.byTooltip('结束查找'));
+      await t.pumpAndSettle();
+      await t.tap(find.bySemanticsLabel('下载').hitTestable().first);
+      await t.pumpAndSettle();
+      expect(download, same(csv));
+      expect(t.takeException(), isNull);
+    });
+  }
+
+  testWidgets('phone spreadsheet searches across sheets, zooms and resets', (
+    t,
+  ) async {
+    t.view.physicalSize = const Size(360, 710);
+    t.view.devicePixelRatio = 1;
+    addTearDown(() => t.view.resetPhysicalSize());
+    addTearDown(() => t.view.resetDevicePixelRatio());
+    final view = GlobalKey<NoticeSpreadsheetState>();
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: NoticeSpreadsheet(
+            key: view,
+            sheets: parseNoticeSheets((_workbook(), 'xlsx')),
+          ),
+        ),
+      ),
+    );
+    view.currentState!.toggleSearch();
+    await t.pump();
+    await t.enterText(
+      find.byWidgetPredicate((widget) => widget is TextField),
+      '分组说明',
+    );
+    await t.pump(const Duration(milliseconds: 200));
+    await t.pumpAndSettle();
+    expect(find.text('1 / 1'), findsOneWidget);
+    expect(
+      find.descendant(of: find.byType(TableView), matching: find.text('分组说明')),
+      findsOneWidget,
+    );
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('office pages are lazy and download uses the original document', (
+    t,
+  ) async {
+    final file = NoticeAttachment(
+      name: '公示.docx',
+      url: Uri.https('example.invalid', '/file.docx'),
+    );
+    final calls = <int>[];
+    int saves = 0, reads = 0;
+    final source = NoticePreviewSource(
+      original: () async => throw StateError('unneeded'),
+      pages: (start) async {
+        calls.add(start);
+        return (
+          count: 31,
+          pages: {
+            for (int i = start; i < start + 20 && i <= 31; i++)
+              i: Uri.https('example.invalid', '/$i.png'),
+          },
+        );
+      },
+      image: (uri) async {
+        reads++;
+        throw const FormatException();
+      },
+    );
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (ctx) => TextButton(
+              onPressed: () => showNoticeAttachmentPreview(
+                ctx,
+                file,
+                load: (u) async => throw StateError('unneeded'),
+                source: source,
+                download: (_) async => throw StateError('page image'),
+                downloadOriginal: () async {
+                  saves++;
+                },
+              ),
+              child: const Text('预览'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.tap(find.text('预览'));
+    await t.pumpAndSettle();
+    expect(calls, [1]);
+    expect(reads, inInclusiveRange(1, 4));
+    expect(find.text('1 / 31'), findsOneWidget);
+    await t.tap(find.byTooltip('下一页'));
+    await t.pumpAndSettle();
+    expect(find.text('2 / 31'), findsOneWidget);
+    await t.tap(find.byTooltip('放大'));
+    await t.pumpAndSettle();
+    expect(find.text('125%'), findsOneWidget);
+    expect(find.text('2 / 31'), findsOneWidget);
+    final state = t.state<NoticeDocumentPagesState>(
+      find.byType(NoticeDocumentPages),
+    );
+    state.go(23);
+    await t.pumpAndSettle();
+    expect(calls, [1, 21]);
+    expect(find.text('23 / 31'), findsOneWidget);
+    await t.tap(find.bySemanticsLabel('下载').hitTestable().first);
+    await t.pumpAndSettle();
+    expect(saves, 1);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets(
+    'XLSX preview preserves cell addresses, merges, cached values and sheet order',
+    (t) async {
+      final sheets = parseNoticeSheets((_workbook(), 'xlsx'));
+      expect(sheets.map((s) => s.name), ['立项名单', '说明']);
+      expect(sheets.first.cells[(2, 0)], '2025-01-01');
+      expect(sheets.first.cells[(2, 2)], '25.00%');
+      expect(sheets.first.cells[(2, 1)], isNull);
+      expect(sheets.first.spans[(0, 2)]?.width, 3);
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: NoticeSpreadsheet(sheets: sheets)),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(find.byType(TableView), findsOneWidget);
+      expect(find.text('项目名称'), findsOneWidget);
+      expect(
+        t.getCenter(find.text('25.00%')).dx,
+        greaterThan(t.getCenter(find.text('2025-01-01')).dx),
+      );
+      await t.tap(find.text('说明'));
+      await t.pumpAndSettle();
+      expect(find.text('分组说明'), findsOneWidget);
+      expect(find.text('项目名称'), findsNothing);
+      expect(t.takeException(), isNull);
+    },
+  );
+  test('CSV preserves leading zeros, embedded commas and line breaks', () {
+    final bytes = utf8.encode('序号,地点,备注\r\n001,"一楼,东侧","第一行\n第二行"');
+    final table = parseNoticeSheets((bytes, 'csv')).single;
+    expect(table.cells[(1, 0)], '001');
+    expect(table.cells[(1, 1)], '一楼,东侧');
+    expect(table.cells[(1, 2)], '第一行\n第二行');
+  });
+
+  test('attachment type comes from the name or the file path', () {
+    for (final ext in ['PDF', 'DOCX', 'pptx', 'xlsx', 'png', 'CSV']) {
+      expect(
+        canPreviewAttachment(
+          NoticeAttachment(
+            name: '附件',
+            url: Uri.https('example.org', '/file.$ext'),
+          ),
+        ),
+        isTrue,
+      );
+    }
+    expect(
+      canPreviewAttachment(
+        NoticeAttachment(
+          name: '资料.zip',
+          url: Uri.https('example.org', '/fetch', {'title': 'a.pdf'}),
+        ),
+      ),
+      isFalse,
+    );
+    for (final response in ['<html>login</html>', ' ', '\x00']) {
+      expect(
+        () => readNoticeAttachmentText((
+          Uint8List.fromList(utf8.encode(response)),
+          'txt',
+        )),
+        throwsFormatException,
+      );
+    }
+  });
+
+  testWidgets(
+    'preview retries an unavailable attachment and downloads the displayed bytes once',
+    (t) async {
+      final notice = DemoAccounts.noticeDetail(1, 'demo-1-0');
+      final file = notice.attachments.single;
+      final bytes = await DemoAccounts.noticeAsset(file.url);
+      int reads = 0;
+      Uint8List? saved;
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showNoticeAttachmentPreview(
+                  context,
+                  file,
+                  load: (url) async {
+                    expect(url, file.url);
+                    if (++reads == 1) throw StateError('offline');
+                    return bytes;
+                  },
+                  download: (data) async {
+                    saved = data;
+                  },
+                ),
+                child: const Text('预览'),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(reads, 0);
+      await t.tap(find.text('预览'));
+      await t.pumpAndSettle();
+      expect(find.text('下载'), findsNothing);
+      await t.tap(find.text('重试'));
+      await t.pumpAndSettle();
+      expect(find.byType(NoticeSpreadsheet), findsOneWidget);
+      await t.tap(find.bySemanticsLabel('下载').hitTestable().first);
+      await t.pumpAndSettle();
+      expect(saved, same(bytes));
+      expect(reads, 2);
+      expect(find.text('关闭'), findsNothing);
+    },
+  );
+}

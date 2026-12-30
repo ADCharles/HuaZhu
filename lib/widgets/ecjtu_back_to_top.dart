@@ -90,9 +90,8 @@ class _EcjtuBackToTopState extends State<EcjtuBackToTop> {
         },
         child: NotificationListener<ScrollNotification>(
           onNotification: (event) {
-            if (!widget.enabled || event.metrics.axis != Axis.vertical || event.context == null) {
+            if (!widget.enabled || event.metrics.axis != Axis.vertical || event.context == null)
               return false;
-            }
             final source = event.context!;
             final scrollable = Scrollable.maybeOf(source);
             if (scrollable != null) {
@@ -141,9 +140,8 @@ class _EcjtuBackToTopState extends State<EcjtuBackToTop> {
                                 key: const ValueKey('mobile-back-to-top'),
                                 customBorder: const CircleBorder(),
                                 onTap: () {
-                                  if (_source?.mounted ?? false) {
+                                  if (_source?.mounted ?? false)
                                     unawaited(_onTop?.call());
-                                  }
                                   _nextVisible = false;
                                   _schedule();
                                 },

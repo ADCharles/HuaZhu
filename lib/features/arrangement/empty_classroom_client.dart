@@ -1,3 +1,9 @@
+import 'package:html/parser.dart' as html_parser;
+
+import '../../data/app_models.dart';
+import '../../data/school_http_client.dart';
+import '../../data/service_contract.dart';
+
 class EmptyClassroomQuery {
   const EmptyClassroomQuery({
     required this.term,
@@ -53,4 +59,22 @@ class EmptyClassroomCatalog {
   final List<int> firstClasses;
   final List<int> lastClasses;
   final bool needsRefresh;
+}
+
+class EmptyClassroomClient {
+  EmptyClassroomClient(this.http);
+  final SchoolHttpClient http;
+  final _options = <String, ({EmptyClassroomCatalog value, DateTime at, int revision})>{};
+  final _generations = <String, int>{};
+
+  void clearAccount(String studentId) {}
+
+  EmptyClassroomCatalog? cachedOptions(String studentId) => null;
+
+  Future<EmptyClassroomCatalog> load(
+    String studentId, [
+    EmptyClassroomQuery? query,
+  ]) => throw StateError('暂无本地数据');
+
+  static EmptyClassroomCatalog parse(String source) => throw StateError('暂无本地数据');
 }

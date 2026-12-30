@@ -1,5 +1,8 @@
 import Flutter
+import HuaZhuBackdrop
 import UIKit
+import Darwin
+import Security
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate, UIDocumentPickerDelegate {
@@ -13,17 +16,24 @@ import UIKit
   private let systemMenu = IosSystemMenuPresenter()
   private let textMenu = IosTextMenuPresenter()
   private var textMenuChannel: FlutterMethodChannel?
-
-  override func application(
-    _ application: UIApplication,
-    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
-  ) -> Bool {
-    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  override func application(_ app: UIApplication, open url: URL,
+                            options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
+    if SceneDelegate.isPaymentReturn(url) { return true }
+    return super.application(app, open: url, options: options)
   }
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let registrar = engineBridge.applicationRegistrar
+    if #unavailable(iOS 26.0) {
+      let messenger = registrar.messenger()
+      registrar.register(GlassFactory(messenger), withId: "huazhu/backdrop")
+      FlutterMethodChannel(name: "huazhu/backdrop", binaryMessenger: messenger)
+        .setMethodCallHandler { call, result in
+          if call.method == "supported" { result(true) }
+          else { result(FlutterMethodNotImplemented) }
+        }
+    }
     registrar.register(IosNavigationBarFactory(messenger: registrar.messenger()), withId: "ecjtu/ios_navigation")
     var switchGesturePolicy = FlutterPlatformViewGestureRecognizersBlockingPolicyEager
     #if HZ_FLUTTER_NATIVE_TOUCHES
@@ -69,6 +79,21 @@ import UIKit
         guard let host = self?.foregroundRootController,
               let values = call.arguments as? [String: Any] else { result(false); return }
         IosGlassControlFactory.presentAlert(values, from: host, result: result)
+        return
+      }
+      if call.method == "sharePage" {
+        guard var host = self?.foregroundRootController,
+              let address = call.arguments as? String,
+              let url = URL(string: address) else { result(nil); return }
+        while let next = host.presentedViewController { host = next }
+        let share = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        if let popover = share.popoverPresentationController {
+          popover.sourceView = host.view
+          popover.sourceRect = CGRect(x: host.view.bounds.midX, y: host.view.bounds.maxY - 76,
+                                      width: 1, height: 1)
+        }
+        host.present(share, animated: true)
+        result(nil)
         return
       }
       if call.method == "captureSurface" {
@@ -149,14 +174,27 @@ import UIKit
       }
       guard call.method == "getInfo" else { result(FlutterMethodNotImplemented); return }
       DispatchQueue.main.async { self?.installHeaderLayoutProbe() }
+      #if DEBUG || targetEnvironment(simulator)
+      if ProcessInfo.processInfo.arguments.contains("--ios-native-input-preview") {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+          guard let root = self?.foregroundRootController, root.presentedViewController == nil else { return }
+          let preview = UINavigationController(rootViewController: IosNativeInputPreview())
+          preview.modalPresentationStyle = .fullScreen
+          root.present(preview, animated: false)
+        }
+      }
+      #endif
       let info = Bundle.main.infoDictionary ?? [:]
       let sdk = info["DTSDKName"] as? String ?? ""
       let sdkMajor = Int(sdk.filter { $0.isNumber || $0 == "." }.split(separator: ".").first ?? "0") ?? 0
       var nativeTabs = false
       if #available(iOS 26.0, *) { nativeTabs = sdkMajor >= 26 }
+      let groups = self?.keychainGroups(info) ?? (current: "", legacy: "")
       result(["systemVersion": UIDevice.current.systemVersion,
               "sdkVersion": sdk, "nativeTabs": nativeTabs,
               "isPad": UIDevice.current.userInterfaceIdiom == .pad,
+              "keychainGroup": groups.current,
+              "legacyKeychainGroup": groups.legacy,
               "version": info["CFBundleShortVersionString"] as? String ?? "",
               "build": info["CFBundleVersion"] as? String ?? ""])
     }
@@ -189,30 +227,30 @@ import UIKit
         let name = args["name"] as? String, !name.isEmpty else {
           result(FlutterError(code: "save_unavailable", message: "文件暂时无法保存", details: nil)); return
       }
-      let filename = (name as NSString).lastPathComponent
-      guard filename == name, filename != ".", filename != "..", filename != "/",
-            var presenter = self.foregroundRootController else {
-        result(FlutterError(code: "save_unavailable", message: "文件暂时无法保存", details: nil))
-        return
-      }
-      while let next = presenter.presentedViewController { presenter = next }
-      let directory = FileManager.default.temporaryDirectory
-      var file = directory.appendingPathComponent(filename)
-      if FileManager.default.fileExists(atPath: file.path) {
-        file = directory.appendingPathComponent("\(UUID().uuidString)-\(filename)")
-      }
+      let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
       do {
-        try bytes.data.write(to: file, options: .withoutOverwriting)
-        self.documentTemporary = file
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let file = directory.appendingPathComponent((name as NSString).lastPathComponent)
+        try bytes.data.write(to: file, options: .atomic)
+        guard var presenter = self.foregroundRootController else { throw NSError(domain: "save", code: 1) }
+        while let next = presenter.presentedViewController { presenter = next }
+        self.documentTemporary = directory
         self.documentResult = result
-        let picker = UIDocumentPickerViewController(forExporting: [file], asCopy: true)
+        let picker: UIDocumentPickerViewController
+        if #available(iOS 14.0, *) {
+          picker = UIDocumentPickerViewController(forExporting: [file], asCopy: true)
+        } else {
+          picker = UIDocumentPickerViewController(url: file, in: .exportToService)
+        }
         picker.delegate = self
         presenter.present(picker, animated: true)
       } catch {
+        try? FileManager.default.removeItem(at: directory)
         result(FlutterError(code: "save_failed", message: "文件暂时无法保存", details: nil))
       }
     }
   }
+
 
   private func installHeaderLayoutProbe() {
     guard #available(iOS 26.0, *), UIDevice.current.userInterfaceIdiom == .pad,
@@ -250,12 +288,45 @@ import UIKit
   private func completeDocumentSave(_ path: String?) {
     let result = documentResult
     documentResult = nil
-    if let file = documentTemporary { try? FileManager.default.removeItem(at: file) }
+    if let directory = documentTemporary { try? FileManager.default.removeItem(at: directory) }
     documentTemporary = nil
     result?(path)
   }
+
+  // Re-signing changes the granted access groups but does not expand our Info.plist.
+  // Let Security select the actual default group; never infer a Team ID from the IPA.
+  private func keychainGroups(_ info: [String: Any]) -> (current: String, legacy: String) {
+    func resolvedGroup(_ requested: String? = nil) -> String? {
+      if let requested = requested, requested.isEmpty || requested.contains("$") { return nil }
+      // CopyMatching reports item-not-found even for an unauthorized group.
+      // Only adding a scoped, empty probe can verify the signing entitlement.
+      let identity: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: "ecjtu.keychain.signing-group",
+        kSecAttrAccount as String: UUID().uuidString]
+      var query = identity
+      if let requested = requested { query[kSecAttrAccessGroup as String] = requested }
+      query[kSecValueData as String] = Data()
+      query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+      query[kSecReturnAttributes as String] = true
+      var attributes: CFTypeRef?
+      guard SecItemAdd(query as CFDictionary, &attributes) == errSecSuccess else { return nil }
+      let group = (attributes as? [String: Any])?[kSecAttrAccessGroup as String] as? String ?? ""
+      var deletion = identity
+      if !group.isEmpty { deletion[kSecAttrAccessGroup as String] = group }
+      SecItemDelete(deletion as CFDictionary)
+      return group.isEmpty ? nil : group
+    }
+    // The probe contains no credentials, and is deleted by its random account.
+    // Do not inspect, delete or replace any existing passwords or AI keys.
+    guard let actualDefault = resolvedGroup() else { return ("", "") }
+    let configured = info["ECJTUKeychainGroup"] as? String ?? ""
+    let current = configured == actualDefault ? actualDefault
+      : resolvedGroup(configured) ?? actualDefault
+    return (current, "")
+  }
 }
 
+/// 原生 iOS 菜单：使用系统 UIMenu，动画、液态玻璃和滚动都由系统负责。
 final class IosSystemMenuPresenter {
   private var button: UIButton?
   private var pending: FlutterResult?
@@ -307,6 +378,9 @@ final class IosSystemMenuPresenter {
   }
 }
 
+// Apple WWDC25 “Build a UIKit app for the new iPadOS”, 13:04:
+// use a horizontally corner-adaptive guide for toolbar content. Its geometry
+// follows real window controls, rotation and interactive resizing.
 private final class IosHeaderLayoutProbe: UIView {
   var onInsets: ((Double, Double) -> Void)?
   private var lastInsets = UIEdgeInsets.zero
@@ -325,4 +399,104 @@ private final class IosHeaderLayoutProbe: UIView {
       self.onInsets?(Double(insets.left), Double(insets.right))
     }
   }
+}
+
+
+private final class GlassFactory: NSObject, FlutterPlatformViewFactory {
+  private let messenger: FlutterBinaryMessenger
+  init(_ messenger: FlutterBinaryMessenger) { self.messenger = messenger }
+  func createArgsCodec() -> FlutterMessageCodec & NSObjectProtocol {
+    FlutterStandardMessageCodec.sharedInstance()
+  }
+  func create(withFrame frame: CGRect, viewIdentifier viewId: Int64,
+              arguments args: Any?) -> FlutterPlatformView {
+    GlassView(frame, viewId, args as? [String: Any] ?? [:], messenger)
+  }
+}
+
+private final class GlassContainerView: UIView {
+  let content: UIViewController
+
+  init(frame: CGRect, content: UIViewController) {
+    self.content = content
+    super.init(frame: frame)
+    backgroundColor = .clear
+    isOpaque = false
+    content.view.backgroundColor = .clear
+    content.view.isOpaque = false
+    content.view.frame = bounds
+    content.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+  }
+
+  required init?(coder: NSCoder) { return nil }
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    var responder: UIResponder? = window == nil ? nil : next
+    while let current = responder, !(current is UIViewController) { responder = current.next }
+    let parent = responder as? UIViewController
+    if content.parent === parent && content.view.superview === self && parent != nil { return }
+    if content.parent != nil {
+      content.willMove(toParent: nil)
+      content.view.removeFromSuperview()
+      content.removeFromParent()
+    }
+    if let parent {
+      parent.addChild(content)
+      content.view.frame = bounds
+      addSubview(content.view)
+      content.didMove(toParent: parent)
+    }
+  }
+}
+
+private final class GlassView: NSObject, FlutterPlatformView {
+  private let channel: FlutterMethodChannel
+  private let glass: IosGlass
+  private let container: GlassContainerView
+
+  init(_ frame: CGRect, _ id: Int64, _ args: [String: Any], _ messenger: FlutterBinaryMessenger) {
+    let events = FlutterMethodChannel(name: "huazhu/backdrop/\(id)", binaryMessenger: messenger)
+    channel = events
+    let model = IosGlass(kind: args["kind"] as? String ?? "button", emit: { value in
+      events.invokeMethod("change", arguments: value.doubleValue)
+    })
+    glass = model
+    container = GlassContainerView(frame: frame, content: model.controller())
+    super.init()
+    update(args)
+    events.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "update", let data = call.arguments as? [String: Any] else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      self?.update(data)
+      result(nil)
+    }
+  }
+
+  private func update(_ args: [String: Any]) {
+    if let icons = args["icons"] as? [FlutterStandardTypedData] {
+      glass.icons(images: icons.map { $0.data })
+    }
+    if let image = args["image"] as? FlutterStandardTypedData,
+       let width = args["width"] as? NSNumber, let height = args["height"] as? NSNumber {
+      glass.background(image: image.data, width: width.int32Value, height: height.int32Value)
+    }
+    guard let value = args["value"] as? NSNumber else { return }
+    let dark = args["dark"] as? Bool ?? false
+    container.content.overrideUserInterfaceStyle = dark ? .dark : .light
+    glass.configure(value: value.doubleValue, dark: dark, enabled: args["enabled"] as? Bool ?? true,
+                    labels: args["labels"] as? [String] ?? [],
+                    tint: (args["tint"] as? NSNumber)?.int64Value ?? -1,
+                    surface: (args["surface"] as? NSNumber)?.int64Value ?? -1,
+                    radius: (args["radius"] as? NSNumber)?.doubleValue ?? 22,
+                    bar: args["bar"] as? Bool ?? false, showIcons: args["showIcons"] as? Bool ?? false,
+                    materialBlur: (args["materialBlur"] as? NSNumber)?.doubleValue ?? -1,
+                    refractionHeight: (args["refractionHeight"] as? NSNumber)?.doubleValue ?? -1,
+                    refractionAmount: (args["refractionAmount"] as? NSNumber)?.doubleValue ?? -1)
+  }
+
+  func view() -> UIView { container }
+  deinit { channel.setMethodCallHandler(nil) }
 }

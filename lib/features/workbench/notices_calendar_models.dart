@@ -10,8 +10,8 @@ extension NoticeSourceDetails on NoticeSource {
   };
 
   String get displayName => switch (this) {
-    NoticeSource.mobile => '校园通知',
-    NoticeSource.portal => '综合通知',
+    NoticeSource.mobile => '移动华交',
+    NoticeSource.portal => '智慧交大',
   };
 }
 
@@ -93,6 +93,7 @@ class NoticeItem {
   }
 }
 
+/// 通知分类（栏目）：移动华交 getPimTypeList / 智慧交大 getContentTypeList。
 class NoticeCategory {
   const NoticeCategory({required this.id, required this.name});
 
@@ -125,6 +126,15 @@ class NoticePage {
   final bool cached;
   final bool stale;
 }
+
+class NoticePreviewSource {
+  const NoticePreviewSource({required this.original, required this.pages, required this.image});
+  final Future<Uint8List> Function() original;
+  final Future<NoticePageWindow> Function(int start) pages;
+  final Future<Uint8List> Function(Uri page) image;
+}
+
+typedef NoticePageWindow = ({int count, Map<int, Uri> pages});
 
 class NoticeAttachment {
   const NoticeAttachment({required this.name, required this.url});
@@ -202,7 +212,8 @@ class SchoolCalendarEntry {
   final Uri? fileUrl;
   final String format;
 
-  String get displayTitle => title.trim();
+  String get displayTitle =>
+      title.replaceFirst(RegExp(r'\s*[-－—]\s*华东交通大学\s*$'), '').trim();
 
   String get fileExtension {
     if (format == 'xls' || format == 'xlsx' || format == 'pdf') return format;
@@ -293,9 +304,8 @@ class SchoolCalendarFile {
 
   factory SchoolCalendarFile.decodeCache(Uint8List data) {
     final end = data.indexOf(10);
-    if (end < 0 || end > 4096) {
+    if (end < 0 || end > 4096)
       throw const FormatException('Calendar cache header');
-    }
     final meta =
         jsonDecode(utf8.decode(data.sublist(0, end))) as Map<String, dynamic>;
     return SchoolCalendarFile(
@@ -307,6 +317,21 @@ class SchoolCalendarFile {
   }
 
   bool get isPdf => extension == 'pdf';
+}
+
+class NoticesCalendarRequestException implements Exception {
+  const NoticesCalendarRequestException(
+    this.message, {
+    this.code = 'REQUEST_FAILED',
+    this.sessionExpired = false,
+  });
+
+  final String message;
+  final String code;
+  final bool sessionExpired;
+
+  @override
+  String toString() => message;
 }
 
 int? _integer(Object? value) {

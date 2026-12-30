@@ -24,3 +24,9 @@ plugins {
 }
 
 include(":app")
+
+includeBuild("../packages/huazhu_backdrop") {
+    dependencySubstitution {
+        substitute(module("com.huazhu:backdrop")).using(project(":"))
+    }
+}

@@ -15,10 +15,13 @@ class _Command {
 }
 
 const _commands = [
+  _Command('/compact', '压缩上下文', '整理上下文，保留关键信息', Icons.compress),
   _Command('/new', '新建对话', '开始新的对话', Icons.edit_square),
   _Command('/model', '选择模型', '选择当前使用的模型', Icons.auto_awesome_outlined),
+  _Command('/permissions', '操作确认', '更改操作确认方式', Icons.shield_outlined),
+  _Command('/agent', '长期指令', '编辑长期指令', Icons.description_outlined),
   _Command('/help', '指令帮助', '查看可用指令', Icons.help_outline),
-  _Command('/stop', '停止处理', '停止生成', Icons.stop_circle_outlined),
+  _Command('/stop', '停止处理', '停止生成和工具处理', Icons.stop_circle_outlined),
 ];
 
 class AiChatCommandOverlay extends StatefulWidget {

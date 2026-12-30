@@ -32,9 +32,8 @@ class DiaryMathBlockSyntax extends md.BlockSyntax {
     if (!super.canParse(parser)) return false;
     final opener = pattern.firstMatch(parser.current.content)!;
     final close = opener[1] == r'$$' ? r'$$' : r'\]';
-    if (parser.current.content.substring(opener.end).contains(close)) {
+    if (parser.current.content.substring(opener.end).contains(close))
       return true;
-    }
     for (var offset = 1; ; offset++) {
       final line = parser.peek(offset);
       if (line == null) return false;

@@ -19,7 +19,7 @@ class DiaryBackup {
   static const maxBytes = 128 * 1024 * 1024;
   static const iterations = 210000;
   static Map<String, dynamic> _header(String salt, String nonce) => {
-    'format': 'huazhu.diary.backup',
+    'format': 'adcharles.diary.backup',
     'schema': 1,
     'encryption': {
       'cipher': 'AES-256-GCM',
@@ -39,7 +39,7 @@ class DiaryBackup {
     }
     final manifest = utf8.encode(
       jsonEncode({
-        'format': 'huazhu.diary',
+        'format': 'adcharles.diary',
         'schema': 1,
         'renderer': {'font': 'kai', 'scale': data.renderScale},
         'entries': data.entries.map((entry) => entry.toJson()).toList(),
@@ -70,9 +70,8 @@ class DiaryBackup {
       file.compression = CompressionType.none;
     }
     final zip = Uint8List.fromList(ZipEncoder().encode(archive));
-    if (zip.length + 16 > maxBytes) {
+    if (zip.length + 16 > maxBytes)
       throw const FormatException('日记备份超过 128 MB');
-    }
     final random = Random.secure();
     Uint8List bytes(int count) =>
         Uint8List.fromList(List.generate(count, (_) => random.nextInt(256)));
@@ -109,7 +108,7 @@ class DiaryBackup {
     }
     final value = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
     final encryption = value['encryption'] as Map<String, dynamic>;
-    if (value['format'] != 'huazhu.diary.backup' ||
+    if (value['format'] != 'adcharles.diary.backup' ||
         value['schema'] != 1 ||
         encryption['cipher'] != 'AES-256-GCM' ||
         encryption['kdf'] != 'PBKDF2-HMAC-SHA256' ||
@@ -122,9 +121,8 @@ class DiaryBackup {
     if (salt.length != 16 ||
         nonce.length != 12 ||
         encrypted.length < 16 ||
-        encrypted.length > maxBytes) {
+        encrypted.length > maxBytes)
       throw const FormatException('备份数据无效');
-    }
     final header = _header(
       encryption['salt'] as String,
       encryption['nonce'] as String,
@@ -149,9 +147,8 @@ class DiaryBackup {
       key.fillRange(0, key.length, 0);
     }
     final directory = ZipDirectory()..read(InputMemoryStream(zip));
-    if (directory.fileHeaders.length > 20001) {
+    if (directory.fileHeaders.length > 20001)
       throw const FormatException('备份文件数量过多');
-    }
     final paths = <String>{};
     var total = 0;
     for (final header in directory.fileHeaders) {
@@ -190,25 +187,23 @@ class DiaryBackup {
         throw const FormatException('备份文件结构无效');
       }
       final content = Uint8List.fromList(file.content);
-      if (content.length != file.size || getCrc32(content) != file.crc32) {
+      if (content.length != file.size || getCrc32(content) != file.crc32)
         throw const FormatException('备份文件不完整');
-      }
       files[file.name] = content;
     }
     final manifestBytes = files.remove('manifest.json');
     if (manifestBytes == null) throw const FormatException('日记清单缺失');
     final manifest =
         jsonDecode(utf8.decode(manifestBytes)) as Map<String, dynamic>;
-    if (manifest['format'] != 'huazhu.diary' || manifest['schema'] != 1) {
+    if (manifest['format'] != 'adcharles.diary' || manifest['schema'] != 1) {
       throw const FormatException('日记数据版本无效');
     }
     final entries = <DiaryEntry>[];
     final dates = <String>{}, ids = <String>{};
     for (final value in manifest['entries'] as List) {
       final entry = DiaryEntry.fromJson(value as Map<String, dynamic>);
-      if (!dates.add(entry.date) || !ids.add(entry.id)) {
+      if (!dates.add(entry.date) || !ids.add(entry.id))
         throw const FormatException('日记重复');
-      }
       entries.add(entry);
     }
     final assets = <String, Uint8List>{};
@@ -236,9 +231,8 @@ class DiaryBackup {
     }
     final scale = ((manifest['renderer'] as Map?)?['scale'] as num? ?? 1)
         .toDouble();
-    if (!scale.isFinite || scale < .75 || scale > 2) {
+    if (!scale.isFinite || scale < .75 || scale > 2)
       throw const FormatException('文字比例无效');
-    }
     return DiaryBackupData(entries, assets, renderScale: scale);
   }
 

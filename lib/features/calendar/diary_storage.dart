@@ -48,7 +48,7 @@ class DiaryStorage {
         '${(await getApplicationSupportDirectory()).path}/calendar-diary/v1',
       );
   Future<Directory> _account(String account) async {
-    if (account.trim().isEmpty) throw StateError('日记档案无效');
+    if (account.trim().isEmpty) throw StateError('请先登录');
     final hash = sha256Bytes(utf8.encode(account.trim()));
     return Directory('${(await _root()).path}/accounts/$hash');
   }
@@ -96,7 +96,7 @@ class DiaryStorage {
 
   static Map<String, DiaryEntry> _decodeEntries(String raw) {
     final value = jsonDecode(raw) as Map<String, dynamic>;
-    if (value['format'] != 'huazhu.diary' || value['schema'] != 1) {
+    if (value['format'] != 'adcharles.diary' || value['schema'] != 1) {
       throw const FormatException('日记数据版本无效');
     }
     final entries = <String, DiaryEntry>{};
@@ -129,27 +129,21 @@ class DiaryStorage {
       }
     }
     final entries = <String, DiaryEntry>{};
-    if (migrateLegacy && directory == null && account == 'local-1') {
+    if (migrateLegacy) {
       final preferences = await SharedPreferences.getInstance();
-      const prefix = 'journal.';
-      for (final key in preferences.getKeys()) {
-        if (!key.startsWith(prefix)) continue;
-        final raw = preferences.get(key);
-        if (raw is! String) continue;
-        try {
-          final value = jsonDecode(raw);
-          if (value is! Map<String, dynamic>) continue;
-          final entry = DiaryEntry.fromJson(value);
-          if (entry.date == key.substring(prefix.length) && !entry.isEmpty) {
-            entries[entry.date] = entry;
-          }
-        } on FormatException {
-          continue;
-        } on TypeError {
-          continue;
+      final raw = preferences.getString(
+        'ecjtu.calendar.daily_notes.${account.trim()}',
+      );
+      if (raw != null && raw.isNotEmpty) {
+        final legacy = jsonDecode(raw) as Map;
+        for (final item in legacy.entries) {
+          final date = diaryDate(item.key as String);
+          entries[item.key as String] = DiaryEntry.empty(
+            date,
+          ).edit(title: item.value as String, markdown: false);
         }
+        await _write(account, entries);
       }
-      if (entries.isNotEmpty) await _write(account, entries);
     }
     return entries;
   }
@@ -160,7 +154,7 @@ class DiaryStorage {
     await _atomicWrite(
       File('${folder.path}/entries.json'),
       jsonEncode({
-        'format': 'huazhu.diary',
+        'format': 'adcharles.diary',
         'schema': 1,
         'entries': dates.map((date) => entries[date]!.toJson()).toList(),
       }),
@@ -258,7 +252,7 @@ class DiaryStorage {
     await _atomicWrite(
       await _draftFile(account, diaryDate(entry.date)),
       jsonEncode({
-        'format': 'huazhu.diary.draft',
+        'format': 'adcharles.diary.draft',
         'schema': 1,
         'entry': entry.toJson(),
         'expectedUpdatedAt': expectedUpdatedAt?.toUtc().toIso8601String(),
@@ -271,7 +265,7 @@ class DiaryStorage {
     if (!await file.exists()) return null;
     DiaryEditDraft decode(String raw) {
       final value = jsonDecode(raw) as Map<String, dynamic>;
-      if (value['format'] != 'huazhu.diary.draft' || value['schema'] != 1) {
+      if (value['format'] != 'adcharles.diary.draft' || value['schema'] != 1) {
         throw const FormatException('草稿数据版本无效');
       }
       final entry = DiaryEntry.fromJson(value['entry'] as Map<String, dynamic>);
@@ -315,7 +309,7 @@ class DiaryStorage {
         if (entry.isEmpty) {
           entries.remove(date);
         } else {
-          entries[date] = DiaryEntry.fromJson(entry.toJson());
+          entries[date] = entry;
         }
         await _write(account, entries);
       });

@@ -34,7 +34,8 @@ class Win32Window {
   // consistent size this function will scale the inputted width and height as
   // as appropriate for the default monitor. The window is invisible until
   // |Show| is called. Returns true if the window was created successfully.
-  bool Create(const std::wstring& title, const Point& origin, const Size& size);
+  bool Create(const std::wstring& title, const Point& origin, const Size& size,
+              bool physical_pixels = false);
 
   // Show the current window. Returns true if the window was successfully shown.
   bool Show();
@@ -44,6 +45,7 @@ class Win32Window {
 
   // Inserts |content| into the window tree.
   void SetChildContent(HWND content);
+  void SetChildContent(HWND content, const RECT* initial_bounds);
 
   // Returns the backing Window handle to enable clients to set icon and other
   // window properties. Returns nullptr if the window has been destroyed.
@@ -56,6 +58,7 @@ class Win32Window {
   RECT GetClientArea();
 
  protected:
+  static void UpdateTheme(HWND const window);
   // Processes and route salient window messages for mouse handling,
   // size change and DPI. Delegates handling of these to member overloads that
   // inheriting classes can handle.
@@ -69,7 +72,12 @@ class Win32Window {
   virtual bool OnCreate();
 
   // Called when Destroy is called.
-  virtual void OnDestroy();
+ virtual void OnDestroy();
+
+  // Positions the Flutter view when the top-level window also hosts a native
+  // browser child beside it.
+  void SetChildContentBounds(int x, int y, int width, int height);
+  HWND GetChildContent() const;
 
  private:
   friend class WindowClassRegistrar;
@@ -88,7 +96,7 @@ class Win32Window {
   static Win32Window* GetThisFromHandle(HWND const window) noexcept;
 
   // Update the window frame's theme to match the system theme.
-  static void UpdateTheme(HWND const window);
+
 
   bool quit_on_close_ = false;
 

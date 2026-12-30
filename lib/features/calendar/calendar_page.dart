@@ -61,11 +61,15 @@ class CalendarPage extends StatefulWidget {
     this.onLoadYears,
     this.result,
     this.loading = false,
-    this.loadingLabel = '正在读取日历…',
+    this.loadingLabel = '正在读取教务日历…',
+    this.reloginLoading = false,
+    this.authenticating = false,
     this.onRetry,
     this.showCacheViewer = false,
     this.onViewCached,
     this.recoveryLabel = '重新读取',
+    this.recoveryProgress = '正在重新登录教务系统',
+    this.onRequestSync,
     this.academicContext = const CalendarAcademicContext(),
     this.localExams = const <ExamRecord>[],
     this.showCourseWeekRange = false,
@@ -94,10 +98,17 @@ class CalendarPage extends StatefulWidget {
   final CalendarReadResult? result;
   final bool loading;
   final String loadingLabel;
+  final bool reloginLoading;
+
+  /// True while the application is still authenticating: the calendar must
+  /// show its progress state instead of the "unavailable / retry" panel.
+  final bool authenticating;
   final VoidCallback? onRetry;
   final bool showCacheViewer;
   final VoidCallback? onViewCached;
   final String recoveryLabel;
+  final String recoveryProgress;
+  final VoidCallback? onRequestSync;
   final CalendarAcademicContext academicContext;
   final List<ExamRecord> localExams;
   final bool showCourseWeekRange;
@@ -164,17 +175,14 @@ class CalendarPageState extends State<CalendarPage> {
       _persistNote(_dateKey(oldWidget.viewedDate), _noteController.text);
     }
     final key = _dateKeyForViewedDate;
-    if (oldWidget.notes != widget.notes) {
+    if (oldWidget.notes != widget.notes &&
+        (!_noteFocusNode.hasFocus || oldWidget.notes[key] != widget.notes[key])) {
       _notes
         ..clear()
         ..addAll(widget.notes)
-        ..addAll(_savingNotes)
         ..addAll(_pendingNotes);
       final text = _notes[key] ?? '';
-      if (_noteController.text != text &&
-          (!_noteFocusNode.hasFocus || oldWidget.notes[key] != widget.notes[key])) {
-        _noteController.text = text;
-      }
+      if (_noteController.text != text) _noteController.text = text;
     }
     if (!DateUtils.isSameDay(oldWidget.viewedDate, widget.viewedDate)) {
       _noteController.text = _notes[_dateKey(widget.viewedDate)] ?? '';
@@ -217,25 +225,17 @@ class CalendarPageState extends State<CalendarPage> {
     if (pending == null) return;
     final callback = widget.onNoteChanged;
     if (callback != null) {
-      _savingNotes[date] = pending;
-      _notePending = _notePending.then((_) async {
-        try {
-          await callback(date, pending);
-        } catch (_) {
-          if (_savingNotes[date] == pending && !_pendingNotes.containsKey(date)) {
-            _pendingNotes[date] = pending;
+      _notePending = _notePending
+          .then((_) => callback(date, pending))
+          .catchError((Object error) {
+            _pendingNotes.putIfAbsent(date, () => pending);
             if (mounted) {
               showEcjtuFeedback(context, '今日笺保存失败，请重试');
             }
-          }
-        } finally {
-          if (_savingNotes[date] == pending) _savingNotes.remove(date);
-        }
-      });
+          });
     }
   }
 
-  final _savingNotes = <String, String>{};
   final _pendingNotes = <String, String>{};
   bool get _noteDirty => _pendingNotes.isNotEmpty;
   Future<void> _notePending = Future<void>.value();
@@ -318,12 +318,8 @@ class CalendarPageState extends State<CalendarPage> {
     final account = widget.diaryAccount;
     if (storage == null) return;
     final entries = await storage.readAll(account);
-    if (!mounted ||
-        widget.diaryAccount != account ||
-        _noteDirty ||
-        _noteFocusNode.hasFocus) {
-      return;
-    }
+    if (!mounted || widget.diaryAccount != account || _noteDirty ||
+        _noteFocusNode.hasFocus) return;
     setState(() {
       _notes
         ..clear()
@@ -405,38 +401,26 @@ class CalendarPageState extends State<CalendarPage> {
     );
   }
 
-  Future<bool> back() async {
-    if (!_diaryOpen) return false;
-    final editor = _diaryKey.currentState;
-    if (editor != null) {
-      await editor.back();
-    } else {
-      _closeDiary();
-    }
-    return true;
-  }
-
-  void _closeDiary() {
-    setState(() {
-      _diaryOpen = false;
-      _diaryInitialDate = null;
-      _diaryInitialData = null;
-    });
-    widget.onMobileDiaryChanged?.call(false);
-    if (BusinessAccess.diary) unawaited(_reloadDiaryNotes());
-  }
-
   @override
   Widget build(BuildContext context) {
+    void closeDiary() {
+      setState(() {
+        _diaryOpen = false;
+        _diaryInitialDate = null;
+        _diaryInitialData = null;
+      });
+      widget.onMobileDiaryChanged?.call(false);
+      if (BusinessAccess.diary) unawaited(_reloadDiaryNotes());
+    }
     Widget diary() => !BusinessAccess.diary
-        ? FeatureUnavailable(RemoteFeature.diary, backLabel:'返回日历', back:_closeDiary)
+        ? FeatureUnavailable(RemoteFeature.diary, backLabel:'返回日历', back:closeDiary)
         : DiaryPage(
       key: _diaryKey,
       account: widget.diaryAccount,
       initialDate: _diaryInitialDate ?? widget.viewedDate,
       storage: widget.diaryStorage!,
       initialData: _diaryInitialData,
-      onClose: _closeDiary,
+      onClose: closeDiary,
     );
     if (EcjtuMetrics.phoneLayout(context)) {
       final calendar = Builder(builder: _buildCalendarBody);
@@ -449,7 +433,7 @@ class CalendarPageState extends State<CalendarPage> {
             : EcjtuMobileRootFrame('calendar', child: calendar),
         business: _diaryOpen && widget.diaryStorage != null
             ? EcjtuSwipeBack(
-                onBack: !BusinessAccess.diary ? _closeDiary : () => _diaryKey.currentState?.back(),
+                onBack: !BusinessAccess.diary ? closeDiary : () => _diaryKey.currentState?.back(),
                 child: RepaintBoundary(child: diary()),
               )
             : const SizedBox.shrink(),
@@ -569,7 +553,7 @@ class CalendarPageState extends State<CalendarPage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            widget.loading && widget.academicContext.teachingWeek == null
+            widget.loading && widget.result?.isSuccess != true && widget.academicContext.teachingWeek == null
                 ? widget.loadingLabel
                 : widget.academicContext.displayText,
             style: TextStyle(
@@ -659,7 +643,7 @@ class CalendarPageState extends State<CalendarPage> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          widget.loading && widget.academicContext.teachingWeek == null
+          widget.loading && widget.result?.isSuccess != true && widget.academicContext.teachingWeek == null
               ? widget.loadingLabel
               : widget.academicContext.displayText,
           style: TextStyle(
@@ -954,10 +938,18 @@ class CalendarPageState extends State<CalendarPage> {
 
   Widget _buildScheduleList(bool compact) {
     final result = widget.result;
-    if (widget.loading && widget.result?.isSuccess != true) {
+    if (widget.loading && widget.localExams.isEmpty && result?.isSuccess != true) {
       return _CalendarStateBox(title: widget.loadingLabel, detail: '');
     }
     final currentCourses = result?.courses ?? const <CalendarCourse>[];
+    if (result?.code == 'NO_CALENDAR') {
+      return const _CalendarStateBox(title: '请先填写微信日历链接', detail: '');
+    }
+    if (widget.localExams.isEmpty && (widget.reloginLoading || widget.authenticating) &&
+        result?.isSuccess != true &&
+        result?.hasCourses != true) {
+      return _CalendarStateBox(title: widget.recoveryProgress, detail: '');
+    }
     if (currentCourses.isEmpty && widget.localExams.isEmpty) {
       if (result == null) {
         return _CalendarStateBox(title: widget.loadingLabel, detail: '');
@@ -965,7 +957,10 @@ class CalendarPageState extends State<CalendarPage> {
       if (result.error != null) {
         return _CalendarStateBox(
           title: '日历暂时无法读取',
-          detail: '重新获取当天数据',
+          detail:
+              result.code == 'NO_SESSION' || result.code == 'SESSION_EXPIRED'
+              ? '登录状态已失效'
+              : '重新获取当天数据',
           actionLabel: widget.recoveryLabel,
           onPressed: widget.onRetry,
         );
@@ -1022,7 +1017,7 @@ class CalendarPageState extends State<CalendarPage> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       for (var index = 0; index < courses.length; index++) ...[
-                        if (index > 0) SizedBox(height: mobile ? 14 : 10),
+                        if (index > 0 && !mobile) const SizedBox(height: 10),
                         _CalendarCourseCard(
                           course: courses[index],
                           badgeWidth: badgeWidth,
@@ -1349,7 +1344,7 @@ class _CalendarCourseCard extends StatelessWidget {
       padding: EdgeInsets.symmetric(
         horizontal: EcjtuMetrics.phoneLayout(context) ? 0 : 16,
         vertical: EcjtuMetrics.phoneLayout(context)
-            ? 11
+            ? 14
             : compact
             ? 15
             : 10,
@@ -1563,9 +1558,8 @@ class _DateChooserState extends State<_DateChooser> {
             try {
               available = await widget.onLoadYears!();
             } catch (error) {
-              if (context.mounted) {
+              if (context.mounted)
                 showEcjtuFeedback(context, error.toString());
-              }
               return;
             } finally {
               _loading = false;

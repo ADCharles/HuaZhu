@@ -158,6 +158,7 @@ class GlassPopover extends StatefulWidget {
     this.showTriggerGhost = true,
     this.sourceBoundsKey,
     this.sourceForeground,
+    this.sourceShadow,
     this.inScene = false,
     this.arrowEdge,
     this.autoAdjustToScreen = true,
@@ -296,6 +297,7 @@ class GlassPopover extends StatefulWidget {
 
   /// The glyph of a glass trigger. The morph surface supplies its only rim.
   final Widget? sourceForeground;
+  final List<BoxShadow>? sourceShadow;
   final bool inScene;
 
   /// Preferred edge of the popover carrying the directional arrow when

@@ -41,6 +41,7 @@ class ScoreDetailsPage extends StatefulWidget {
 class _ScoreDetailsPageState extends State<ScoreDetailsPage> {
   final _resultsEndKey = GlobalKey();
   String _selectedFilter = 'all';
+  final _searchNames = Expando<String>();
   String _query = '';
   bool _searchOpen = false;
   bool _searchClosing = false;
@@ -77,11 +78,10 @@ class _ScoreDetailsPageState extends State<ScoreDetailsPage> {
     try {
       await request();
     } catch (error) {
-      if (mounted) {
+      if (mounted)
         setState(
           () => _error = error.toString().replaceFirst('Bad state: ', ''),
         );
-      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -99,7 +99,9 @@ class _ScoreDetailsPageState extends State<ScoreDetailsPage> {
   }
 
   void _updateQuery(String value) {
-    _anchorSearch(value.trim().isNotEmpty);
+    if (_query == value) return;
+    final active = value.trim().isNotEmpty;
+    if (active != _query.trim().isNotEmpty) _anchorSearch(active);
     setState(() => _query = value);
   }
 
@@ -132,7 +134,7 @@ class _ScoreDetailsPageState extends State<ScoreDetailsPage> {
       if (details == null) continue;
       for (final record in details) {
         if (query.isNotEmpty &&
-            !record.courseName.toLowerCase().contains(query)) {
+            !(_searchNames[record] ??= record.courseName.toLowerCase()).contains(query)) {
           continue;
         }
         (record.usualScore.isEmpty ? unpublished : published).add(record);
@@ -206,9 +208,8 @@ class _ScoreDetailsPageState extends State<ScoreDetailsPage> {
           _searchOpen = !_searchOpen;
           _searchClosing =
               !_searchOpen && EcjtuIosSearchNavigation.supported;
-          if (!_searchOpen && !EcjtuIosSearchNavigation.supported) {
+          if (!_searchOpen && !EcjtuIosSearchNavigation.supported)
             _query = '';
-          }
         });
       },
       onQueryChanged: _updateQuery,
@@ -506,7 +507,13 @@ class _ScoreDetailsSearchField extends StatefulWidget {
 }
 
 class _ScoreDetailsSearchFieldState extends State<_ScoreDetailsSearchField> {
-  bool _glassMounted = false;
+  late final _mobileField = RepaintBoundary(
+    child: MobileGlassSearch(
+      placeholder: '搜索课程',
+      controller: _controller,
+      focusNode: _focus,
+    ),
+  );
   final _focus = FocusNode();
   late final TextEditingController _controller = TextEditingController(
     text: widget.value,
@@ -577,16 +584,7 @@ class _ScoreDetailsSearchFieldState extends State<_ScoreDetailsSearchField> {
       );
     }
 
-    if (EcjtuMetrics.phoneLayout(context)) {
-      // Keep the reveal mounted for its opening animation and retain the
-      // editor through every subsequent close, including focus transitions.
-      if (!_glassMounted && !widget.active) return const SizedBox.shrink();
-      _glassMounted = true;
-      return MobileGlassSearch(
-        placeholder: '搜索课程', controller: _controller, focusNode: _focus,
-        autofocus: widget.active,
-      );
-    }
+    if (EcjtuMetrics.phoneLayout(context)) return _mobileField;
     final dark = Theme.of(context).brightness == Brightness.dark;
     return SizedBox(
       height: EcjtuTextField.usesSystemSearch ? 44 : 34,

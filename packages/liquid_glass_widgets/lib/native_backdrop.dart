@@ -266,7 +266,8 @@ class BackdropLensSampler extends SingleChildRenderObjectWidget {
         context.findAncestorStateOfType<_NativeBackdropStackState>()?.widget.sheet == true;
   }
 
-  const BackdropLensSampler({super.key, required super.child, required this.radius, this.stationary = false, this.aperture, this.menu, this.sampleSigma});
+  const BackdropLensSampler({super.key, required super.child, required this.radius, this.stationary = false, this.aperture, this.menu, this.sampleSigma, this.retainWhenPaused = true});
+  final bool retainWhenPaused;
   final double radius;
   final double? sampleSigma;
   double get _sigma => sampleSigma ?? (stationary || menu != null ? 3.2 : 2.2);
@@ -278,15 +279,18 @@ class BackdropLensSampler extends SingleChildRenderObjectWidget {
   (double, bool)? _menuDisplay(BuildContext context) => menu == null ? null :
       (MediaQuery.devicePixelRatioOf(context), GlassTheme.brightnessOf(context) == Brightness.dark);
 
+  GlobalKey? _sampleSource(BuildContext context) =>
+      !retainWhenPaused && BackdropSampling.pausedOf(context) ? null : _sourceOf(context);
+
   @override
   _LensRender createRenderObject(BuildContext context) => _LensRender(
     radius, stationary || menu != null, aperture, menu, _menuDisplay(context), _sigma,
-    _sourceOf(context), BackdropSampling.pausedOf(context),
+    _sampleSource(context), BackdropSampling.pausedOf(context),
   );
 
   @override
   void updateRenderObject(BuildContext context, _LensRender renderObject) {
-    final source = _sourceOf(context);
+    final source = _sampleSource(context);
     final paused = BackdropSampling.pausedOf(context);
     if (renderObject.paused != paused) {
       renderObject.paused = paused;

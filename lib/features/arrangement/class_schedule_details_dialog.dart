@@ -8,7 +8,6 @@ import '../workbench/smart_work_widgets.dart';
 
 class ClassScheduleDetailsDialog extends StatefulWidget {
   const ClassScheduleDetailsDialog({
-    super.key,
     required this.title,
     required this.details,
     required this.cardBuilder,
@@ -94,9 +93,8 @@ class ClassScheduleDetailsDialogState
               future: widget.details,
               builder: (context, snapshot) {
                 if (snapshot.hasError) return Text('${snapshot.error}');
-                if (!snapshot.hasData) {
+                if (!snapshot.hasData)
                   return const SmartWorkLoading(message: '正在读取课表详情');
-                }
                 final tokens = _keyword
                     .split(RegExp(r'\s+'))
                     .where((word) => word.isNotEmpty);

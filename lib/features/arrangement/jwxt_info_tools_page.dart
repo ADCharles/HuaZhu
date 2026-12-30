@@ -2,7 +2,7 @@ import '../../widgets/ecjtu_feedback.dart';
 import '../../widgets/mobile_glass_search.dart';
 import 'package:huazhu/widgets/ecjtu_text_field.dart';
 import 'package:huazhu/widgets/ecjtu_text_context_menu.dart';
-import '../../platform/native_document_save.dart';
+import '../calendar/teaching_sections.dart';
 import 'class_schedule_details_dialog.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
@@ -10,8 +10,8 @@ import 'package:flutter/material.dart';
 import 'arrangement_controls.dart';
 import 'arrangement_models.dart';
 import 'schedule_view.dart';
-import 'local_academic_data.dart';
-import 'score_models.dart';
+import '../../data/school_http_client.dart';
+import '../../data/session_store.dart';
 import '../../theme/ecjtu_theme.dart';
 import '../../widgets/ecjtu_widgets.dart';
 import '../workbench/smart_work_widgets.dart';
@@ -33,26 +33,32 @@ class JwxtInfoToolPage extends StatefulWidget {
     required this.title,
     required this.kind,
     required this.studentId,
-    required this.snapshot,
-    required this.scores,
+    required this.http,
+    required this.sessions,
     required this.onBack,
   });
 
   final String title;
   final int kind;
   final String studentId;
-  final ArrangementSnapshot snapshot;
-  final ScoreSnapshot scores;
+  final SchoolHttpClient http;
+  final SessionStore sessions;
   final VoidCallback onBack;
 
   static final _views = Expando<Map<String, Map<int, Map<String, Object?>>>>();
+  static void clearAccount(SchoolHttpClient http, String studentId) {
+    _views[http]?.remove(studentId);
+  }
 
   @override
   State<JwxtInfoToolPage> createState() => _JwxtInfoToolPageState();
 }
 
 class _JwxtInfoToolPageState extends State<JwxtInfoToolPage> {
-  late final _data = LocalAcademicData(widget.snapshot, widget.scores);
+  late final JwxtTeacherScheduleClient _scheduleClient;
+  late final JwxtTeacherAssignClient _assignClient;
+  late final JwxtClassTaskClient _classTaskClient;
+  late final JwxtStudentWorkbookClient _workbookClient;
   final _scheduleInput = TextEditingController();
   final _assignInput = TextEditingController();
   List<TeacherScheduleTermOption> _teachers = const [];
@@ -61,8 +67,11 @@ class _JwxtInfoToolPageState extends State<JwxtInfoToolPage> {
   String? _teacherDepartment;
   int _teacherListRevision = 0;
   int _scheduleQueryRevision = 0;
+  bool _reloadRestoredQuery = false;
   late final Map<int, Map<String, Object?>> _savedViews =
-      (JwxtInfoToolPage._views[widget.snapshot.schedules] ??= {})[widget.studentId] ??= {};
+      (JwxtInfoToolPage._views[widget.http] ??= {})[widget.studentId] ??= {};
+  DateTime? _fetchedAt;
+  int? _resultRevision;
   (String?, String?)? _resultFilter;
   int _classListRevision = 0;
   int _classQueryRevision = 0;
@@ -74,13 +83,17 @@ class _JwxtInfoToolPageState extends State<JwxtInfoToolPage> {
     _ => (_scheduleTerm, _teacherId),
   };
 
-  void _recordResult(String term, String target) {
+  void _recordResult(int revision, String term, String target) {
+    _resultRevision = revision;
     _resultFilter = (term, target);
+    _fetchedAt = DateTime.now();
   }
 
   void _saveView() {
     if (widget.kind == kJwxtToolStudentWorkbook) return;
     _savedViews[widget.kind] = {
+      'revision': _resultRevision,
+      'at': _fetchedAt,
       'filter': _resultFilter,
       'classTerm': _classTerm,
       'classDepartment': _classDepartment,
@@ -90,6 +103,7 @@ class _JwxtInfoToolPageState extends State<JwxtInfoToolPage> {
       'department': _teacherDepartment,
       'teacherId': _teacherId,
       'keyword': _teacherKeyword,
+      'teacherName': _scheduleTeacherName,
       'entries': _scheduleEntries,
       'assignTerm': _assignTerm,
       'assignTeacher': _assignTeacher,
@@ -110,12 +124,22 @@ class _JwxtInfoToolPageState extends State<JwxtInfoToolPage> {
     _teacherId = view['teacherId'] as String?;
     _teacherKeyword = view['keyword'] as String? ?? '';
     _scheduleInput.text = _teacherKeyword;
+    _scheduleTeacherName = view['teacherName'] as String? ?? '';
     _assignTerm = view['assignTerm'] as String?;
     _assignTeacher = view['assignTeacher'] as String? ?? '';
     _assignInput.text = _assignTeacher;
     if (view['filter'] == null || view['filter'] != _filter) return;
     _resultFilter = _filter;
-    _scheduleEntries = view['entries'] as List<ScheduleRecord>;
+    _resultRevision = view['revision'] as int?;
+    _fetchedAt = view['at'] as DateTime?;
+    final age = _fetchedAt == null ? null : DateTime.now().difference(_fetchedAt!);
+    final feature = widget.kind == kJwxtToolTeacherAssign
+        ? 'academic_session' : 'schedule';
+    final lifetime = widget.http.academicLifetimeFor?.call(feature) ??
+        widget.http.academicQueryLifetime;
+    _reloadRestoredQuery = _resultRevision != widget.http.academicQueryRevision.value ||
+        age == null || age.isNegative || age >= lifetime;
+    _scheduleEntries = view['entries'] as List<TeacherScheduleEntry>;
     _assignRows = view['rows'] as List<TeacherAssignRow>;
     _assignQueried = view['queried'] as bool;
     if (widget.kind == kJwxtToolClassTask) {
@@ -131,6 +155,7 @@ class _JwxtInfoToolPageState extends State<JwxtInfoToolPage> {
   @override
   void dispose() {
     _saveView();
+    widget.http.academicQueryRevision.removeListener(_refreshQueries);
     _scheduleInput.dispose();
     _assignInput.dispose();
     super.dispose();
@@ -140,7 +165,8 @@ class _JwxtInfoToolPageState extends State<JwxtInfoToolPage> {
   List<TeacherScheduleTermOption> _scheduleTerms = const [];
   String? _scheduleTerm;
   String _teacherKeyword = '';
-  List<ScheduleRecord> _scheduleEntries = const [];
+  String _scheduleTeacherName = '';
+  List<TeacherScheduleEntry> _scheduleEntries = const [];
   bool _scheduleLoading = false;
   bool _loadingOptions = true;
   bool _fullSchedule = false;
@@ -177,8 +203,53 @@ class _JwxtInfoToolPageState extends State<JwxtInfoToolPage> {
   @override
   void initState() {
     super.initState();
+    widget.http.academicQueryRevision.addListener(_refreshQueries);
+    _scheduleClient = JwxtTeacherScheduleClient(
+      http: widget.http,
+      sessions: widget.sessions,
+    );
+    _assignClient = JwxtTeacherAssignClient(
+      http: widget.http,
+      sessions: widget.sessions,
+    );
+    _classTaskClient = JwxtClassTaskClient(
+      http: widget.http,
+      sessions: widget.sessions,
+    );
+    _workbookClient = JwxtStudentWorkbookClient(
+      http: widget.http,
+      sessions: widget.sessions,
+    );
     _restoreView();
     WidgetsBinding.instance.addPostFrameCallback((_) => _bootstrap());
+  }
+
+  void _refreshQueries() {
+    final revision = widget.http.academicQueryRevision.value;
+    _resultRevision = null;
+    _scheduleQueryRevision++;
+    _assignQueryRevision++;
+    _classQueryRevision++;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || widget.http.academicQueryRevision.value != revision) return;
+      switch (widget.kind) {
+        case kJwxtToolTeacherSchedule:
+          _update(() => _scheduleLoading = false);
+          _refreshTeacherList().then((_) {
+            if (mounted && widget.http.academicQueryRevision.value == revision) {
+              _searchTeacherSchedule();
+            }
+          });
+        case kJwxtToolTeacherAssign:
+          _update(() => _assignLoading = false);
+          if (_assignTeacher.trim().isNotEmpty) _searchTeacherAssign();
+        case kJwxtToolClassTask:
+          _update(() => _classLoading = false);
+          if (_classId != null) _searchClassTask();
+        case kJwxtToolStudentWorkbook:
+          if (!_workbookLoading) _loadWorkbooks();
+      }
+    });
   }
 
   Future<void> _bootstrap() async {
@@ -201,6 +272,15 @@ class _JwxtInfoToolPageState extends State<JwxtInfoToolPage> {
         _assignQueried = false;
         _resultFilter = null;
         return;
+      }
+      if (!_reloadRestoredQuery || _errorText != null) return;
+      switch (widget.kind) {
+        case kJwxtToolTeacherSchedule:
+          await _searchTeacherSchedule();
+        case kJwxtToolTeacherAssign:
+          await _searchTeacherAssign();
+        case kJwxtToolClassTask:
+          await _searchClassTask();
       }
     } finally {
       _update(() => _loadingOptions = false);
@@ -228,7 +308,9 @@ class _JwxtInfoToolPageState extends State<JwxtInfoToolPage> {
 
   Future<void> _loadScheduleOptions() async {
     try {
-      final catalog = await _data.teacherOptions();
+      final catalog = await _scheduleClient.loadOptions(
+        studentId: widget.studentId,
+      );
       _update(() {
         _scheduleTerms = catalog.terms;
         _scheduleTerm = catalog.terms.any((t) => t.value == _scheduleTerm)
@@ -249,7 +331,7 @@ class _JwxtInfoToolPageState extends State<JwxtInfoToolPage> {
 
   Future<void> _loadAssignTerms() async {
     try {
-      final terms = await _data.assignmentTerms();
+      final terms = await _assignClient.loadTerms(studentId: widget.studentId);
       _update(() {
         _assignTerms = terms;
         _assignTerm = terms.any((t) => t.value == _assignTerm)
@@ -263,7 +345,9 @@ class _JwxtInfoToolPageState extends State<JwxtInfoToolPage> {
 
   Future<void> _loadClassOptions() async {
     try {
-      final options = await _data.classOptions();
+      final options = await _classTaskClient.loadOptions(
+        studentId: widget.studentId,
+      );
       _update(() {
         _classOptions = options;
         if (!options.terms.any((e) => e.value == _classTerm)) {
@@ -287,7 +371,8 @@ class _JwxtInfoToolPageState extends State<JwxtInfoToolPage> {
   Future<void> _refreshClasses() async {
     final revision = ++_classListRevision;
     try {
-      final classes = await _data.classes(
+      final classes = await _classTaskClient.loadClasses(
+        studentId: widget.studentId,
         department: _classDepartment ?? '',
         grade: _classGrade ?? '',
         term: _classTerm ?? '',
@@ -310,7 +395,7 @@ class _JwxtInfoToolPageState extends State<JwxtInfoToolPage> {
       _workbookError = null;
     });
     try {
-      final items = await _data.workbooks();
+      final items = await _workbookClient.loadList(studentId: widget.studentId);
       _update(() => _workbooks = items);
     } catch (error) {
       _update(() => _setError(error));
@@ -322,7 +407,15 @@ class _JwxtInfoToolPageState extends State<JwxtInfoToolPage> {
   Future<void> _refreshTeacherList() async {
     final revision = ++_teacherListRevision;
     try {
-      final teachers = await _data.teachers(_teacherDepartment);
+      final teachers = _teacherDepartment == null
+          ? await _scheduleClient.findTeachers(
+              studentId: widget.studentId,
+              keyword: '',
+            )
+          : await _scheduleClient.loadTeachersByDepartment(
+              studentId: widget.studentId,
+              departmentId: _teacherDepartment!,
+            );
       if (!mounted || revision != _teacherListRevision) return;
       _update(() {
         _teachers = teachers;
@@ -337,20 +430,24 @@ class _JwxtInfoToolPageState extends State<JwxtInfoToolPage> {
     final id = _teacherId;
     if (id == null || id.isEmpty || _scheduleTerm == null) return;
     final revision = ++_scheduleQueryRevision;
+    final cacheRevision = widget.http.academicQueryRevision.value;
     final term = _scheduleTerm!;
+    final name = _teachers.where((t) => t.value == id).firstOrNull?.label ?? '';
     _update(() {
       _scheduleLoading = true;
       _scheduleError = null;
     });
     try {
-      final entries = await _data.schedule(
+      final entries = await _scheduleClient.loadSchedule(
+        studentId: widget.studentId,
         term: term,
         teacherId: id,
       );
       if (!mounted || revision != _scheduleQueryRevision) return;
       _update(() {
-        _recordResult(term, id);
+        _recordResult(cacheRevision, term, id);
         _scheduleEntries = entries;
+        _scheduleTeacherName = name;
         if (entries.isNotEmpty &&
             !entries.any((entry) => entry.weekday == _scheduleDay + 1)) {
           _scheduleDay = entries.first.weekday - 1;
@@ -359,9 +456,8 @@ class _JwxtInfoToolPageState extends State<JwxtInfoToolPage> {
     } catch (error) {
       if (revision == _scheduleQueryRevision) _update(() => _setError(error));
     } finally {
-      if (mounted && revision == _scheduleQueryRevision) {
+      if (mounted && revision == _scheduleQueryRevision)
         _update(() => _scheduleLoading = false);
-      }
     }
   }
 
@@ -370,18 +466,20 @@ class _JwxtInfoToolPageState extends State<JwxtInfoToolPage> {
     if (teacher.isEmpty || _assignTerm == null) return;
     final term = _assignTerm!;
     final revision = ++_assignQueryRevision;
+    final cacheRevision = widget.http.academicQueryRevision.value;
     _update(() {
       _assignLoading = true;
       _assignError = null;
     });
     try {
-      final rows = await _data.assignments(
+      final rows = await _assignClient.load(
+        studentId: widget.studentId,
         term: term,
         teacherName: teacher,
       );
       if (!mounted || revision != _assignQueryRevision) return;
       _update(() {
-        _recordResult(term, teacher);
+        _recordResult(cacheRevision, term, teacher);
         _assignRows = rows;
         _assignQueried = true;
       });
@@ -397,18 +495,20 @@ class _JwxtInfoToolPageState extends State<JwxtInfoToolPage> {
     final term = _classTerm!;
     final classId = _classId!;
     final revision = ++_classQueryRevision;
+    final cacheRevision = widget.http.academicQueryRevision.value;
     _update(() {
       _classLoading = true;
       _classError = null;
     });
     try {
-      final entries = await _data.schedule(
+      final entries = await _classTaskClient.loadSchedule(
+        studentId: widget.studentId,
         term: term,
         classId: classId,
       );
       if (!mounted || revision != _classQueryRevision) return;
       _update(() {
-        _recordResult(term, classId);
+        _recordResult(cacheRevision, term, classId);
         _scheduleEntries = entries;
         _loadedClassTerm = term;
         _loadedClassId = classId;
@@ -426,7 +526,11 @@ class _JwxtInfoToolPageState extends State<JwxtInfoToolPage> {
       _workbookError = null;
     });
     try {
-      final path = await saveNativeDocument(_data.workbook(item), item.fileName);
+      final bytes = await _workbookClient.savedFile(
+        studentId: widget.studentId,
+        item: item,
+      );
+      final path = await _workbookClient.saveTo(bytes, item.fileName);
       if (mounted && path != null && path.isNotEmpty) {
         showEcjtuFeedback(context, '学生手册已下载');
       }
@@ -792,9 +896,8 @@ class _JwxtInfoToolPageState extends State<JwxtInfoToolPage> {
       case kJwxtToolTeacherSchedule:
         return _scheduleResult(dark);
       case kJwxtToolTeacherAssign:
-        if (_assignRows.isEmpty) {
+        if (_assignRows.isEmpty)
           return [Text(_assignQueried ? '暂无授课记录' : '输入教师姓名后查询授课安排')];
-        }
         return [
           for (final row in _assignRows)
             _resultCard(
@@ -827,7 +930,43 @@ class _JwxtInfoToolPageState extends State<JwxtInfoToolPage> {
         ),
       ];
     }
-    final records = _scheduleEntries;
+    final records = <ScheduleRecord>[];
+    for (final entry in _scheduleEntries) {
+      final periods = TeachingSections.parse(entry.period);
+      final block = <String>[];
+      for (final line in entry.lines) {
+        block.add(line);
+        final timing = RegExp(
+          r'^([\d,，、\-单双周 ]+?)\s+(\d+(?:\s*[,，、－—-]\s*\d+)*)(?:节)?$',
+        ).firstMatch(line);
+        if (timing == null) continue;
+        final parsed = TeachingSections.parse(timing[2]!);
+        final sections = parsed.start > 0 ? parsed : periods;
+        final locationLine =
+            block.where((value) => value.contains('@')).firstOrNull ?? '';
+        final location = locationLine.split('@');
+        records.add(
+          ScheduleRecord(
+            term: widget.kind == kJwxtToolClassTask
+                ? _loadedClassTerm ?? ''
+                : _scheduleTerm ?? '',
+            weekday: entry.weekday,
+            sectionStart: sections.start,
+            sectionEnd: sections.end,
+            courseName: block.first,
+            teacher: location.length > 1 && location.first.trim().isNotEmpty
+                ? location.first.trim()
+                : widget.kind == kJwxtToolClassTask
+                ? ''
+                : _scheduleTeacherName,
+            smallClass: block.length > 3 ? block[1] : '',
+            classroom: location.length > 1 ? location.last.trim() : '',
+            weekRange: timing[1]!.trim(),
+          ),
+        );
+        block.clear();
+      }
+    }
     return [
       ScheduleViewModeControl(
         showFullSchedule: _fullSchedule,
@@ -866,15 +1005,21 @@ class _JwxtInfoToolPageState extends State<JwxtInfoToolPage> {
       useRootNavigator: !EcjtuPaneDialogScope.contains(context),
       builder: (context) => ClassScheduleDetailsDialog(
         title: '${record.courseName} · ${record.sectionLabel}节',
-        details: _data.details(record, _loadedClassId!),
+        details: _classTaskClient.loadDetails(
+          studentId: widget.studentId,
+          term: record.term,
+          classId: _loadedClassId!,
+          weekday: record.weekday,
+          start: record.sectionStart,
+        ),
         cardBuilder: (item) => _resultCard(
           Theme.of(context).brightness == Brightness.dark,
-          title: '${item['student'] ?? ''} · ${item['number'] ?? ''}',
+          title: '${item['studentName'] ?? ''} · ${item['studentID'] ?? ''}',
           details: [
-            '${item['course'] ?? ''} · ${item['type'] ?? ''}',
-            '${item['teacher'] ?? ''} · ${item['room'] ?? ''}',
-            '${item['weeks'] ?? ''} · ${item['sections'] ?? ''}节',
-            '${item['group'] ?? ''} · ${item['status'] ?? ''}',
+            '${item['course'] ?? ''} · ${item['courseRequire'] ?? ''}',
+            '${item['teacherName'] ?? ''} · ${item['classRoom'] ?? ''}',
+            '${item['weekSpan'] ?? ''}周 · ${item['classSpan'] ?? ''}节 · ${item['parity'] ?? ''}',
+            '${item['xzbClassName'] ?? ''} · ${item['studyFlagCaption'] ?? ''}',
           ],
         ),
       ),

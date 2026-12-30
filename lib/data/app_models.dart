@@ -98,3 +98,31 @@ class AccountIdentity {
     );
   }
 }
+
+enum SessionPartition {
+  mobilePortal,
+  cas,
+  jwxt,
+  smartWork,
+  mobileApplication,
+  payment,
+}
+
+extension SessionPartitionDetails on SessionPartition {
+  String get storageValue => switch (this) {
+    SessionPartition.mobilePortal => 'mobilePortal',
+    SessionPartition.cas => 'cas',
+    SessionPartition.jwxt => 'jwxt',
+    SessionPartition.smartWork => 'smartWork',
+    SessionPartition.mobileApplication => 'mobileApplication',
+    SessionPartition.payment => 'payment',
+  };
+
+  static SessionPartition? fromStorage(Object? value) {
+    final raw = value?.toString();
+    for (final partition in SessionPartition.values) {
+      if (partition.storageValue == raw) return partition;
+    }
+    return null;
+  }
+}

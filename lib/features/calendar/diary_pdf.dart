@@ -1,7 +1,6 @@
 import 'dart:isolate';
 import 'dart:typed_data';
-import 'package:flutter/foundation.dart' show FlutterError;
-import 'package:flutter/services.dart' show rootBundle;
+import 'package:flutter/services.dart';
 import 'package:markdown/markdown.dart' as md;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -14,12 +13,7 @@ class DiaryPdf {
     String account,
     DiaryEntry entry,
   ) async {
-    ByteData font;
-    try {
-      font = await rootBundle.load('assets/fonts/LXGWWenKai-Regular.ttf');
-    } on FlutterError {
-      font = await rootBundle.load('assets/fonts/NotoSansSC-Regular.ttf');
-    }
+    final font = await rootBundle.load('assets/fonts/LXGWWenKai-Regular.ttf');
     final assets = <String, Uint8List>{};
     for (final id in entry.assetIds) {
       assets[id] = await (await storage.assetFile(account, id)).readAsBytes();
@@ -44,7 +38,7 @@ class DiaryPdf {
     );
     final date = diaryDate(entry.date);
     final title = entry.displayTitle.isEmpty ? '无标题' : entry.displayTitle;
-    final document = pw.Document(title: title);
+    final document = pw.Document(title: title, author: 'ADCharles Studio');
     final body = entry.markdown
         ? renderer.blocks(
             md.Document(
@@ -145,9 +139,8 @@ class _DiaryPdfRenderer {
       yield image(match[2]!, match[1] ?? '');
       offset = match.end;
     }
-    if (offset < source.length) {
+    if (offset < source.length)
       yield* paragraph([md.Text(source.substring(offset))], style(12));
-    }
   }
 
   Iterable<pw.Widget> blocks(List<md.Node> nodes, {int depth = 0}) sync* {
@@ -283,18 +276,14 @@ class _DiaryPdfRenderer {
         );
         return;
       }
-      if (element.tag == 'strong') {
+      if (element.tag == 'strong')
         current = current.copyWith(fontWeight: pw.FontWeight.bold);
-      }
-      if (element.tag == 'em') {
+      if (element.tag == 'em')
         current = current.copyWith(fontStyle: pw.FontStyle.italic);
-      }
-      if (element.tag == 'del') {
+      if (element.tag == 'del')
         current = current.copyWith(decoration: pw.TextDecoration.lineThrough);
-      }
-      if (element.tag == 'a') {
+      if (element.tag == 'a')
         current = current.copyWith(decoration: pw.TextDecoration.underline);
-      }
       for (final child in element.children ?? <md.Node>[]) {
         visit(child, current);
       }

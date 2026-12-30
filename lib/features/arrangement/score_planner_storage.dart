@@ -82,7 +82,7 @@ class ScorePlannerSnapshot {
 }
 
 class ScorePlannerStorage {
-  static const _keyPrefix = 'huazhu.demo.score_planner.';
+  static const _keyPrefix = 'ecjtu.arrangement.score_planner.';
   static final _loaded = <String, ScorePlannerSnapshot>{};
 
   static SharedPreferences? _preferences;

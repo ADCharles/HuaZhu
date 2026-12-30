@@ -1,5 +1,6 @@
 import 'arrangement_controls.dart';
 import 'package:flutter/gestures.dart';
+import 'dart:ui' show PointerDeviceKind;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -596,13 +597,12 @@ class _FullScheduleState extends State<_FullSchedule> {
         for (var day = 1; day <= 7; day++) Expanded(child: cell(day)),
       ],
     );
-    if (mobile) {
+    if (mobile)
       return ConstrainedBox(
         key: ValueKey('full-schedule-row-$start'),
         constraints: const BoxConstraints(minHeight: 80),
         child: IntrinsicHeight(child: row),
       );
-    }
     return _AnimatedTimetableRow(
       key: ValueKey('full-schedule-row-$start'),
       child: row,
@@ -656,8 +656,10 @@ class _AnimatedTimetableRow extends StatefulWidget {
   const _AnimatedTimetableRow({
     super.key,
     required this.child,
+    this.animateHeight = true,
   });
   final Widget child;
+  final bool animateHeight;
 
   @override
   State<_AnimatedTimetableRow> createState() => _AnimatedTimetableRowState();
@@ -681,7 +683,7 @@ class _AnimatedTimetableRowState extends State<_AnimatedTimetableRow>
   Widget build(BuildContext context) => ClipRect(
     child: _TimetableRowLayout(
       controller: _controller,
-      animate: !MediaQuery.disableAnimationsOf(context),
+      animate: widget.animateHeight && !MediaQuery.disableAnimationsOf(context),
       child: widget.child,
     ),
   );
@@ -1011,7 +1013,7 @@ class _ScheduleSupplementState extends State<_ScheduleSupplement>
     if (_text.isEmpty) return const SizedBox.shrink();
     return SizeTransition(
       sizeFactor: _animation ?? kAlwaysCompleteAnimation,
-      alignment: Alignment.topCenter,
+      axisAlignment: -1,
       child: SizedBox(
         width: double.infinity,
         child: Padding(
@@ -1288,9 +1290,7 @@ class _DaySwipeState extends State<_DaySwipe> {
 
   void scroll(PointerSignalEvent event) {
     if (event is! PointerScrollEvent ||
-        event.scrollDelta.dx.abs() <= event.scrollDelta.dy.abs()) {
-      return;
-    }
+        event.scrollDelta.dx.abs() <= event.scrollDelta.dy.abs()) return;
     GestureBinding.instance.pointerSignalResolver.register(event, (_) {
       if (lastWheel == null || event.timeStamp - lastWheel! > const Duration(milliseconds: 180)) {
         wheel = 0;

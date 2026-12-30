@@ -1,3 +1,4 @@
+import '../../widgets/ecjtu_navigation.dart';
 import '../arrangement/arrangement_controls.dart';
 import '../settings/settings_rows.dart';
 import 'package:flutter/material.dart';
@@ -155,7 +156,8 @@ class MessageViewTabs extends StatelessWidget {
 }
 
 const communicationBetaTitle = '通讯 (Beta)';
-const communicationBetaIntroduction = '通讯提供消息收发、应用提醒和聊天。';
+const communicationBetaIntroduction =
+    '通讯提供消息收发、应用提醒和聊天，目前仍在测试中，学校服务可能出现连接或收发异常。';
 
 class MobileMessageSettingsContent extends StatelessWidget {
   const MobileMessageSettingsContent({
@@ -170,14 +172,15 @@ class MobileMessageSettingsContent extends StatelessWidget {
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      const Padding(
-        padding: EdgeInsets.fromLTRB(16, 12, 16, 8),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
         child: Text(
           communicationBetaIntroduction,
-          style: TextStyle(fontSize: 14, height: 1.6),
+          style: TextStyle(fontSize: 13, height: 1.45, color: Theme.of(context).colorScheme.onSurfaceVariant),
         ),
       ),
       SettingsRow(
+        nested: true,
         title: '启用通讯',
         trailing: SettingsSwitch(
           value: settings.messagesEnabled,
@@ -186,6 +189,7 @@ class MobileMessageSettingsContent extends StatelessWidget {
         ),
       ),
       SettingsRow(
+        nested: true,
         title: '启动时自动连接',
         detail: '应用启动后自动连接通讯并接收消息和聊天',
         trailing: SettingsSwitch(
@@ -197,6 +201,7 @@ class MobileMessageSettingsContent extends StatelessWidget {
         ),
       ),
       SettingsRow(
+        nested: true,
         title: '隐藏标题栏入口',
         showBottomBorder: false,
         detail: '隐藏后可在设置 → 组件管理中重新显示通讯入口',

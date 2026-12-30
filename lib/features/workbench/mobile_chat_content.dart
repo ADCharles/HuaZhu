@@ -1,50 +1,42 @@
 import 'package:flutter/material.dart';
 
-const _emojiGlyphs = {
-  'hi': '🙋',
-  'ciya': '😁',
-  'haixiu': '😊',
-  'daxiao': '😄',
-  'jingdaile': '😲',
-  'weixiao': '🙂',
-  'guilian': '😝',
-  'xiuse': '☺',
-  'qinqin': '😘',
-  'piezui': '😒',
-  'koubi': '🤥',
-  'lenghan': '😰',
-  'cahan': '😓',
-  'nanguo': '😞',
-  'qiudale': '😫',
-  'ku': '😢',
-  'guzhang': '👏',
-  'touxiao': '🤭',
-  'anwei': '🤗',
-  'shuai': '😎',
-  'ganga': '😅',
-  'jingkong': '😱',
-  'fanu': '😡',
-  'bishi': '🙄',
-  'daku': '😭',
-  'yun': '😵',
-  'zaijian': '👋',
-  'dahaqian': '🥱',
-  'tu': '🤮',
-  'se': '😍',
-  'heng': '😤',
-  'kelian': '🥺',
-  'yiwen': '❓',
-  'dangao': '🎂',
-  'liwu': '🎁',
-};
-final mobileChatEmojiCodes = List<String>.unmodifiable(_emojiGlyphs.keys);
-
-String mobileChatEmojiGlyph(String code) => _emojiGlyphs[code] ?? code;
-
-Widget mobileChatEmoji(String code, double size) => SizedBox.square(
-  dimension: size,
-  child: FittedBox(child: Text(mobileChatEmojiGlyph(code))),
-);
+const mobileChatEmojiCodes = [
+  'hi',
+  'ciya',
+  'haixiu',
+  'daxiao',
+  'jingdaile',
+  'weixiao',
+  'guilian',
+  'xiuse',
+  'qinqin',
+  'piezui',
+  'koubi',
+  'lenghan',
+  'cahan',
+  'nanguo',
+  'qiudale',
+  'ku',
+  'guzhang',
+  'touxiao',
+  'anwei',
+  'shuai',
+  'ganga',
+  'jingkong',
+  'fanu',
+  'bishi',
+  'daku',
+  'yun',
+  'zaijian',
+  'dahaqian',
+  'tu',
+  'se',
+  'heng',
+  'kelian',
+  'yiwen',
+  'dangao',
+  'liwu',
+];
 
 String mobileChatDeliveryState(String current, String next) {
   const accepted = {'已发送': 1, '已送达': 2, '已读': 3};
@@ -69,7 +61,11 @@ class MobileChatText extends StatelessWidget {
       spans.add(
         WidgetSpan(
           alignment: PlaceholderAlignment.middle,
-          child: mobileChatEmoji(code, 24),
+          child: Image.asset(
+            'assets/chat/emoji/$code.png',
+            width: 24,
+            height: 24,
+          ),
         ),
       );
       offset = match.end;

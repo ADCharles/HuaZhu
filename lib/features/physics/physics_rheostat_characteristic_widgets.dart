@@ -452,13 +452,13 @@ class _RheostatOutputContent extends StatelessWidget {
           children: [
             OutlinedButton(
               onPressed: onExportPdf,
-              style: physicsSecondaryButtonStyle(context),
               child: const Text('下载全部图 PDF'),
+              style: physicsSecondaryButtonStyle(context),
             ),
             OutlinedButton(
               onPressed: saving ? null : onSave,
-              style: physicsSecondaryButtonStyle(context),
               child: Text(saving ? '正在保存' : '保存数据'),
+              style: physicsSecondaryButtonStyle(context),
             ),
           ],
         ),

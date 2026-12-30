@@ -94,8 +94,8 @@ class _PhysicsFranckHertzPageState extends State<PhysicsFranckHertzPage> {
           ),
           footer: OutlinedButton(
             onPressed: () => _changeState(_state.addRow()),
-            style: physicsSecondaryButtonStyle(context),
             child: const Text('增加一行'),
+            style: physicsSecondaryButtonStyle(context),
           ),
         ),
       ],
@@ -125,8 +125,8 @@ class _PhysicsFranckHertzPageState extends State<PhysicsFranckHertzPage> {
       children: [
         OutlinedButton(
           onPressed: _exporting ? null : _exportAllPdf,
-          style: physicsSecondaryButtonStyle(context),
           child: Text(_exporting ? '正在生成' : '下载全部图 PDF'),
+          style: physicsSecondaryButtonStyle(context),
         ),
         physicsSaveButton(
           context,

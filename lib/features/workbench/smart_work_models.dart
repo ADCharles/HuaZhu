@@ -15,6 +15,22 @@ class SmartWorkPersonalMenuItem {
   Map<String, dynamic> toJson() => {'name': name, 'url': url};
 }
 
+class SmartWorkSessionSnapshot {
+  const SmartWorkSessionSnapshot({
+    this.studentId = '',
+    this.authenticated = false,
+    this.pending = false,
+    this.expiresAt = 0,
+    this.error = '',
+  });
+
+  final String studentId;
+  final bool authenticated;
+  final bool pending;
+  final int expiresAt;
+  final String error;
+}
+
 class SmartWorkServiceMenuItem {
   const SmartWorkServiceMenuItem({
     required this.category,
@@ -510,7 +526,7 @@ class SmartWorkPersonalSnapshot {
       studentUpdatedAt: _date(map['studentUpdatedAt']),
       profileSectionUpdatedAt: {
         for (final item in _map(map['profileSectionUpdatedAt']).entries)
-          item.key: ?_date(item.value),
+          if (_date(item.value) case final date?) item.key: date,
       },
       sportGrades: _list(
         map['sportGrades'],
@@ -558,16 +574,18 @@ class SmartWorkPersonalLoadResult {
   const SmartWorkPersonalLoadResult({
     required this.snapshot,
     this.failures = const <String>[],
+    this.sessionExpired = false,
     this.fetchedSections,
     this.superseded = false,
   });
 
   final SmartWorkPersonalSnapshot snapshot;
   final List<String> failures;
+  final bool sessionExpired;
   final Set<String>? fetchedSections;
   final bool superseded;
 
-  bool get complete => !superseded && failures.isEmpty &&
+  bool get complete => !superseded && !sessionExpired && failures.isEmpty &&
       (snapshot.studentProfile?.sectionErrors.values.every((e) => e.isEmpty) ?? true);
 }
 

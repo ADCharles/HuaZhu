@@ -533,8 +533,8 @@ class _LiquidOutputContent extends StatelessWidget {
         const SizedBox(height: 14),
         OutlinedButton(
           onPressed: saving ? null : onSave,
-          style: physicsSecondaryButtonStyle(context),
           child: Text(saving ? '正在保存' : '保存数据'),
+          style: physicsSecondaryButtonStyle(context),
         ),
       ],
     );

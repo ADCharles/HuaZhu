@@ -146,7 +146,7 @@ class _ExperimentRow extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            week == null ? '实验' : '第$week周',
+            week == null ? '实验' : '第${week}周',
             textAlign: TextAlign.center,
             style: TextStyle(
               color: record.isCompleted ? muted : const Color(0xFF155F91),

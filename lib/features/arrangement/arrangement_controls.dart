@@ -221,10 +221,32 @@ class ArrangementActionButton extends StatelessWidget {
     final originalBlue = !colors.dark && colors.blue;
     if (Theme.of(context).platform == TargetPlatform.android ||
         Theme.of(context).platform == TargetPlatform.iOS) {
-      return SizedBox(height: 32, child: OutlinedButton(
-        style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8),
-          minimumSize: Size.zero, shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(7)),foregroundColor:onPressed==null?null:colors.accent),
-        onPressed: onPressed, child: Text(label, style: TextStyle(color: onPressed==null ? colors.accent.withValues(alpha:.45) : originalBlue ? const Color(0xFF0B5F99) : colors.accent), maxLines: 1, overflow: TextOverflow.ellipsis)));
+      return SizedBox(
+        height: 32,
+        child: OutlinedButton(
+          style: OutlinedButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            minimumSize: Size.zero,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(7),
+            ),
+            foregroundColor: onPressed == null ? null : colors.accent,
+          ),
+          onPressed: onPressed,
+          child: Text(
+            label,
+            style: TextStyle(
+              color: onPressed == null
+                  ? colors.accent.withValues(alpha: .45)
+                  : originalBlue
+                  ? const Color(0xFF0B5F99)
+                  : colors.accent,
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      );
     }
     return MouseRegion(
       cursor: onPressed == null
@@ -373,6 +395,7 @@ class _ScheduleViewModeControlState extends State<ScheduleViewModeControl> {
 
   @override
   Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
     return SizedBox(
       width: EcjtuMetrics.phoneLayout(context)
           ? MediaQuery.sizeOf(context).width - 48
@@ -423,54 +446,58 @@ class _ScheduleOptionState extends State<_ScheduleOption> {
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final compact = EcjtuMetrics.isCompact(MediaQuery.sizeOf(context));
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: _toggle,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if ({TargetPlatform.android, TargetPlatform.iOS}.contains(Theme.of(context).platform))
-              SizedBox(width: 34, height: 20, child: FittedBox(
-                child: EcjtuSwitch(value: _value, onChanged: (v) { if (v != _value) _toggle(); }),
-              ))
-            else AnimatedContainer(
-              duration: EcjtuAnimation.navigation,
-              curve: const Cubic(.25, .1, .25, 1),
-              width: 30,
-              height: 18,
-              padding: const EdgeInsets.all(2),
-              alignment: _value ? Alignment.centerRight : Alignment.centerLeft,
-              decoration: BoxDecoration(
-                color: _value
-                    ? (dark ? const Color(0xFF3D95E8) : EcjtuColors.primary)
-                    : EcjtuColors.switchOff,
-                borderRadius: BorderRadius.circular(9),
-              ),
-              child: const DecoratedBox(
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  shape: BoxShape.circle,
+    return Semantics(
+      toggled: _value,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: _toggle,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 32),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AnimatedContainer(
+                  duration: EcjtuAnimation.navigation,
+                  curve: const Cubic(.25, .1, .25, 1),
+                  width: 30,
+                  height: 18,
+                  padding: const EdgeInsets.all(2),
+                  alignment: _value
+                      ? Alignment.centerRight
+                      : Alignment.centerLeft,
+                  decoration: BoxDecoration(
+                    color: _value
+                        ? (dark ? const Color(0xFF3D95E8) : EcjtuColors.primary)
+                        : EcjtuColors.switchOff,
+                    borderRadius: BorderRadius.circular(9),
+                  ),
+                  child: const DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      shape: BoxShape.circle,
+                    ),
+                    child: SizedBox(width: 14, height: 14),
+                  ),
                 ),
-                child: SizedBox(width: 14, height: 14),
-              ),
+                const SizedBox(width: 7),
+                Text(
+                  widget.title,
+                  style: TextStyle(
+                    color: dark
+                        ? const Color(0xFFB4C3D8)
+                        : EcjtuColors.textSecondary,
+                    fontSize: EcjtuMetrics.phoneLayout(context)
+                        ? 12
+                        : compact
+                        ? 11
+                        : 14,
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(width: 7),
-            Text(
-              widget.title,
-              style: TextStyle(
-                color: dark
-                    ? const Color(0xFFB4C3D8)
-                    : EcjtuColors.textSecondary,
-                fontSize: EcjtuMetrics.phoneLayout(context)
-                    ? 12
-                    : compact
-                    ? 11
-                    : 14,
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -605,6 +632,7 @@ class _WeekdaySegment extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       child: GestureDetector(

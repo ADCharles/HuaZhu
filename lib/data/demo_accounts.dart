@@ -1,5 +1,6 @@
 import '../features/workbench/notices_calendar_models.dart';
-
+import 'dart:convert';
+import 'dart:typed_data';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:flutter/services.dart';
 import '../features/workbench/smart_work_models.dart';
@@ -35,6 +36,7 @@ class DemoAccounts {
     '社会工作',
   ];
   static const ids = ['209900000001', '209900000002'];
+  static const password = 'ECJTU-Demo';
   static bool contains(String? id) => ids.contains(id);
   static int index(String? id) => id == ids.last ? 2 : 1;
   static AccountIdentity identity(int index) => AccountIdentity(
@@ -156,7 +158,7 @@ class DemoAccounts {
         ScoreRecord(
           term: i < 3 ? '2025.2' : '2026.1',
           courseName: courses[i],
-          courseCode: 'DEMO-$index-$i',
+          courseCode: 'DEMO-${index}-$i',
           credit: i == 0 ? 4 : 3,
           courseType: '必修',
           examType: '考试',
@@ -220,7 +222,7 @@ class DemoAccounts {
           credit: 3,
           semesterIndex: 4 + i % 2,
           semesterIndexes: [4 + i % 2],
-          courseCode: 'DEMO-$index-$i',
+          courseCode: 'DEMO-${index}-$i',
           courseType: '必修',
           englishName: [
             'Programming',
@@ -554,6 +556,18 @@ class DemoAccounts {
     );
   }
 
+  static final collectionList = NoticeAttachment(
+    name: '课程资料领取地点.csv',
+    url: Uri.https('campus.invalid', '/samples/courses.csv'),
+  );
+
+  static Future<Uint8List> noticeAsset(Uri url) async {
+    if (url != collectionList.url) throw StateError('未找到该附件');
+    return Uint8List.fromList(utf8.encode(
+      '课程,领取地点\r\n程序设计,教31-202\r\n数据库原理,教31-302\r\n',
+    ));
+  }
+
   static NoticeDetail noticeDetail(int index, String id) {
     final item = notices(index).items.firstWhere((item) => item.id == id);
     final content = switch (id.split('-').last) {
@@ -571,6 +585,7 @@ class DemoAccounts {
       issuer: item.issuer,
       time: '2026-10-02',
       content: content,
+      attachments: [if (id.endsWith('-0')) collectionList],
     );
   }
 
@@ -584,6 +599,16 @@ class DemoAccounts {
           const SecondaryCreditItem(type: '社会工作', credit: 1),
         ],
       );
+
+  static Future<({String fileName, Uint8List bytes})> enrollment(
+    int index,
+  ) async {
+    final data = await rootBundle.load('assets/demo/enrollment-$index.docx');
+    return (
+      fileName: '${identity(index).studentName}入学登记表.docx',
+      bytes: data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+    );
+  }
 
   static SchoolCalendarCatalog schoolCalendars({String year = ''}) =>
       SchoolCalendarCatalog(

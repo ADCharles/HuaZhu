@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/cupertino.dart' show CupertinoSheetRoute;
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 
 class EcjtuScrollBehavior extends MaterialScrollBehavior {
   const EcjtuScrollBehavior();

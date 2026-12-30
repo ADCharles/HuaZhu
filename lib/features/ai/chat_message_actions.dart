@@ -115,6 +115,22 @@ class _AiChatMessageActionsState extends State<AiChatMessageActions> {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (_edit == null) widget.child,
+        if (entry.result?['delivery'] == 'queued')
+          const Align(
+            alignment: Alignment.centerRight,
+            child: Text(
+              '已排队',
+              style: TextStyle(fontFamily: sourceHanFamily, fontSize: 12),
+            ),
+          ),
+        if (entry.result?['delivery'] == 'cancelled')
+          const Align(
+            alignment: Alignment.centerRight,
+            child: Text(
+              '已取消发送',
+              style: TextStyle(fontFamily: sourceHanFamily, fontSize: 12),
+            ),
+          ),
         if (_edit case final draft?) ...[
           const SizedBox(height: 8),
           EcjtuTextField(
@@ -246,6 +262,10 @@ class _AiChatMessageActionsState extends State<AiChatMessageActions> {
     final values = <String>[
       if (!mine && entry.elapsedMilliseconds != null)
         '耗时 ${(entry.elapsedMilliseconds! / 1000).toStringAsFixed(1)}s',
+      if (!mine && entry.generationStats?.tokensPerSecond != null)
+        '${entry.generationStats!.tokensPerSecond!.toStringAsFixed(1)} tok/s',
+      if (!mine && entry.generationStats?.cacheHitRate != null)
+        '缓存命中 ${(entry.generationStats!.cacheHitRate! * 100).toStringAsFixed(1)}%',
     ];
     if (values.isEmpty) {
       return Padding(

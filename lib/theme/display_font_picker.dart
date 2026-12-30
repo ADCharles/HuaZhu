@@ -193,10 +193,6 @@ class _FontPickerState extends State<_FontPicker> {
               ),
             ],
           ),
-          if (_busy) ...[
-            const SizedBox(height: 12),
-            const LinearProgressIndicator(),
-          ],
           if (_error != null) ...[
             const SizedBox(height: 12),
             Semantics(

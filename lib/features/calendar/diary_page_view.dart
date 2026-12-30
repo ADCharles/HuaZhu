@@ -46,9 +46,8 @@ extension _DiaryPageView on DiaryPageState {
       color: theme.textTheme.bodyLarge?.color,
     );
     final border = EcjtuColors.borderFor(context);
-    if (_portraitLayout) {
+    if (_portraitLayout)
       return _buildPortraitDiary(context, style, dark, border);
-    }
     return IgnorePointer(
       ignoring: _leaving,
       child: Scaffold(

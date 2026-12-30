@@ -4,6 +4,7 @@ import '../../widgets/feature_unavailable.dart';
 import 'package:huazhu/widgets/ecjtu_feedback.dart';
 import '../../widgets/ecjtu_back_gesture.dart';
 import '../../widgets/ecjtu_swipe_back.dart';
+import '../../widgets/ecjtu_mobile_workspace.dart';
 import '../../widgets/ecjtu_mobile_shell.dart';
 import '../../widgets/ecjtu_ios_search_navigation.dart';
 import '../../widgets/ecjtu_search_reveal.dart';
@@ -14,13 +15,18 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../data/demo_accounts.dart';
+import '../../data/demo_mode_data.dart';
+import '../../data/app_models.dart';
 import '../settings/settings_models.dart';
 import '../../theme/ecjtu_theme.dart';
 import '../../widgets/ecjtu_widgets.dart';
 import '../../widgets/ecjtu_desktop_navigation_scope.dart';
 import '../../widgets/ecjtu_text_context_menu.dart';
 import 'notices_calendar_body.dart';
+import 'notice_attachment_preview.dart';
 import 'notice_print.dart';
+import 'notices_calendar_client.dart';
 import 'notices_calendar_models.dart';
 import 'school_calendar_pdf_viewer.dart';
 import 'smart_work_widgets.dart';
@@ -31,6 +37,7 @@ typedef NoticesLoader =
     Future<NoticePage> Function({
       bool force,
       int page,
+      bool offline,
       String keyword,
       String category,
     });
@@ -46,7 +53,9 @@ class NoticesCalendarPage extends StatefulWidget {
   const NoticesCalendarPage({
     super.key,
     required this.visible,
+    required this.authMode,
     required this.pageMode,
+    required this.offline,
     required this.loadNotices,
     this.studentId,
     this.isNoticeCurrent,
@@ -54,7 +63,9 @@ class NoticesCalendarPage extends StatefulWidget {
     this.loadNoticeCategories,
     required this.loadNoticeDetail,
     required this.loadNoticeAsset,
+    this.previewSource,
     this.loadNoticeItem,
+    this.loadPortalNoticeAsset,
     required this.loadSchoolCalendars,
     required this.loadSchoolCalendarFile,
     required this.onBack,
@@ -65,20 +76,24 @@ class NoticesCalendarPage extends StatefulWidget {
     this.initialNoticeFromCalendar = false,
     this.onReturnToCalendar,
     this.onNavigationChanged,
+    this.demoMode = false,
   });
 
   final NoticeCategoriesLoader? loadNoticeCategories;
 
   final bool visible;
+  final AuthMode? authMode;
   final NoticePageMode pageMode;
+  final bool offline;
   final NoticesLoader loadNotices;
   final String? studentId;
   final bool Function(NoticePage page)? isNoticeCurrent;
-  final bool Function(SchoolCalendarCatalog, SchoolCalendarFile)?
-  isCalendarCurrent;
+  final bool Function(SchoolCalendarCatalog, SchoolCalendarFile)? isCalendarCurrent;
   final NoticeDetailLoader loadNoticeDetail;
   final NoticeAssetLoader loadNoticeAsset;
+  final NoticePreviewSource? Function(NoticeAttachment)? previewSource;
   final Future<NoticeDetail> Function(NoticeItem item)? loadNoticeItem;
+  final NoticeAssetLoader? loadPortalNoticeAsset;
   final SchoolCalendarsLoader loadSchoolCalendars;
   final SchoolCalendarFileLoader loadSchoolCalendarFile;
   final VoidCallback onBack;
@@ -89,12 +104,15 @@ class NoticesCalendarPage extends StatefulWidget {
   final bool initialNoticeFromCalendar;
   final VoidCallback? onReturnToCalendar;
   final ValueChanged<bool>? onNavigationChanged;
+  final bool demoMode;
 
   @override
   State<NoticesCalendarPage> createState() => NoticesCalendarPageState();
 }
 
 class NoticesCalendarPageState extends State<NoticesCalendarPage> {
+  bool get _localOnly => widget.offline && !DemoAccounts.contains(widget.studentId);
+
   bool _calendarOpen = false;
   late bool _noticeFromCalendar;
   final _noticeItems = <NoticeItem>[];
@@ -187,25 +205,19 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
   }
 
   bool refreshVisibleNotices() {
-    if (!mounted ||
-        !_active ||
-        !widget.visible ||
-        _calendarOpen ||
-        _showingNoticeDetail) {
-      return false;
-    }
+    if (!mounted || !_active || !widget.visible || _calendarOpen ||
+        _showingNoticeDetail || widget.offline) return false;
     _checkNoticeList(force: true);
     return true;
   }
 
   int get _noticeRefreshPage =>
-      widget.pageMode == NoticePageMode.pages && _noticePage > 0
-      ? _noticePage
-      : 1;
+      widget.pageMode == NoticePageMode.pages && _noticePage > 0 ? _noticePage : 1;
 
   bool _canReuseNoticeList({bool paging = false}) {
     final snapshot = _visibleSnapshot;
     if (snapshot == null || snapshot.page != _noticeRefreshPage) return false;
+    if (widget.offline) return true;
     if (snapshot.stale) return false;
     // Filtered results belong to the current query only, outside the list cache.
     if (_noticeKeyword.isNotEmpty || _noticeCategory.isNotEmpty) return paging;
@@ -219,16 +231,18 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
         pdf != null &&
         catalog.selectedYear == _calendarYear &&
         pdf.academicYear == _calendarYear &&
-        widget.isCalendarCurrent?.call(catalog, pdf) != false;
+        (widget.offline || widget.isCalendarCurrent?.call(catalog, pdf) != false);
   }
 
   void _checkNoticeList({bool force = false}) {
+    if (widget.authMode != AuthMode.mobile && widget.authMode != AuthMode.cas &&
+        !widget.demoMode) return;
     if (!force && (_noticeLoading || _noticeLoadingMore)) return;
     if (!force && _canReuseNoticeList()) {
       _scheduleNextNoticePage();
       return;
     }
-    unawaited(_loadNoticeCategories());
+    if (!widget.offline) unawaited(_loadNoticeCategories());
     unawaited(_loadNotices(force: force, page: _noticeRefreshPage));
   }
 
@@ -291,8 +305,13 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
     if (oldWidget.initialNoticeId != widget.initialNoticeId) {
       _scheduleInitialNotice();
     }
-    if (oldWidget.studentId != widget.studentId) {
+    final accountChanged = oldWidget.studentId != widget.studentId ||
+        oldWidget.authMode != widget.authMode ||
+        oldWidget.demoMode != widget.demoMode;
+    if (accountChanged || oldWidget.offline != widget.offline) {
+      final year = _calendarYear;
       _resetContent();
+      if (!accountChanged) _calendarYear = year;
       if (widget.visible) {
         _scheduleInitialNotice();
         _scheduleActivation();
@@ -346,10 +365,8 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
     _noticeDetailError = null;
     _noticeDetailLoading = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted ||
-          generation != _detailRequestGeneration ||
-          !widget.visible ||
-          widget.initialNoticeId?.trim() != id) {
+      if (!mounted || generation != _detailRequestGeneration ||
+          !widget.visible || widget.initialNoticeId?.trim() != id) {
         return;
       }
       widget.onInitialNoticeConsumed?.call();
@@ -384,8 +401,9 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
 
   String get _noticeTitle => BusinessUpdates.layout('通知').title ?? '通知';
 
-  String _noticeBackLabel(bool detail) =>
-      detail ? (_noticeFromCalendar ? '返回日历' : '返回通知列表') : '返回工作台';
+  String _noticeBackLabel(bool detail) => detail
+      ? (_noticeFromCalendar ? '返回日历' : '返回通知列表')
+      : '返回工作台';
 
   Widget _buildPage(BuildContext context) {
     if ((Theme.of(context).platform == TargetPlatform.iOS ||
@@ -403,13 +421,9 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
       );
       return LayoutBuilder(
         builder: (context, bounds) {
-          final single =
-              !EcjtuMobileWorkspace.usesSplitNavigation(context) &&
+          final single = !EcjtuMobileWorkspace.usesSplitNavigation(context) &&
               !EcjtuMobileWorkspace.splits(context, bounds.maxWidth);
-          final metrics = EcjtuMetrics.columnForContext(
-            context,
-            bounds.biggest,
-          );
+          final metrics = EcjtuMetrics.columnForContext(context, bounds.biggest);
           // Only the title row is common. Filters and search belong to the
           // list, and each viewport must still scroll its own header away.
           return ValueListenableBuilder<bool>(
@@ -425,8 +439,7 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
                     Positioned(
                       top: metrics.topPadding,
                       left: metrics.horizontalPadding,
-                      right:
-                          metrics.horizontalPadding +
+                      right: metrics.horizontalPadding +
                           (bounds.maxWidth >= 1000 ? 8 : 0),
                       child: IgnorePointer(
                         ignoring: MobileBackSlot.of(context) != null,
@@ -465,10 +478,7 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
               children: [
                 _buildHeader(),
                 const SizedBox(height: 18),
-                const FeatureAdvisory(
-                  RemoteFeature.schoolCalendar,
-                  bounded: true,
-                ),
+                const FeatureAdvisory(RemoteFeature.schoolCalendar,bounded:true),
                 Expanded(child: _buildCalendar(fillHeight: true)),
               ],
             ),
@@ -506,17 +516,8 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
               child: _buildHeader(detail: showingDetail),
             ),
             const SizedBox(height: 18),
-            FeatureAdvisory(
-              _calendarOpen && !showingDetail
-                  ? RemoteFeature.schoolCalendar
-                  : RemoteFeature.notices,
-              related: showingDetail
-                  ? const [
-                      RemoteFeature.noticePdf,
-                      RemoteFeature.noticeAttachments,
-                    ]
-                  : const [],
-            ),
+            FeatureAdvisory(_calendarOpen && !showingDetail ? RemoteFeature.schoolCalendar : RemoteFeature.notices,
+                related: showingDetail ? const [RemoteFeature.noticePdf, RemoteFeature.noticeAttachments] : const []),
             _buildNoticeSearch(showingDetail: showingDetail),
             showingDetail
                 ? _buildNoticeDetail()
@@ -583,8 +584,7 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
               ],
             ),
           ),
-          if (_noticeError != null &&
-              items.isNotEmpty &&
+          if (_noticeError != null && items.isNotEmpty &&
               (!_noticeHasMore || widget.pageMode == NoticePageMode.pages))
             SliverToBoxAdapter(child: _refreshError()),
           if (items.isEmpty)
@@ -685,9 +685,8 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
                   } else {
                     setState(() => _searchOpen = true);
                     WidgetsBinding.instance.addPostFrameCallback((_) {
-                      if (mounted && !EcjtuIosSearchNavigation.supported) {
+                      if (mounted && !EcjtuIosSearchNavigation.supported)
                         _searchFocus.requestFocus();
-                      }
                     });
                   }
                 },
@@ -731,9 +730,8 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
               } else {
                 setState(() => _searchOpen = true);
                 WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (mounted && !EcjtuIosSearchNavigation.supported) {
+                  if (mounted && !EcjtuIosSearchNavigation.supported)
                     _searchFocus.requestFocus();
-                  }
                 });
               }
             },
@@ -798,10 +796,7 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
     _searchDebounce?.cancel();
     final keyword = value.trim();
     if (keyword == _noticeKeyword &&
-        _noticeRefreshPage == 1 &&
-        _canReuseNoticeList()) {
-      return;
-    }
+        _noticeRefreshPage == 1 && _canReuseNoticeList()) return;
     unawaited(_loadNotices(keyword: keyword));
   }
 
@@ -829,20 +824,14 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
           _loadingNoticePage == _noticePage ||
           !_canReuseNoticeList(paging: true);
     }
-    return _activationScheduled &&
-        _active &&
-        widget.visible &&
-        !_showingNoticeDetail &&
-        !_noticeFromCalendar &&
-        !widget.initialNoticeFromCalendar &&
-        !_canReuseNoticeList();
+    return _activationScheduled && _active && widget.visible &&
+        !_showingNoticeDetail && !_noticeFromCalendar &&
+        !widget.initialNoticeFromCalendar && !_canReuseNoticeList();
   }
 
   List<NoticeItem> get _visibleNoticeItems {
     if (_waitingForNotices) return const <NoticeItem>[];
-    return widget.pageMode == NoticePageMode.pages
-        ? _noticePageItems
-        : _noticeItems;
+    return widget.pageMode == NoticePageMode.pages ? _noticePageItems : _noticeItems;
   }
 
   Widget _refreshError() => _NoticeStateCard(
@@ -854,26 +843,25 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
 
   Widget _buildNotices() {
     final size = MediaQuery.sizeOf(context);
+    if (widget.authMode != AuthMode.mobile && widget.authMode != AuthMode.cas) {
+      return const _NoticeStateCard(title: '当前登录系统暂不提供通知');
+    }
     final visibleItems = _visibleNoticeItems;
     final items = [...visibleItems];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (items.isEmpty &&
-            (_waitingForNotices ||
-                _noticeLoading ||
+            (_waitingForNotices || _noticeLoading ||
                 (_noticePage == 0 && _noticeError == null)))
           const SmartWorkLoading(message: '正在读取通知')
         else if (_noticeError != null && items.isEmpty)
           _refreshError()
         else if (items.isEmpty)
-          SmartWorkLoading(
-            message: BusinessUpdates.layout('通知').empty ?? '该分类下暂无通知',
-          )
+          SmartWorkLoading(message: BusinessUpdates.layout('通知').empty ?? '该分类下暂无通知')
         else if (items.isNotEmpty) ...[
           if (_noticeError != null &&
-              (!_noticeHasMore || widget.pageMode == NoticePageMode.pages))
-            _refreshError(),
+              (!_noticeHasMore || widget.pageMode == NoticePageMode.pages)) _refreshError(),
           RepaintBoundary(
             child: _NoticeList(
               items: items,
@@ -906,8 +894,7 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
         if (_noticeLoadingMore) _noticePageProgress(),
         if (_noticeHasMore && _noticeError != null)
           TextButton(
-            onPressed: () =>
-                _loadNotices(force: true, page: _failedPage ?? _noticePage + 1),
+            onPressed: () => _loadNotices(force: true, page: _failedPage ?? _noticePage + 1),
             child: const Text('重新读取'),
           ),
         if (!_noticeHasMore && _noticeTotalCount > 0)
@@ -924,6 +911,7 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
 
   Widget _buildNoticePager() {
     final currentPage = _noticePage < 1 ? 1 : _noticePage;
+    // 智慧交大链路每页 10 条，移动华交每页 20 条，按实际 pageSize 计算。
     final pageSize = _noticePageSize > 0 ? _noticePageSize : 20;
     final totalPages = _noticeTotalCount > 0
         ? (_noticeTotalCount + pageSize - 1) ~/ pageSize
@@ -1078,16 +1066,13 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
                 children: [
                   Expanded(
                     child: Text(
-                      [
-                        detail.issuer,
-                        detail.time,
-                      ].where((value) => value.isNotEmpty).join(' · '),
+                      [detail.issuer, detail.time]
+                          .where((value) => value.isNotEmpty)
+                          .join(' · '),
                       style: TextStyle(
                         color: EcjtuColors.mutedFrom(
                           context,
-                          dark
-                              ? const Color(0xFF9EACC3)
-                              : const Color(0xFF8193A3),
+                          dark ? const Color(0xFF9EACC3) : const Color(0xFF8193A3),
                         ),
                         fontSize: EcjtuMetrics.fontCaptionFor(size),
                         height: 1.4,
@@ -1099,9 +1084,7 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
                     _HeaderButton(
                       label: _printingNotice ? '正在生成…' : '打印为 PDF',
                       dark: dark,
-                      onPressed: _printingNotice
-                          ? null
-                          : () => _printNotice(detail),
+                      onPressed: _printingNotice ? null : () => _printNotice(detail),
                     ),
                   ],
                 ],
@@ -1110,12 +1093,16 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
               NoticeBody(
                 key: ObjectKey(detail),
                 content: detail.content,
+                baseUrl: detail.contentBaseUrl,
+                loadAsset: _assetLoader(detail.source),
                 onTapUrl: (href) async {
-                  final file = attachments
-                      .where((item) => item.url.toString() == href)
-                      .firstOrNull;
+                  final file = NoticesCalendarClient.inlineAttachment(detail, href);
                   if (file != null) {
-                    await _downloadNoticeAsset(file, widget.loadNoticeAsset);
+                    if (canPreviewAttachment(file)) {
+                      await _previewAttachment(file, detail.source);
+                    } else {
+                      await _downloadNoticeAsset(file, _assetLoader(detail.source));
+                    }
                   }
                   return true;
                 },
@@ -1138,12 +1125,15 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
                 for (final attachment in attachments)
                   _AttachmentRow(
                     attachment: attachment,
+                    onPreview: _downloads.contains(attachment.url) || !canPreviewAttachment(attachment)
+                        ? null
+                        : () => _previewAttachment(attachment, detail.source),
                     onDownload: _downloads.contains(attachment.url)
                         ? null
                         : () => _downloadNoticeAsset(
-                            attachment,
-                            widget.loadNoticeAsset,
-                          ),
+                      attachment,
+                      _assetLoader(detail.source),
+                    ),
                   ),
               ],
             ],
@@ -1186,15 +1176,10 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
 
   Widget _buildCalendar({bool fillHeight = false}) {
     final catalog = _calendarCatalog;
-    final changingYear =
-        catalog != null && catalog.selectedYear != _calendarYear;
+    final changingYear = catalog != null && catalog.selectedYear != _calendarYear;
     if ((_calendarLoading && !changingYear) ||
-        (_activationScheduled &&
-            _active &&
-            widget.visible &&
-            !_calendarLoading &&
-            !_calendarPdfLoading &&
-            !_calendarCurrent)) {
+        (_activationScheduled && _active && widget.visible &&
+            !_calendarLoading && !_calendarPdfLoading && !_calendarCurrent)) {
       return _calendarLoadingContent('正在读取校历');
     }
     if (_calendarError != null && catalog == null) {
@@ -1206,14 +1191,16 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
       );
     }
     if (catalog == null || catalog.entries.isEmpty) {
-      return _NoticeStateCard(
-        title: BusinessUpdates.layout('校历').empty ?? '暂无校历',
-      );
+      return _NoticeStateCard(title: BusinessUpdates.layout('校历').empty ?? '暂无校历');
     }
     final selected = changingYear ? null : catalog.selected;
     final pdf = _calendarLoading || _calendarPdfLoading || changingYear
         ? null
         : _calendarPdf;
+    final selectedIndex = catalog.entries.indexWhere(
+      (entry) => entry.academicYear == _calendarYear,
+    );
+    final displayIndex = selectedIndex < 0 ? 0 : selectedIndex;
     final size = MediaQuery.sizeOf(context);
     final compact = EcjtuMetrics.isCompact(size);
     final dark = Theme.of(context).brightness == Brightness.dark;
@@ -1236,7 +1223,17 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
                 items: [
                   for (final entry in catalog.entries) entry.academicYear,
                 ],
-                labelBuilder: (value) => '$value学年',
+                labelBuilder: (value) {
+                  final index = catalog.entries.indexWhere(
+                    (entry) => entry.academicYear == value,
+                  );
+                  return widget.demoMode
+                      ? DemoModeData.schoolCalendarYear(
+                          value,
+                          index < 0 ? 0 : index,
+                        )
+                      : '$value学年';
+                },
                 onChanged: (value) {
                   if (value != _calendarYear) {
                     unawaited(_loadCalendars(year: value));
@@ -1252,7 +1249,9 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
             children: [
               Expanded(
                 child: Text(
-                  selected.displayTitle,
+                  widget.demoMode
+                      ? DemoModeData.schoolCalendarTitle(displayIndex)
+                      : selected.displayTitle,
                   style: TextStyle(
                     color: EcjtuColors.textFrom(
                       context,
@@ -1337,12 +1336,11 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
 
   Future<void> _loadNoticeCategories() async {
     final loader = widget.loadNoticeCategories;
-    if (loader == null) return;
+    if (loader == null || widget.offline) return;
     final generation = ++_categoryGeneration;
     try {
       final categories = await loader();
-      if (mounted &&
-          generation == _categoryGeneration &&
+      if (mounted && generation == _categoryGeneration &&
           !identical(categories, _noticeCategories)) {
         setState(() => _noticeCategories = categories);
       }
@@ -1354,10 +1352,7 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
     _paginationScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _paginationScheduled = false;
-      if (!mounted ||
-          !_active ||
-          !widget.visible ||
-          _activationScheduled ||
+      if (!mounted || !_active || !widget.visible || _activationScheduled ||
           _calendarOpen ||
           widget.pageMode != NoticePageMode.scroll ||
           !_noticeHasMore ||
@@ -1413,35 +1408,32 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
       final result = await widget.loadNotices(
         force: force,
         page: page,
+        offline: widget.offline,
         keyword: activeKeyword,
         category: activeCategory,
       );
       if (!mounted || generation != _requestGeneration) return;
       final first = _visibleSnapshot;
-      if (loadingMore &&
-          first != null &&
-          (first.source != result.source ||
-              first.totalCount != result.totalCount ||
-              first.updatedAt != result.updatedAt)) {
+      if (loadingMore && first != null &&
+          !NoticesCalendarClient.sameNoticeList(first, result)) {
         _noticeLoadingMore = false;
         await _loadNotices();
         return;
       }
+      final display = widget.demoMode ? DemoModeData.notices(result) : result;
       final previousPage = _noticePage;
       if (page == 1 || widget.pageMode == NoticePageMode.pages) {
         _visibleSnapshot = result;
       }
       setState(() {
         // 搜索/分类变化时只展示新结果，不与旧列表合并。
-        if (page <= 1 ||
-            widget.pageMode == NoticePageMode.pages ||
-            filterChanged) {
+        if (page <= 1 || widget.pageMode == NoticePageMode.pages || filterChanged) {
           _noticeItems
             ..clear()
-            ..addAll(result.items);
+            ..addAll(display.items);
         } else {
           final known = {for (final item in _noticeItems) item.id: item};
-          for (final item in result.items) {
+          for (final item in display.items) {
             known[item.id] = item;
           }
           _noticeItems
@@ -1450,16 +1442,16 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
         }
         _noticePageItems
           ..clear()
-          ..addAll(result.items);
+          ..addAll(display.items);
         _noticeItems.sort(_compareNoticeItems);
         _noticePageItems.sort(_compareNoticeItems);
-        _noticePage = result.page;
-        _noticePageSize = result.pageSize;
-        _noticeTotalCount = result.totalCount;
-        _noticeHasMore = result.hasMore;
+        _noticePage = display.page;
+        _noticePageSize = display.pageSize;
+        _noticeTotalCount = display.totalCount;
+        _noticeHasMore = display.hasMore;
         _loadingNoticePage = null;
         _noticeLoadingMore = false;
-        if (result.stale) {
+        if (display.stale && !widget.offline) {
           _noticeError = '正在显示上次读取的通知';
           _failedPage = page;
         }
@@ -1467,7 +1459,7 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
       _scheduleNextNoticePage();
       if (widget.pageMode == NoticePageMode.pages &&
           previousPage > 0 &&
-          result.page != previousPage) {
+          display.page != previousPage) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           final top = _noticeTopKey.currentContext;
           if (mounted && generation == _requestGeneration && top != null) {
@@ -1510,12 +1502,18 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
     widget.onNavigationChanged?.call(false);
     try {
       final loadItem = widget.loadNoticeItem;
-      final detail = item != null && loadItem != null
+      final detail = _localOnly
+          ? await NoticesCalendarClient.readLocalNotice(
+              widget.studentId, widget.authMode, id,
+            )
+          : item != null && loadItem != null
           ? await loadItem(item)
           : await widget.loadNoticeDetail(id);
       if (!mounted || generation != _detailRequestGeneration) return;
       setState(() {
-        _noticeDetail = detail;
+        _noticeDetail = widget.demoMode
+            ? DemoModeData.noticeDetail(detail)
+            : detail;
         _noticeDetailLoading = false;
       });
     } catch (error) {
@@ -1569,10 +1567,9 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
       }
     });
     try {
-      final catalog = await widget.loadSchoolCalendars(
-        force: force,
-        year: requestedYear,
-      );
+      final catalog = _localOnly
+          ? await NoticesCalendarClient.readLocalCalendars(requestedYear)
+          : await widget.loadSchoolCalendars(force: force, year: requestedYear);
       if (!mounted || generation != _calendarRequestGeneration) return;
       setState(() {
         _calendarCatalog = catalog;
@@ -1580,7 +1577,7 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
         if (_calendarPdf?.academicYear != _calendarYear) _calendarPdf = null;
         _calendarLoading = false;
       });
-      if (catalog.selected != null) {
+      if (_localOnly || catalog.selected?.fileUrl != null) {
         await _loadCalendarPdf(generation: generation, force: force);
       } else {
         setState(() {
@@ -1610,14 +1607,14 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
     });
     try {
       final load = widget.loadSchoolCalendarFile;
-      final pdf =
-          force &&
-              load is Future<SchoolCalendarFile> Function(String, {bool force})
+      final pdf = _localOnly
+          ? await NoticesCalendarClient.readLocalCalendarFile(year)
+          : force && load is Future<SchoolCalendarFile> Function(String, {bool force})
           ? await load(year, force: true)
           : await load(year);
       if (!mounted || requestGeneration != _calendarRequestGeneration) return;
       if (pdf.academicYear != year) {
-        throw const FormatException('校历文件学年不匹配');
+        throw const NoticesCalendarRequestException('校历文件学年不匹配');
       }
       setState(() {
         _calendarPdf = pdf;
@@ -1645,20 +1642,42 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
     await _saveBytes(file.bytes, file.fileName, '校历已下载');
   }
 
+  NoticeAssetLoader _assetLoader(NoticeSource source) {
+    if (_localOnly) {
+      final studentId = widget.studentId;
+      final mode = widget.authMode;
+      return (url) => NoticesCalendarClient.readLocalAsset(studentId, mode, source, url);
+    }
+    return (source == NoticeSource.portal ? widget.loadPortalNoticeAsset : null) ??
+        widget.loadNoticeAsset;
+  }
+
   Future<void> _printNotice(NoticeDetail detail) async {
     if (!RemoteFeatures.pdf || _printingNotice) return;
     setState(() => _printingNotice = true);
     try {
-      final pdf = await printNoticePdf(detail);
+      final pdf = await printNoticePdf(detail, _assetLoader(detail.source));
       if (!mounted || !RemoteFeatures.pdf || _noticeDetail != detail) return;
       await _saveBytes(pdf, '${detail.title}.pdf', 'PDF 已导出');
-    } catch (_) {
+    } catch (error) {
       if (mounted && _noticeDetail == detail) {
-        _showMessage('无法生成 PDF，请检查通知内容后重试');
+        _showMessage(error is NoticesCalendarRequestException
+            ? error.message
+            : '无法生成 PDF，请检查通知内容和图片后重试');
       }
     } finally {
       if (mounted) setState(() => _printingNotice = false);
     }
+  }
+
+  Future<void> _previewAttachment(NoticeAttachment file, NoticeSource source) {
+    final load = _assetLoader(source);
+    return showNoticeAttachmentPreview(
+      context, file, load: load,
+      source: _localOnly ? null : widget.previewSource?.call(file),
+      download: (bytes) => _downloadNoticeAsset(file, (_) async => bytes),
+      downloadOriginal: () => _downloadNoticeAsset(file, load),
+    );
   }
 
   Future<void> _downloadNoticeAsset(
@@ -1672,8 +1691,10 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
       if (mounted && RemoteFeatures.attachments) {
         await _saveBytes(bytes, attachment.name, '附件已下载');
       }
-    } catch (_) {
-      _showMessage('文件保存失败，请重试');
+    } catch (error) {
+      _showMessage(error is NoticesCalendarRequestException
+          ? error.message
+          : '文件下载失败，请重试');
     } finally {
       _downloads.remove(attachment.url);
       if (mounted) setState(() {});
@@ -1681,15 +1702,10 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
   }
 
   String _noticeFileName(String raw) {
-    var name = raw
-        .replaceAll(RegExp(r'[/\\:*?"<>|\x00-\x1f]'), '_')
-        .trim()
-        .replaceFirst(RegExp(r'[. ]+$'), '');
+    var name = raw.replaceAll(RegExp(r'[/\\:*?"<>|\x00-\x1f]'), '_')
+        .trim().replaceFirst(RegExp(r'[. ]+$'), '');
     if (name.isEmpty) return '通知附件';
-    if (RegExp(
-      r'^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)',
-      caseSensitive: false,
-    ).hasMatch(name)) {
+    if (RegExp(r'^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)', caseSensitive: false).hasMatch(name)) {
       name = '_$name';
     }
     final ext = RegExp(r'\.[a-zA-Z0-9]{1,12}$').firstMatch(name)?[0] ?? '';
@@ -1697,13 +1713,12 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
     return '${String.fromCharCodes(stem.runes.take(78))}$ext';
   }
 
-  Future<void> _saveBytes(
-    Uint8List bytes,
-    String fileName,
-    String success,
-  ) async {
+  Future<void> _saveBytes(Uint8List bytes, String fileName, String success) async {
     try {
-      final saved = await saveNativeDocument(bytes, _noticeFileName(fileName));
+      final saved = await saveNativeDocument(
+        bytes,
+        _noticeFileName(fileName),
+      );
       if (saved != null && saved.isNotEmpty) _showMessage(success);
     } catch (error) {
       _showMessage(_errorText(error, '保存失败'));
@@ -1715,8 +1730,10 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
     showEcjtuFeedback(context, message);
   }
 
-  String _errorText(Object error, String fallback) =>
-      error is FormatException ? error.message : fallback;
+  String _errorText(Object error, String fallback) {
+    final text = error.toString().replaceFirst('Bad state: ', '').trim();
+    return text.isEmpty ? fallback : text;
+  }
 }
 
 class _NoticeTitleScope extends InheritedWidget {
@@ -2077,7 +2094,8 @@ class _NoticeStateCard extends StatelessWidget {
 }
 
 class _AttachmentRow extends StatelessWidget {
-  const _AttachmentRow({required this.attachment, required this.onDownload});
+  const _AttachmentRow({required this.attachment, required this.onDownload, required this.onPreview});
+  final VoidCallback? onPreview;
 
   final NoticeAttachment attachment;
   final VoidCallback? onDownload;
@@ -2098,21 +2116,17 @@ class _AttachmentRow extends StatelessWidget {
           ),
         ),
       ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              attachment.name,
-              style: TextStyle(
-                color: dark ? const Color(0xFF9EACC3) : const Color(0xFF8193A3),
-                fontSize: EcjtuMetrics.fontCaptionFor(size),
-                height: 1.4,
-              ),
-            ),
+      child: LayoutBuilder(builder: (context, constraints) {
+        final file = Text(
+          attachment.name,
+          style: TextStyle(
+            color: EcjtuColors.textFor(context),
+            fontSize: EcjtuMetrics.fontCaptionFor(size),
+            height: 1.45,
           ),
-          const SizedBox(width: 12),
-          OutlinedButton(
-            onPressed: onDownload,
+        );
+        Widget action(String label, VoidCallback? handler) => OutlinedButton(
+          onPressed: handler,
             style: OutlinedButton.styleFrom(
               foregroundColor: EcjtuColors.textFrom(
                 context,
@@ -2122,7 +2136,7 @@ class _AttachmentRow extends StatelessWidget {
                 context,
                 dark ? const Color(0xFF16263D) : Colors.white,
               ),
-              minimumSize: const Size(0, 28),
+              minimumSize: const Size(56, 32),
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               shape: RoundedRectangleBorder(
@@ -2137,10 +2151,26 @@ class _AttachmentRow extends StatelessWidget {
                 height: 1.2,
               ),
             ),
-            child: Text(onDownload == null ? '下载中…' : '下载'),
-          ),
-        ],
-      ),
+
+          child: Text(label),
+        );
+        final controls = Wrap(
+          alignment: WrapAlignment.end,
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            if (onPreview != null) action('预览', onPreview),
+            action(onDownload == null ? '下载中…' : '下载', onDownload),
+          ],
+        );
+        if (onPreview != null && constraints.maxWidth < 480 * MediaQuery.textScalerOf(context).scale(1)) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [file, const SizedBox(height: 8), controls],
+          );
+        }
+        return Row(children: [Expanded(child: file), const SizedBox(width: 8), controls]);
+      }),
     );
   }
 }

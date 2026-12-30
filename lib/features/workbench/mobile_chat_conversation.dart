@@ -32,6 +32,7 @@ class MobileChatConversation extends StatefulWidget {
     required this.lineContent,
     required this.onBack,
     required this.onProfile,
+    required this.onEmoji,
     this.onEmojiSelected,
     required this.onImage,
     required this.onSend,
@@ -44,7 +45,7 @@ class MobileChatConversation extends StatefulWidget {
   final ScrollController scroll;
   final TextEditingController draft;
   final Widget Function(MobileChatLine) lineContent;
-  final VoidCallback onBack, onImage, onSend;
+  final VoidCallback onBack, onEmoji, onImage, onSend;
   final ValueChanged<String>? onEmojiSelected;
   final ValueChanged<MobilePortalContact> onProfile;
   @override
@@ -294,9 +295,10 @@ class _MobileChatConversationState extends State<MobileChatConversation> {
                                   );
                                   setState(() => _emojiOpen = false);
                                 },
-                                icon: mobileChatEmoji(
-                                  mobileChatEmojiCodes[index],
-                                  26,
+                                icon: Image.asset(
+                                  'assets/chat/emoji/${mobileChatEmojiCodes[index]}.png',
+                                  width: 26,
+                                  height: 26,
                                 ),
                               ),
                             ),

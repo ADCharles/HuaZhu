@@ -16,7 +16,7 @@ class DataSyncText {
   final String status;
   final String? time;
 
-  String get details => [status, ?time].join('\n');
+  String get details => [status, if (time != null) time!].join('\n');
 
   String actionTooltip({required bool refreshing}) =>
       '${refreshing ? '正在同步' : '同步数据'}\n$details';

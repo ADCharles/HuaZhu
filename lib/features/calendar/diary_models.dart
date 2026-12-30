@@ -194,9 +194,8 @@ class DiaryEntry {
           !RegExp(r'^[a-f0-9]{64}$').hasMatch(item.key as String) ||
           !width.isFinite ||
           width < .01 ||
-          width > 1) {
+          width > 1)
         throw const FormatException('图片尺寸无效');
-      }
       imageWidths[item.key as String] = width;
     }
     if (!RegExp(r'^[a-zA-Z0-9_-]{1,80}$').hasMatch(id) ||

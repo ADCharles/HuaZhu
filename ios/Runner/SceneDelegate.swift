@@ -5,29 +5,11 @@ class SceneDelegate: FlutterSceneDelegate {
   private var startupCover: UIView?
   private var startupShownAt: CFTimeInterval?
   private var startupDisplayLink: CADisplayLink?
-  private var startupCompletions: [() -> Void] = []
-  private var lastAppearance: UIUserInterfaceStyle = .unspecified
-  private var appearanceObserver: NSObjectProtocol?
-
-  deinit {
-    if let appearanceObserver { NotificationCenter.default.removeObserver(appearanceObserver) }
-  }
+  private var startupCompletion: (() -> Void)?
 
   override func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
                       options connectionOptions: UIScene.ConnectionOptions) {
     let style = Self.savedAppearance
-    lastAppearance = style
-    if appearanceObserver == nil {
-      appearanceObserver = NotificationCenter.default.addObserver(
-        forName: UserDefaults.didChangeNotification, object: UserDefaults.standard, queue: .main
-      ) { [weak self] _ in
-        guard let self else { return }
-        let updated = Self.savedAppearance
-        guard updated != self.lastAppearance else { return }
-        self.lastAppearance = updated
-        self.applyAppearance(updated)
-      }
-    }
     (scene as? UIWindowScene)?.windows.forEach { window in
       window.overrideUserInterfaceStyle = style
       window.rootViewController?.overrideUserInterfaceStyle = style
@@ -42,13 +24,13 @@ class SceneDelegate: FlutterSceneDelegate {
       flutter.splashScreenView?.overrideUserInterfaceStyle = style
       flutter.splashScreenView?.backgroundColor = UIColor(named: "LaunchBackground")
     }
-    if let window = window, let flutter = window.rootViewController as? FlutterViewController,
+    if let window = window,
        let cover = UIStoryboard(name: "LaunchScreen", bundle: nil)
          .instantiateInitialViewController()?.view {
       cover.overrideUserInterfaceStyle = style
       if let label = cover.viewWithTag(101) as? UILabel {
         let scale = min(1.18, max(0.86, min(window.bounds.width, window.bounds.height) / 360))
-        label.font = NativeEditorFonts.font(family: "NotoSansSC", size: 16 * scale, weight: 700)
+        label.font = NativeEditorFonts.font(family: "StartupSourceHanBold", size: 16 * scale, weight: 700)
       }
       cover.frame = window.bounds
       cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -59,13 +41,6 @@ class SceneDelegate: FlutterSceneDelegate {
       let displayLink = CADisplayLink(target: self, selector: #selector(startupDidDisplay))
       startupDisplayLink = displayLink
       displayLink.add(to: .main, forMode: .common)
-      if flutter.isDisplayingFlutterUI {
-        finishStartup {}
-      } else {
-        flutter.setFlutterViewDidRenderCallback { [weak self] in
-          self?.finishStartup {}
-        }
-      }
     }
   }
 
@@ -80,22 +55,33 @@ class SceneDelegate: FlutterSceneDelegate {
     }
   }
 
+  static func isPaymentReturn(_ url: URL) -> Bool {
+    guard let scheme = Bundle.main.object(forInfoDictionaryKey: "ECJTUPaymentReturnScheme") as? String else { return false }
+    return url.scheme?.lowercased() == scheme.lowercased()
+  }
+
+  override func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+    // A return only resumes the existing payment page. Its observer queries the
+    // school order status; an external URL never establishes payment success.
+    let other = URLContexts.filter { !Self.isPaymentReturn($0.url) }
+    if !other.isEmpty { super.scene(scene, openURLContexts: Set(other)) }
+  }
+
   @objc private func startupDidDisplay() {
     guard startupCover?.window != nil else { return }
     startupShownAt = CACurrentMediaTime()
     startupDisplayLink?.invalidate()
     startupDisplayLink = nil
-    if !startupCompletions.isEmpty {
-      let pending = startupCompletions
-      startupCompletions.removeAll()
-      finishStartup { pending.forEach { $0() } }
+    if let completion = startupCompletion {
+      startupCompletion = nil
+      finishStartup(completion: completion)
     }
   }
 
   func finishStartup(completion: @escaping () -> Void) {
     guard let cover = startupCover else { completion(); return }
     guard let shownAt = startupShownAt else {
-      startupCompletions.append(completion)
+      startupCompletion = completion
       return
     }
     let remaining = max(0, 2.1 - (CACurrentMediaTime() - shownAt))
@@ -117,9 +103,21 @@ class SceneDelegate: FlutterSceneDelegate {
   }
 
   static var savedAppearance: UIUserInterfaceStyle {
-    let defaults = UserDefaults.standard
-    let mode = defaults.string(forKey: "flutter.huazhu.settings.theme_mode")
-      ?? defaults.string(forKey: "flutter.theme")
+    let preferences = UserDefaults.standard
+    // Read the same local preference before Dart, including the active account.
+    // No credentials or online session are needed to choose a launch color.
+    var mode = preferences.string(forKey: "flutter.ecjtu.settings.theme_mode")
+    if let raw = preferences.string(forKey: "flutter.ecjtu.auth.accounts"),
+       let data = raw.data(using: .utf8),
+       let accounts = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+       let active = accounts["activeId"] as? String, !active.isEmpty {
+      let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()")
+      if let encoded = active.addingPercentEncoding(withAllowedCharacters: allowed),
+         let scoped = preferences.string(forKey:
+           "flutter.ecjtu.settings.account.\(encoded).ecjtu.settings.theme_mode") {
+        mode = scoped
+      }
+    }
     switch mode {
     case "dark": return .dark
     case "light": return .light

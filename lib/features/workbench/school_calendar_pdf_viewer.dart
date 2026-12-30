@@ -1,5 +1,6 @@
 import 'package:huazhu/widgets/ecjtu_text_field.dart';
 import 'package:huazhu/widgets/ecjtu_text_context_menu.dart';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
@@ -15,10 +16,12 @@ class SchoolCalendarPdfViewer extends StatefulWidget {
     super.key,
     required this.pdf,
     required this.compact,
+    this.documentLabel = '校历',
   });
 
   final SchoolCalendarFile pdf;
   final bool compact;
+  final String documentLabel;
 
   @override
   State<SchoolCalendarPdfViewer> createState() =>
@@ -103,7 +106,7 @@ class _SchoolCalendarPdfViewerState extends State<SchoolCalendarPdfViewer>
               SizedBox(
                 height: 44,
                 child: Center(
-                  child: _PdfStatus(message: '正在准备校历', dark: dark),
+                  child: _PdfStatus(message: '正在准备${widget.documentLabel}', dark: dark),
                 ),
               ),
             Expanded(
@@ -122,7 +125,7 @@ class _SchoolCalendarPdfViewerState extends State<SchoolCalendarPdfViewer>
                 pdfFileName: widget.pdf.fileName,
                 padding: EdgeInsets.zero,
                 loadingWidget: const SizedBox.shrink(),
-                onError: (_, _) => _PdfStatus(message: '校历显示失败', dark: dark),
+                onError: (_, _) => _PdfStatus(message: '${widget.documentLabel}显示失败', dark: dark),
                 scrollViewDecoration: BoxDecoration(
                   color: EcjtuColors.surfaceFrom(
                     context,

@@ -1,22 +1,28 @@
 import 'jwxt_credit_client.dart';
 import 'jwxt_evaluation_client.dart';
 import 'jwxt_evaluation_page.dart';
+import 'jwxt_score_client.dart';
+import '../../data/demo_accounts.dart';
 import 'score_models.dart';
 import '../workbench/mobile_message_controls.dart';
 import 'package:flutter/material.dart';
 
 import '../../theme/ecjtu_theme.dart';
 import '../workbench/smart_work_widgets.dart';
+import 'arrangement_controls.dart';
 import 'weixin_credit_client.dart';
 
 class CreditStatisticsPage extends StatefulWidget {
   const CreditStatisticsPage({
     super.key,
     required this.onBack,
+    required this.calendarUrl,
     this.preferWechat,
     this.onSourceChanged,
-    this.secondaryCredits,
+    required this.onOpenCalendarSettings,
+    required this.creditClient,
     this.scoreSnapshot = const ScoreSnapshot(),
+    this.peekAcademicCredits,
     this.loadAcademicCredits,
     this.loadCachedAcademicCredits,
     this.offline = false,
@@ -36,10 +42,13 @@ class CreditStatisticsPage extends StatefulWidget {
   final VoidCallback? onOpenEvaluation;
   final int evaluationRevision;
   final VoidCallback onBack;
+  final String calendarUrl;
   final bool? preferWechat;
   final ValueChanged<bool>? onSourceChanged;
-  final SecondaryCreditSummary? secondaryCredits;
+  final VoidCallback onOpenCalendarSettings;
+  final WeixinCreditClient creditClient;
   final ScoreSnapshot scoreSnapshot;
+  final AcademicCreditSummary? Function()? peekAcademicCredits;
   final Future<AcademicCreditSummary> Function()? loadAcademicCredits;
   final Future<AcademicCreditSummary> Function()? loadCachedAcademicCredits;
 
@@ -48,50 +57,158 @@ class CreditStatisticsPage extends StatefulWidget {
 }
 
 class _CreditStatisticsPageState extends State<CreditStatisticsPage> {
-  late bool _detailed = widget.preferWechat == false;
+  List<CreditSummary>? _summary;
+  SecondaryCreditSummary? _secondary;
+  bool _loading = false;
+  int _request = 0;
   int _academicRequest = 0;
+  bool _detailed = false;
   AcademicCreditSummary? _academic;
   bool _academicLoading = false;
+  bool? _evaluationRequired;
   String? _academicError;
-
-  List<CreditSummary> get _summary => [
-    for (final item in widget.scoreSnapshot.creditRequirements)
-      CreditSummary(
-        title: item.name,
-        required: double.tryParse(item.required) ?? 0,
-        done: double.tryParse(item.completed) ?? 0,
-        lack: double.tryParse(item.missing) ?? 0,
-      ),
-  ];
+  bool get _localDemo => DemoAccounts.contains(widget.scoreSnapshot.studentId);
+  String? _error;
 
   @override
   void initState() {
     super.initState();
-    if (_detailed) _readCredits();
+    if (_localDemo) {
+      _summary = [
+        for (final item in widget.scoreSnapshot.creditRequirements)
+          CreditSummary(
+            title: item.name,
+            required: double.parse(item.required),
+            done: double.parse(item.completed),
+            lack: double.parse(item.missing),
+          ),
+      ];
+      _secondary = DemoAccounts.secondaryCredits(
+        DemoAccounts.index(widget.scoreSnapshot.studentId),
+      );
+      return;
+    }
+    _startSource();
+  }
+
+  bool _restoreCredits(String? id) {
+    if (_detailed) {
+      if (widget.evaluationRequired) return false;
+      final fresh = widget.peekAcademicCredits?.call();
+      if (fresh == null) return false;
+      _academic = fresh;
+      _academicLoading = false;
+      _academicError = null;
+      _evaluationRequired = null;
+    } else {
+      if (id == null || id.isEmpty) return false;
+      final summary = widget.creditClient.peekCreditSummary(id);
+      final secondary = widget.creditClient.peekSecondaryCredit(id);
+      if (summary == null || secondary == null) return false;
+      _summary = summary;
+      _secondary = secondary;
+      _loading = false;
+      _error = null;
+    }
+    return true;
+  }
+
+  void _startSource() {
+    final id = WeixinCreditClient.extractWeiXinId(widget.calendarUrl)?.trim();
+    _loading = id != null && id.isNotEmpty && widget.preferWechat != false;
+    _detailed = !_loading && widget.loadAcademicCredits != null;
+    _academicLoading = _detailed;
+    if (_restoreCredits(id)) return;
+    final revision = _request;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || revision != _request) return;
+      if (_detailed) {
+        _selectSource(1, force: true);
+      } else if (_loading) {
+        _load(id!);
+      }
+    });
   }
 
   @override
   void didUpdateWidget(covariant CreditStatisticsPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.preferWechat != oldWidget.preferWechat && widget.preferWechat != null) {
-      _detailed = !widget.preferWechat!;
+    if ((oldWidget.calendarUrl != widget.calendarUrl || oldWidget.offline != widget.offline) && !_localDemo) {
+      _request++;
+      _academicRequest++;
+      _academic = null;
+      _academicError = null;
+      _evaluationRequired = null;
+      _summary = null;
+      _secondary = null;
+      _error = null;
+      _startSource();
+      return;
     }
-    if (_detailed && (widget.scoreSnapshot != oldWidget.scoreSnapshot ||
-        widget.evaluationRevision != oldWidget.evaluationRevision ||
-        widget.preferWechat != oldWidget.preferWechat)) {
-      _readCredits();
+    if (oldWidget.evaluationRevision != widget.evaluationRevision) {
+      _academic = null;
+      if (_detailed) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _detailed) _selectSource(1, force: true);
+        });
+      }
     }
   }
 
-  void _selectSource(int index) {
+  String _errorText(Object error) => error is FormatException
+      ? error.message
+      : error.toString().replaceFirst('Bad state: ', '').trim();
+
+  Future<void> _load(String weiXinId) async {
+    if (_localDemo || weiXinId != WeixinCreditClient.extractWeiXinId(widget.calendarUrl)) return;
+    final request = ++_request;
+    setState(() {
+      _loading = true;
+      _summary = null;
+      _secondary = null;
+      _error = null;
+    });
+    try {
+      final results = await Future.wait([
+        widget.creditClient.loadCreditSummary(
+          weiXinId,
+          offline: widget.offline,
+        ),
+        widget.creditClient.loadSecondaryCredit(
+          weiXinId,
+          offline: widget.offline,
+        ),
+      ]);
+      if (!mounted || request != _request) return;
+      setState(() {
+        _summary = results[0] as List<CreditSummary>;
+        _secondary = results[1] as SecondaryCreditSummary;
+        _loading = false;
+      });
+    } catch (error) {
+      if (!mounted || request != _request) return;
+      setState(() {
+        _loading = false;
+        _error = _errorText(error);
+      });
+    }
+  }
+
+  Future<void> _selectSource(int index, {bool force = false}) async {
     setState(() => _detailed = index == 1);
-    if (_detailed) _readCredits();
-  }
-
-  Future<void> _readCredits() async {
+    final id = WeixinCreditClient.extractWeiXinId(widget.calendarUrl);
+    if (!force && _restoreCredits(id)) return;
+    if (!_detailed) {
+      if (!_loading && id != null && id.isNotEmpty) await _load(id);
+      return;
+    }
+    if (_academicLoading && !force) return;
     final request = ++_academicRequest;
+    bool current() => mounted && request == _academicRequest;
     setState(() {
       _academicLoading = true;
+      _academic = null;
+      _evaluationRequired = null;
       _academicError = null;
     });
     try {
@@ -99,22 +216,36 @@ class _CreditStatisticsPageState extends State<CreditStatisticsPage> {
           ? widget.loadCachedAcademicCredits ?? widget.loadAcademicCredits
           : widget.loadAcademicCredits;
       final result = load == null
-          ? AcademicCreditSummary(requirements: widget.scoreSnapshot.creditRequirements,
-              secondary: widget.secondaryCredits)
+          ? AcademicCreditSummary(requirements: widget.scoreSnapshot.creditRequirements)
           : await load();
-      if (mounted && request == _academicRequest) setState(() => _academic = result);
-    } catch (error) {
-      if (mounted && request == _academicRequest) {
-        setState(() => _academicError = '$error'.replaceFirst('Bad state: ', ''));
+      if (current()) {
+        setState(() {
+          _academic = result;
+          if (!widget.offline) _evaluationRequired = false;
+        });
       }
+    } on JwxtScoreEvaluationRequired {
+      if (current()) {
+        await widget.checkEvaluationAvailability?.call();
+        if (current()) setState(() => _evaluationRequired = true);
+      }
+    } catch (error) {
+      if (current()) setState(() => _academicError = _errorText(error));
     } finally {
-      if (mounted && request == _academicRequest) setState(() => _academicLoading = false);
+      if (current()) setState(() => _academicLoading = false);
     }
   }
 
-  void _refresh() {
+  Future<void> _refresh() async {
+    widget.creditClient.invalidateCache();
     widget.onRefreshCredits?.call();
-    _readCredits();
+    final academicSelected = _detailed;
+    if (academicSelected) {
+      await _selectSource(1, force: true);
+    } else {
+      final id = WeixinCreditClient.extractWeiXinId(widget.calendarUrl);
+      if (id != null && id.isNotEmpty) await _load(id);
+    }
   }
 
   Widget _heading(String title, {String? caption}) {
@@ -151,8 +282,11 @@ class _CreditStatisticsPageState extends State<CreditStatisticsPage> {
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final size = MediaQuery.sizeOf(context);
-    final secondary = _detailed ? _academic?.secondary : widget.secondaryCredits;
-    final summary = _summary;
+    final hasId =
+        _localDemo ||
+        WeixinCreditClient.extractWeiXinId(widget.calendarUrl)?.isNotEmpty ==
+            true;
+    final secondary = _detailed ? _academic?.secondary : _secondary;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -180,7 +314,7 @@ class _CreditStatisticsPageState extends State<CreditStatisticsPage> {
             ),
             if (!_detailed)
               Text(
-                '更详细的学分统计可切换至教务端',
+                hasId ? '更详细的学分统计可切换至教务端' : '使用微信端学分统计需先填写微信日历链接，查询速度更快。',
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                   fontSize: 14,
                   height: 1.5,
@@ -191,13 +325,25 @@ class _CreditStatisticsPageState extends State<CreditStatisticsPage> {
         ),
         const SizedBox(height: 16),
         if (!_detailed) ...[
+          if (!hasId) ...[
+            ArrangementActionButton(
+              label: '填写微信日历链接',
+              onPressed: widget.onOpenCalendarSettings,
+            ),
+          ] else if (_loading)
+            const SmartWorkLoading(message: '正在读取学分统计')
+          else if (_error != null) ...[
+            SmartWorkInlineMessage(message: _error!, error: true),
+            if (!widget.offline) TextButton(onPressed: _refresh, child: const Text('重新读取')),
+          ]
+          else if (_summary != null) ...[
             _heading('学分统计'),
             _creditTable(
               dark: dark,
               size: size,
               columns: const ['学分类型', '应完成', '已完成', '欠学分'],
               rows: [
-                for (final row in summary)
+                for (final row in _summary!)
                   [
                     row.title,
                     _trimZero(row.required),
@@ -205,11 +351,12 @@ class _CreditStatisticsPageState extends State<CreditStatisticsPage> {
                     _trimZero(row.lack),
                   ],
               ],
-              boldCell: (row, col) => col == 3 && summary[row].lack > 0,
+              boldCell: (row, col) => col == 3 && _summary![row].lack > 0,
             ),
+          ],
         ] else if (_academicLoading)
           const SmartWorkLoading(message: '正在读取学分统计')
-        else if (widget.evaluationRequired)
+        else if (_evaluationRequired ?? widget.evaluationRequired)
           ScoreEvaluationNotice(
             message: '教务端学分统计需要完成评教。',
             availability: widget.evaluationAvailable,

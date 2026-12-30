@@ -206,7 +206,7 @@ class AiChatAttachmentButton extends StatelessWidget {
           size: 34, symbolSize: 20,
           menu: const ['添加图片', '添加文件'],
           menuSymbols: const ['photo', 'doc'],
-          onPressed: onPick == null ? null : () => onPick!(false),
+          onPressed: onPick == null ? null : () {},
           onSelected: (index) => onPick?.call(index == 0),
           fallback: const Icon(CupertinoIcons.add),
         )

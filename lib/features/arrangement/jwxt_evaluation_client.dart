@@ -1,3 +1,11 @@
+import 'dart:convert';
+
+import 'package:html/parser.dart' as html_parser;
+
+import '../../data/app_models.dart';
+import '../../data/school_http_client.dart';
+import '../../data/service_contract.dart';
+
 enum EvaluationMark {
   a('A', 95),
   b('B', 85),
@@ -74,14 +82,33 @@ class EvaluationForm {
   }
 }
 
-abstract interface class JwxtEvaluationClient {
-  Future<List<EvaluationTask>> loadTasks(String studentId);
-  Future<EvaluationForm> loadForm(String studentId, EvaluationTask task);
+class JwxtEvaluationClient {
+  JwxtEvaluationClient(this.http);
+
+  final SchoolHttpClient http;
+  final _pendingTasks = <String, Future<List<EvaluationTask>>>{};
+
+
+
+
+
+  Future<List<EvaluationTask>> loadTasks(String studentId) => Future.value([]);
+
+
+
+  Future<EvaluationForm> loadForm(String studentId, EvaluationTask task) => throw StateError('暂无本地数据');
+
   Future<void> submit(
     String studentId,
     EvaluationTask task,
     EvaluationForm form,
     List<EvaluationMark> marks,
     String comment,
-  );
+  ) => Future.value();
+
+
+
+
+
+
 }

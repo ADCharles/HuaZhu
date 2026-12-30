@@ -1,3 +1,12 @@
+import 'dart:convert';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:html/parser.dart' as html_parser;
+
+import '../../data/app_models.dart';
+import '../../data/school_http_client.dart';
+import '../../data/service_contract.dart';
+import '../calendar/calendar_models.dart' show CalendarContextResolver;
+
 class ExperimentRecord {
   const ExperimentRecord({
     required this.term,
@@ -22,6 +31,33 @@ class ExperimentRecord {
   final String location;
   final String teacher;
   final bool isCompleted;
+
+  Map<String, dynamic> toJson() => {
+    'term': term,
+    'course': course,
+    'courseType': courseType,
+    'name': name,
+    'method': method,
+    'batch': batch,
+    'time': time,
+    'location': location,
+    'teacher': teacher,
+    'isCompleted': isCompleted,
+  };
+
+  factory ExperimentRecord.fromJson(Map<String, dynamic> json) =>
+      ExperimentRecord(
+        term: json['term'] as String,
+        course: json['course'] as String,
+        courseType: json['courseType'] as String,
+        name: json['name'] as String,
+        method: json['method'] as String,
+        batch: json['batch'] as String,
+        time: json['time'] as String,
+        location: json['location'] as String,
+        teacher: json['teacher'] as String,
+        isCompleted: json['isCompleted'] == true,
+      );
 
   String get weekday {
     final match = RegExp(r'(?:星期|周)\s*([一二三四五六日天1-7])').firstMatch(time);
@@ -75,9 +111,7 @@ class ExperimentCatalog {
   final List<ExperimentRecord> records;
 
   ExperimentCatalog replacingTerm(String term, ExperimentCatalog incoming) {
-    final rows = incoming.records
-        .where((record) => record.term == term)
-        .toList();
+    final rows = incoming.records.where((record) => record.term == term).toList();
     if (incoming.records.isNotEmpty && rows.isEmpty) {
       throw StateError('实验安排暂时无法读取，请稍后重试');
     }
@@ -88,5 +122,35 @@ class ExperimentCatalog {
     );
   }
 
+
   final String? selectedTerm;
+}
+
+class JwxtExperimentClient {
+  const JwxtExperimentClient(this.http);
+
+  final SchoolHttpClient http;
+
+
+  static Future<ExperimentCatalog?> readCached(String studentId) => Future.value(null);
+
+  static Future<void> saveCached(
+    String studentId,
+    ExperimentCatalog catalog, {
+    bool Function()? isCurrent,
+  }) => Future.value();
+
+  Future<ExperimentCatalog> load(
+    String studentId, {
+    String? term,
+    bool Function()? isCurrent,
+  }) => throw StateError('暂无本地数据');
+
+
+
+
+
+
+
+  static ExperimentCatalog parse(String source) => throw StateError('暂无本地数据');
 }

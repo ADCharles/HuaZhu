@@ -39,13 +39,12 @@ class _EcjtuSearchRevealState extends State<EcjtuSearchReveal>
   void _keepEditorVisible() {
     if (!widget.visible ||
         defaultTargetPlatform != TargetPlatform.android ||
-        _pendingReveal) {
+        _pendingReveal)
       return;
-    }
     _pendingReveal = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _pendingReveal = false;
-      if (!mounted || !widget.visible || !TickerMode.valuesOf(context).enabled) return;
+      if (!mounted || !widget.visible || !TickerMode.of(context)) return;
       final focused = FocusManager.instance.primaryFocus?.context;
       if (focused == null || !focused.mounted) return;
       var inside = false;
@@ -63,9 +62,8 @@ class _EcjtuSearchRevealState extends State<EcjtuSearchReveal>
           box is! RenderBox ||
           !box.hasSize ||
           box.size.height == 0 ||
-          !scroll.position.hasContentDimensions) {
+          !scroll.position.hasContentDimensions)
         return;
-      }
       scroll.position.ensureVisible(
         box,
         alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
@@ -97,9 +95,8 @@ class _EcjtuSearchRevealState extends State<EcjtuSearchReveal>
   @override
   void initState() {
     super.initState();
-    if (defaultTargetPlatform == TargetPlatform.android) {
+    if (defaultTargetPlatform == TargetPlatform.android)
       WidgetsBinding.instance.addObserver(this);
-    }
     _motion;
     _curve;
     _motion.addStatusListener((status) {
@@ -461,9 +458,8 @@ class _EcjtuSearchLayoutState extends State<EcjtuSearchLayout> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.visible &&
         !widget.visible &&
-        EcjtuIosSearchNavigation.supported) {
+        EcjtuIosSearchNavigation.supported)
       _closing = true;
-    }
     if (widget.visible) _closing = false;
   }
 
@@ -495,7 +491,7 @@ class _EcjtuSearchLayoutState extends State<EcjtuSearchLayout> {
                   onSubmitted: onSubmitted,
                 )
               : field;
-          if (inline) {
+          if (inline)
             return Row(
               children: [
                 SizedBox(
@@ -517,7 +513,6 @@ class _EcjtuSearchLayoutState extends State<EcjtuSearchLayout> {
                 ),
               ],
             );
-          }
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [

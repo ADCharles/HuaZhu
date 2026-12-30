@@ -1092,13 +1092,12 @@ class _CurriculumRowLines extends CustomPainter {
       x += widths[i];
       canvas.drawLine(Offset(x, 0), Offset(x, size.height), paint);
     }
-    if (!last) {
+    if (!last)
       canvas.drawLine(
         Offset(0, size.height - 0.5),
         Offset(size.width, size.height - 0.5),
         paint,
       );
-    }
   }
 
   @override

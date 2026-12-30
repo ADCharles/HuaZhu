@@ -19,6 +19,7 @@
 
 ## 本地组件
 
+- [HuaZhuBackdrop](packages/huazhu_backdrop) 的玻璃控件改编自 [Kyant0/AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)，遵循 [Apache License 2.0](packages/huazhu_backdrop/LICENSE)。
 - [liquid_glass_widgets 1.30.0](packages/liquid_glass_widgets/SOURCES.md) 包含 Liquidum 动画和 AndroidLiquidGlass 着色器的改编，详见[版权与许可](packages/liquid_glass_widgets/NOTICES)。
 - [TDesign Flutter 0.2.7](packages/tdesign_flutter/SOURCES.md) 包含腾讯 TDesign 组件、TDesign Icons 和 TCloudNumberVF 字体，详见[版权与许可](packages/tdesign_flutter/NOTICES)。
 

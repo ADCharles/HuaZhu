@@ -923,9 +923,8 @@ class _EcjtuSelectBoxState<T> extends State<EcjtuSelectBox<T>>
         if (!mounted ||
             index == null ||
             index < 0 ||
-            index >= widget.items.length) {
+            index >= widget.items.length)
           return;
-        }
         final selected = widget.items[index];
         setState(() => _value = selected);
         widget.onChanged(selected);

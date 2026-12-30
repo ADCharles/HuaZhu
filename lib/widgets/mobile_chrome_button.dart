@@ -659,6 +659,7 @@ class _ChromePressState extends State<_ChromePress> {
         Icon(icon: CupertinoIcons.equal) => ('line.2.horizontal', '打开侧栏'),
         Icon(icon: CupertinoIcons.ellipsis) => ('ellipsis', '更多'),
         Icon(icon: CupertinoIcons.search) => ('magnifyingglass', '搜索'),
+        Icon(icon: CupertinoIcons.arrow_down_to_line) => ('arrow.down.to.line', '下载'),
         Icon(icon: CupertinoIcons.check_mark) => ('checkmark', '完成'),
         Icon(icon: CupertinoIcons.arrow_down) => ('arrow.down', '回到最新消息'),
         Icon(icon: CupertinoIcons.person_crop_circle) => ('person.crop.circle', '个人名片'),

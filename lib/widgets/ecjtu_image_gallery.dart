@@ -1,7 +1,7 @@
 import 'package:huazhu/widgets/ecjtu_feedback.dart';
 import 'mobile_sheet.dart';
 import 'package:extended_image/extended_image.dart' as ext;
-import 'package:flutter/cupertino.dart' show CupertinoButton;
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:crypto/crypto.dart';
 import 'dart:io';
 import 'dart:async';
@@ -9,6 +9,7 @@ import 'ecjtu_image_cache.dart';
 import 'ecjtu_text_context_menu.dart';
 import 'package:window_manager/window_manager.dart';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
@@ -147,7 +148,7 @@ Future<void> showEcjtuImageMenu(
       case _ImageAction.save:
         final saved = await _saveImageBytes(
           bytes!,
-          '图片.${_imageExtension(bytes)}',
+          '图片.' + _imageExtension(bytes),
         );
         if (saved && context.mounted) showEcjtuFeedback(context, '图片已保存');
       case _ImageAction.open:
@@ -309,9 +310,8 @@ class _EcjtuImageGalleryState extends State<EcjtuImageGallery> {
       _zoomed = false;
     });
     _downloads.removeWhere((key, _) => (key - index).abs() > 1);
-    if (_mobile && _pages.hasClients && _pages.page?.round() != index) {
+    if (_mobile && _pages.hasClients && _pages.page?.round() != index)
       _pages.jumpToPage(index);
-    }
   }
 
   void _zoom(double multiplier) {
@@ -352,12 +352,11 @@ class _EcjtuImageGalleryState extends State<EcjtuImageGallery> {
       }
       if (mounted && !external) showEcjtuFeedback(context, '图片已保存');
     } catch (error) {
-      if (mounted) {
+      if (mounted)
         showEcjtuFeedback(
           context,
           error.toString().replaceFirst('Bad state: ', ''),
         );
-      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -392,13 +391,47 @@ class _EcjtuImageGalleryState extends State<EcjtuImageGallery> {
   Future<void> _saveMenu() async {
     final save = await showMobileSheet<bool>(
       context: context,
-      heightFactor: .16,
-      builder: (context) => Center(
-        child: CupertinoButton(
-          onPressed: () => Navigator.pop(context, true),
-          child: const Text('保存图片'),
-        ),
-      ),
+      heightFactor: ((138 * MediaQuery.textScalerOf(context).scale(16) / 16 +
+                  MediaQuery.viewPaddingOf(context).bottom) /
+              MediaQuery.sizeOf(context).height)
+          .clamp(.16, .95),
+      builder: (context) {
+        final theme = Theme.of(context);
+        final dark = theme.brightness == Brightness.dark;
+        Widget action(String text, bool save) => Material(
+          color: dark ? const Color(0xff2c2c2e) : Colors.white,
+          borderRadius: BorderRadius.circular(15),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => Navigator.pop(context, save),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  if (save) ...[
+                    const Icon(CupertinoIcons.arrow_down_to_line, size: 20),
+                    const SizedBox(width: 10),
+                  ],
+                  Text(text, style: theme.textTheme.bodyLarge?.copyWith(
+                    fontSize: 16, height: 1.25, fontWeight: FontWeight.w600,
+                  )),
+                ],
+              ),
+            ),
+          ),
+        );
+        return Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(horizontal: 18),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              action('保存图片', true),
+              const SizedBox(height: 10),
+              action('取消', false),
+            ]),
+          ),
+        );
+      },
     );
     if (save == true && mounted) await _save();
   }
@@ -407,7 +440,7 @@ class _EcjtuImageGalleryState extends State<EcjtuImageGallery> {
     future: _read(index),
     initialData: widget.images[index].bytes,
     builder: (context, snapshot) {
-      if (snapshot.hasError) {
+      if (snapshot.hasError)
         return Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -421,10 +454,8 @@ class _EcjtuImageGalleryState extends State<EcjtuImageGallery> {
             ],
           ),
         );
-      }
-      if (!snapshot.hasData) {
+      if (!snapshot.hasData)
         return const Center(child: CircularProgressIndicator());
-      }
       if (_mobile) {
         final photo = _MobilePhoto(
           key: ValueKey(index),
@@ -586,20 +617,18 @@ class _EcjtuImageGalleryState extends State<EcjtuImageGallery> {
                                           event.localPosition.dx >
                                           box.maxWidth - 150;
                                       if (left != _nearLeft ||
-                                          right != _nearRight) {
+                                          right != _nearRight)
                                         setState(() {
                                           _nearLeft = left;
                                           _nearRight = right;
                                         });
-                                      }
                                     },
                               onExit: (_) {
-                                if (_nearLeft || _nearRight) {
+                                if (_nearLeft || _nearRight)
                                   setState(() {
                                     _nearLeft = false;
                                     _nearRight = false;
                                   });
-                                }
                               },
                               child: Stack(
                                 fit: StackFit.expand,
@@ -745,9 +774,8 @@ class _MobilePhotoState extends State<_MobilePhoto>
         behavior: HitTestBehavior.opaque,
         onTapUp: (details) {
           final rect = _gesture.currentState?.gestureDetails?.destinationRect;
-          if (rect == null || !rect.contains(details.localPosition)) {
+          if (rect == null || !rect.contains(details.localPosition))
             widget.close();
-          }
         },
         onLongPress: widget.save,
         child: ext.ExtendedImage.memory(

@@ -4,6 +4,7 @@ import '../../platform/ios_platform.dart';
 import '../../widgets/mobile_glass_search.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as liquid;
 import 'composer_popover.dart';
+import 'service_preset.dart';
 import 'dart:math' as math;
 import 'package:flutter/cupertino.dart'
     show CupertinoButton, CupertinoIcons;
@@ -17,12 +18,14 @@ import 'package:flutter/services.dart';
 import '../../widgets/ecjtu_chat.dart';
 import '../../widgets/ecjtu_dialog.dart';
 import 'chat_attachment_tray.dart';
-import '../../widgets/ecjtu_text_context_menu.dart';
-import 'chat_models.dart';
+import 'chat_clipboard.dart';
 import 'chat_attachment_thumbnail_cache.dart';
 import 'chat_context_indicator.dart';
+import 'chat_permissions_popover.dart';
 import 'chat_controller.dart';
+import 'chat_mode_control.dart';
 import 'chat_ui_widgets.dart';
+import 'provider_models.dart';
 
 class AiChatComposerPanel extends StatelessWidget {
   const AiChatComposerPanel({
@@ -31,29 +34,50 @@ class AiChatComposerPanel extends StatelessWidget {
     required this.input,
     required this.short,
     required this.onSend,
+    this.onQueue,
+    required this.permissionsMenu,
     required this.onContext,
     required this.focusNode,
     this.thumbnails,
+    this.onPasteImage,
+    this.onContentInserted,
   });
 
   final AiChatController controller;
   final TextEditingController input;
   final bool short;
   final VoidCallback onSend;
+  final VoidCallback? onQueue;
+  final MenuController permissionsMenu;
   final VoidCallback onContext;
   final FocusNode focusNode;
   final AiChatAttachmentThumbnailCache? thumbnails;
+  final Future<bool> Function()? onPasteImage;
+  final ValueChanged<KeyboardInsertedContent>? onContentInserted;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final config = controller.configuration;
     final idle = !controller.busy && !controller.loading && !controller.saving;
     final canAttach =
         !controller.loading &&
         !controller.saving &&
         !controller.importingAttachments;
-    final canSubmit = canAttach && !controller.busy;
-    return AiChatSurface(
+    final canClarify =
+        controller.privacyRequest != null &&
+        !controller.loading &&
+        !controller.saving;
+    final canSubmit =
+        (!controller.loading &&
+            !controller.saving &&
+            !controller.importingAttachments) ||
+        canClarify;
+    return AiChatImagePasteScope(
+      onPasteImage: canAttach
+          ? (onPasteImage ?? () async => false)
+          : () async => false,
+      child: AiChatSurface(
         key: const ValueKey('ai-composer-panel'),
         composer: true,
         padding: const EdgeInsets.fromLTRB(11, 6, 11, 8),
@@ -62,6 +86,22 @@ class AiChatComposerPanel extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (controller.supportsAgentMode &&
+                controller.mode == AiChatMode.agent)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: AiChatModeControl(
+                  mode: controller.mode,
+                  workspace: controller.workspace,
+                  workspaces: controller.workspaces,
+                  globalFiles: controller.globalFiles,
+                  showMode: false,
+                  enabled: idle,
+                  onMode: controller.setMode,
+                  onWorkspace: (path, global) =>
+                      controller.setWorkspace(path, global: global),
+                ),
+              ),
             AiChatAttachmentTray(
               attachments: controller.stagedAttachments,
               onRemove: canAttach ? controller.removeStagedAttachment : null,
@@ -81,7 +121,14 @@ class AiChatComposerPanel extends StatelessWidget {
               followCaret: true,
               controller: input,
               focusNode: focusNode,
-              contextMenuBuilder: buildEcjtuPlatformTextContextMenu,
+              contextMenuBuilder: (context, editable) =>
+                  aiImagePasteContextMenu(
+                    context,
+                    editable,
+                    onPasteImage: canAttach
+                        ? (onPasteImage ?? () async => false)
+                        : () async => false,
+                  ),
               contentInsertionConfiguration: ContentInsertionConfiguration(
                 allowedMimeTypes: const [
                   'image/png',
@@ -90,6 +137,7 @@ class AiChatComposerPanel extends StatelessWidget {
                   'image/webp',
                 ],
                 onContentInserted:
+                    onContentInserted ??
                     (content) {
                       final bytes = content.data;
                       if (canAttach && bytes != null && bytes.isNotEmpty) {
@@ -124,6 +172,9 @@ class AiChatComposerPanel extends StatelessWidget {
               sendAction: const SizedBox.shrink(),
               footer: LayoutBuilder(
                 builder: (context, constraints) {
+                  final compact =
+                      constraints.maxWidth < 560 ||
+                      MediaQuery.textScalerOf(context).scale(1) > 1.3;
                   return AiChatComposerToolbar(
                     attachment: AiChatAttachmentButton(
                       working: controller.importingAttachments,
@@ -133,12 +184,65 @@ class AiChatComposerPanel extends StatelessWidget {
                             )
                           : null,
                     ),
+                    permissions: controller.mode == AiChatMode.agent
+                        ? AiChatPermissionsPopover(
+                            key: const ValueKey('ai-permissions'),
+                            mode: controller.permissionMode,
+                            compact: compact,
+                            menuController: permissionsMenu,
+                            enabled: !controller.loading,
+                            onSelect: controller.setPermissionMode,
+                          )
+                        : null,
                     contextIndicator: AiChatContextIndicator(
                       key: const ValueKey('ai-context'),
                       used: controller.estimatedContextTokens,
-                      limit: controller.contextTokenLimit,
+                      usage: controller.usageSummary,
+                      limit: config.contextTokenLimit,
                       onConfigure: onContext,
                     ),
+                    contextHasMetrics:
+                        controller.usageSummary.tokensPerSecond != null ||
+                        controller.usageSummary.cacheHitRate != null,
+                    taskActions: [
+                      if (controller.busy && !canClarify)
+                        AiChatCompactAction(
+                          key: const ValueKey('ai-steer'),
+                          tooltip: '补充当前任务',
+                          label: '引导',
+                          showTooltip: false,
+                          onPressed: () async {
+                            final text = input.text;
+                            if (await controller.steer(text) &&
+                                input.text == text)
+                              input.clear();
+                          },
+                        ),
+                      if (controller.busy && !canClarify)
+                        AiChatCompactAction(
+                          key: const ValueKey('ai-enqueue'),
+                          tooltip: '排队发送',
+                          label: '排队',
+                          showTooltip: false,
+                          icon: Icons.send_outlined,
+                          onPressed:
+                              onQueue ??
+                              () async {
+                                final text = input.text;
+                                if (await controller.queue(text) &&
+                                    input.text == text) {
+                                  input.clear();
+                                }
+                              },
+                        ),
+                      if (canClarify)
+                        AiChatCompactAction(
+                          key: const ValueKey('ai-send-clarification'),
+                          tooltip: '发送补充说明',
+                          icon: Icons.send_outlined,
+                          onPressed: onSend,
+                        ),
+                    ],
                     model: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
@@ -146,24 +250,56 @@ class AiChatComposerPanel extends StatelessWidget {
                           fit: EcjtuMetrics.phoneLayout(context) ? FlexFit.loose : FlexFit.tight,
                           child: AiChatModelPopover(
                             key: const ValueKey('ai-model-picker'),
-                            model: controller.model,
-                            effort: controller.reasoningEffort,
-                            models: AiChatController.configuredModels,
+                            model: config.model,
+                            effort: config.reasoningEffort,
+                            supportedEfforts: config.supportedReasoningEfforts,
+                            models: controller.configuredModels,
+                            addresses: {
+                              for (final s in controller.services)
+                                s.id: s.configuration.baseUrl,
+                            },
+                            services: [
+                              for (final s in controller.services)
+                                (id: s.id, name: s.name),
+                            ],
+                            serviceId: config.serviceId,
+                            onSelectService: controller.selectService,
+                            loadChoices: controller.loadModelChoices,
+                            onSelectChoice: controller.selectServiceModel,
                             enabled: idle,
                             onSelectModel: controller.changeModel,
-                            onSelectEffort: controller.changeEffort,
+                            onSelectEffort: (effort) =>
+                                controller.saveConfiguration(
+                                  controller.configuration.copyWith(
+                                    reasoningEffort: effort,
+                                  ),
+                                ),
                           ),
                         ),
                         const SizedBox(width: 4),
                         AiChatModelPopover(
                           key: const ValueKey('ai-effort-picker'),
                           effortOnly: true,
-                          model: controller.model,
-                          effort: controller.reasoningEffort,
-                          models: AiChatController.configuredModels,
+                          model: config.model,
+                          effort: config.reasoningEffort,
+                          supportedEfforts: config.supportedReasoningEfforts,
+                          models: controller.configuredModels,
+                          services: [
+                            for (final s in controller.services)
+                              (id: s.id, name: s.name),
+                          ],
+                          serviceId: config.serviceId,
+                          onSelectService: controller.selectService,
+                          loadChoices: controller.loadModelChoices,
+                          onSelectChoice: controller.selectServiceModel,
                           enabled: idle,
                           onSelectModel: controller.changeModel,
-                          onSelectEffort: controller.changeEffort,
+                          onSelectEffort: (effort) =>
+                              controller.saveConfiguration(
+                                controller.configuration.copyWith(
+                                  reasoningEffort: effort,
+                                ),
+                              ),
                         ),
                       ],
                     ),
@@ -181,6 +317,7 @@ class AiChatComposerPanel extends StatelessWidget {
             ),
           ],
         ),
+      ),
     );
   }
 }
@@ -195,9 +332,23 @@ class AiChatModelPopover extends StatefulWidget {
     required this.onSelectEffort,
     this.enabled = true,
     this.supportedEfforts = AiReasoningEffort.values,
+    this.services = const [],
+    this.addresses = const {},
+    this.serviceId = '',
+    this.onSelectService,
+    this.loadChoices,
+    this.onSelectChoice,
     this.effortOnly = false,
     this.combinedMenu = false,
   }) : assert(!effortOnly || !combinedMenu);
+  final Map<String, String> addresses;
+  final List<({String id, String name})> services;
+  final String serviceId;
+  final Future<void> Function(String)? onSelectService;
+  final Future<List<({String serviceId, String serviceName, String model})>>
+  Function()?
+  loadChoices;
+  final Future<void> Function(String, String)? onSelectChoice;
   final String model;
   final AiReasoningEffort effort;
   final List<AiReasoningEffort> supportedEfforts;
@@ -212,7 +363,7 @@ class AiChatModelPopover extends StatefulWidget {
   State<AiChatModelPopover> createState() => _AiChatModelPopoverState();
 }
 
-enum _ModelMenuView { root, models, effort }
+enum _ModelMenuView { root, models, effort, services }
 
 class _AiChatModelPopoverState extends State<AiChatModelPopover> {
   final _portal = MenuController();
@@ -226,23 +377,39 @@ class _AiChatModelPopoverState extends State<AiChatModelPopover> {
   FocusNode? _previousFocus;
   var _view = _ModelMenuView.root;
   int _highlight = 0;
+  int _choiceGeneration = 0;
   bool _working = false;
   String? _error;
   List<GlobalKey> _rowKeys = [];
+  List<({String serviceId, String serviceName, String model})> _choices = [];
 
   List<String> get _models => {
+    if (_choices.isNotEmpty) ..._choices.map((choice) => choice.model),
     ...widget.models.where((model) => model.trim().isNotEmpty),
     if (widget.model.isNotEmpty) widget.model,
   }.toList();
   bool get _enabled => widget.enabled && !_working;
   int get _selectedModelIndex {
-    final index = _models.indexOf(widget.model);
+    final index = _choices.isEmpty
+        ? _models.indexOf(widget.model)
+        : _choices.indexWhere(
+            (choice) =>
+                choice.serviceId == widget.serviceId &&
+                choice.model == widget.model,
+          );
     return index < 0 ? 0 : index;
   }
 
   int get _rootCount => 2;
+  String get _serviceName =>
+      widget.services
+          .where((s) => s.id == widget.serviceId)
+          .firstOrNull
+          ?.name ??
+      '选择服务';
 
   void _close() {
+    _choiceGeneration++;
     if (_glass.isOpen) _glass.close();
     if (_portal.isOpen) _portal.close();
   }
@@ -261,6 +428,7 @@ class _AiChatModelPopoverState extends State<AiChatModelPopover> {
       return;
     }
     _previousFocus = FocusManager.instance.primaryFocus;
+    final generation = ++_choiceGeneration;
     setState(() {
       _view = widget.combinedMenu
           ? _ModelMenuView.root
@@ -287,6 +455,31 @@ class _AiChatModelPopoverState extends State<AiChatModelPopover> {
       openComposerMenu(anchor, _portal, _menuWidth(anchor) + 12);
     } else {
       _portal.open();
+    }
+    if (!widget.effortOnly && widget.loadChoices != null) {
+      widget.loadChoices!()
+          .then((choices) {
+            if (!mounted || !_showing || generation != _choiceGeneration)
+              return;
+            setState(() {
+              _choices = choices;
+              final selected = choices.indexWhere(
+                (choice) =>
+                    choice.serviceId == widget.serviceId &&
+                    choice.model == widget.model,
+              );
+              if (_view == _ModelMenuView.models) {
+                _highlight = selected < 0 ? 0 : selected;
+              }
+            });
+            WidgetsBinding.instance.addPostFrameCallback(
+              (_) => _revealHighlight(),
+            );
+          })
+          .catchError((Object _) {
+            if (mounted && _showing && generation == _choiceGeneration)
+              setState(() => _error = '模型列表暂时无法读取');
+          });
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _portal.isOpen) _focus.requestFocus();
@@ -329,7 +522,9 @@ class _AiChatModelPopoverState extends State<AiChatModelPopover> {
       _show(
         index == 0
             ? _ModelMenuView.models
-          : _ModelMenuView.effort,
+            : index == 1
+            ? _ModelMenuView.effort
+            : _ModelMenuView.services,
       );
       return;
     }
@@ -339,13 +534,23 @@ class _AiChatModelPopoverState extends State<AiChatModelPopover> {
     });
     try {
       if (_view == _ModelMenuView.models) {
+        if (_choices.isNotEmpty && widget.onSelectChoice != null) {
+          final choice = _choices[index];
+          await widget.onSelectChoice!(choice.serviceId, choice.model);
+        } else {
           final model = _models[index];
           if (model != widget.model) await widget.onSelectModel(model);
+        }
+      } else if (_view == _ModelMenuView.services) {
+        final id = widget.services[index].id;
+        if (id != widget.serviceId) await widget.onSelectService!(id);
       } else {
         final effort = widget.supportedEfforts[index];
         if (effort != widget.effort) await widget.onSelectEffort(effort);
       }
       if (mounted) _close();
+    } on AiProviderException catch (error) {
+      if (mounted) setState(() => _error = error.message);
     } catch (_) {
       if (mounted) setState(() => _error = '选择未保存，请重试');
     } finally {
@@ -379,8 +584,10 @@ class _AiChatModelPopoverState extends State<AiChatModelPopover> {
         : 0;
     final count = _view == _ModelMenuView.root
         ? _rootCount
+        : _view == _ModelMenuView.services
+        ? widget.services.length
         : _view == _ModelMenuView.models
-        ? _models.length
+        ? (_choices.isEmpty ? _models.length : _choices.length)
         : widget.supportedEfforts.length;
     if (delta == 0 || count == 0) return KeyEventResult.ignored;
     setState(() => _highlight = (_highlight + delta) % count);
@@ -391,18 +598,30 @@ class _AiChatModelPopoverState extends State<AiChatModelPopover> {
   Widget _mobileModels(BuildContext context, Widget trigger, int selected) {
     final colors = EcjtuGlass.of(context);
     final media = MediaQuery.of(context);
-    final entries = _models;
+    final entries = _choices.isNotEmpty
+        ? _choices
+        : [
+            for (final name in _models)
+              (
+                serviceId: widget.serviceId,
+                serviceName: widget.services.isEmpty ? '' : _serviceName,
+                model: name,
+              ),
+          ];
     if (IosPlatform.usesSystemGlass) {
       return IosListPopover(
         label: '选择模型',
-        items: entries,
-        selected: entries.indexOf(widget.model),
-        search: entries.length > 8 ? '搜索模型' : null,
+        items: [for (final entry in entries) entry.model],
+        subtitles: [for (final entry in entries) entry.serviceName],
+        selected: entries.indexWhere((entry) =>
+            entry.serviceId == widget.serviceId && entry.model == widget.model),
+        search: entries.length > 8 ? '搜索模型或服务' : null,
         enabled: _enabled,
-        details: [?_error],
+        details: [if (_error != null) _error!],
         onOpen: _open,
         onClose: () {
           _iosPresented = false;
+          _choiceGeneration++;
         },
         onSelected: (index) => _chooseNative(_ModelMenuView.models, index),
         child: trigger,
@@ -412,11 +631,13 @@ class _AiChatModelPopoverState extends State<AiChatModelPopover> {
     final needle = _query.trim().toLowerCase();
     final matches = [
       for (var i = 0; i < entries.length; i++)
-        if (needle.isEmpty || entries[i].toLowerCase().contains(needle))
+        if (needle.isEmpty ||
+            entries[i].model.toLowerCase().contains(needle) ||
+            entries[i].serviceName.toLowerCase().contains(needle))
           i,
     ];
     final row =
-        46.0 *
+        (entries.any((e) => e.serviceName.isNotEmpty) ? 60.0 : 46.0) *
         math.max(1.0, media.textScaler.scale(15) / 15);
     final extra = (searchable ? 54.0 : 0.0) + (_error == null ? 0 : 40);
     final room = math.max(
@@ -438,6 +659,7 @@ class _AiChatModelPopoverState extends State<AiChatModelPopover> {
       width: math.min(280, media.size.width * .74),
       height: height,
       trigger: (_, _) => trigger,
+      onClose: () => _choiceGeneration++,
       content: (_, close) => Padding(
         key: const ValueKey('ai-model-popover'),
         padding: const EdgeInsets.all(8),
@@ -447,7 +669,7 @@ class _AiChatModelPopoverState extends State<AiChatModelPopover> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(4, 2, 4, 8),
                 child: MobileGlassSearch(
-                  placeholder: '搜索模型',
+                  placeholder: '搜索模型或服务',
                   onChanged: (value) => setState(() => _query = value),
                 ),
               ),
@@ -485,10 +707,17 @@ class _AiChatModelPopoverState extends State<AiChatModelPopover> {
                                 : () => _choose(index),
                             child: Row(
                               children: [
+                                if (entry.serviceName.isEmpty)
                                   Icon(
                                     CupertinoIcons.cube,
                                     size: 19,
                                     color: colors.text,
+                                  )
+                                else
+                                  ServiceMark(
+                                    entry.serviceName,
+                                    widget.addresses[entry.serviceId] ?? '',
+                                    size: 22,
                                   ),
                                 const SizedBox(width: 13),
                                 Expanded(
@@ -498,7 +727,7 @@ class _AiChatModelPopoverState extends State<AiChatModelPopover> {
                                         CrossAxisAlignment.start,
                                     children: [
                                       Text(
-                                        entry,
+                                        entry.model,
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: TextStyle(
@@ -508,6 +737,19 @@ class _AiChatModelPopoverState extends State<AiChatModelPopover> {
                                           height: 1.22,
                                         ),
                                       ),
+                                      if (entry.serviceName.isNotEmpty) ...[
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          entry.serviceName,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: colors.muted,
+                                            fontSize: 13,
+                                            height: 1.2,
+                                          ),
+                                        ),
+                                      ],
                                     ],
                                   ),
                                 ),
@@ -557,14 +799,26 @@ class _AiChatModelPopoverState extends State<AiChatModelPopover> {
     );
     final colors = Theme.of(context).colorScheme;
     final values = _view == _ModelMenuView.models
-        ? _models
+        ? (_choices.isEmpty
+              ? _models
+              : _choices.map((choice) => choice.model).toList())
+        : _view == _ModelMenuView.services
+        ? widget.services.map((s) => s.name).toList()
         : [for (final effort in widget.supportedEfforts) effort.label];
     final count = _view == _ModelMenuView.root ? _rootCount : values.length;
     if ((!phone || widget.effortOnly) && _rowKeys.length != count) {
       _rowKeys = List.generate(count, (_) => GlobalKey());
     }
     final selected = _view == _ModelMenuView.models
-        ? _models.indexOf(widget.model)
+        ? (_choices.isEmpty
+              ? _models.indexOf(widget.model)
+              : _choices.indexWhere(
+                  (choice) =>
+                      choice.serviceId == widget.serviceId &&
+                      choice.model == widget.model,
+                ))
+        : _view == _ModelMenuView.services
+        ? widget.services.indexWhere((s) => s.id == widget.serviceId)
         : widget.supportedEfforts.indexOf(widget.effort);
     final trigger = SizedBox(
       key: _anchor,
@@ -712,6 +966,8 @@ class _AiChatModelPopoverState extends State<AiChatModelPopover> {
                               child: Text(
                                 _view == _ModelMenuView.models
                                     ? '模型'
+                                    : _view == _ModelMenuView.services
+                                    ? '服务'
                                     : '思考强度',
                                 style: phone
                                     ? Theme.of(context).textTheme.titleMedium
@@ -731,6 +987,18 @@ class _AiChatModelPopoverState extends State<AiChatModelPopover> {
                       if (_view != _ModelMenuView.root)
                         const SizedBox(height: 4),
                       for (var index = 0; index < count; index++) ...[
+                        if (_view == _ModelMenuView.models &&
+                            _choices.isNotEmpty &&
+                            (index == 0 ||
+                                _choices[index - 1].serviceId !=
+                                    _choices[index].serviceId))
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(8, 10, 8, 4),
+                            child: Text(
+                              _choices[index].serviceName,
+                              style: Theme.of(context).textTheme.labelSmall,
+                            ),
+                          ),
                         if (phone && _view != _ModelMenuView.root)
                           ListTile(
                             key: _rowKeys[index],
@@ -778,12 +1046,16 @@ class _AiChatModelPopoverState extends State<AiChatModelPopover> {
                               icon: _view == _ModelMenuView.root
                                   ? index == 0
                                         ? Icons.auto_awesome_outlined
-                          : Icons.psychology_outlined
+                                        : index == 1
+                                        ? Icons.psychology_outlined
+                                        : Icons.dns_outlined
                                   : null,
                               label: _view == _ModelMenuView.root
                                   ? index == 0
                                         ? '模型'
-                          : '思考强度'
+                                        : index == 1
+                                        ? '思考强度'
+                                        : '服务'
                                   : values[index],
                               suffix: _view == _ModelMenuView.root
                                   ? Padding(
@@ -791,7 +1063,9 @@ class _AiChatModelPopoverState extends State<AiChatModelPopover> {
                                       child: Text(
                                         index == 0
                                             ? widget.model
-                                      : widget.effort.label,
+                                            : index == 1
+                                            ? widget.effort.label
+                                            : _serviceName,
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: Theme.of(

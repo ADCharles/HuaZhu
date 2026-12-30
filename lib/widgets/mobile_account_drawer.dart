@@ -3,6 +3,7 @@ import '../app/remote_features.dart';
 import 'ios_glass.dart';
 import '../platform/ios_platform.dart';
 import 'dart:async';
+import 'package:liquid_glass_widgets/kyant_backdrop.dart' show BackdropSampling;
 import 'mobile_glass_search.dart';
 import 'ecjtu_search_reveal.dart' show EcjtuSearchSymbol;
 import 'package:liquid_glass_widgets/kyant_backdrop.dart' show NativeBackdrop, NativeBackdropStack, LocalBackdropScope;
@@ -1304,24 +1305,55 @@ class _CatalogItem {
 
 class _CatalogSheetState extends State<_CatalogSheet> {
   final _query = ValueNotifier('');
+  final _headerOverContent = ValueNotifier(false);
+  Widget? _catalogBody;
   // Successive directory snapshots share unchanged PersonalLink instances.
   final _items = Expando<_CatalogItem>();
 
   _CatalogItem _item(PersonalLink link) => _items[link] ??= _CatalogItem(link);
 
+  StreamSubscription<List<PersonalLink>>? _subscription;
+  List<PersonalLink>? _latest;
+  bool _settled = false;
+  bool _done = false;
+
+  void _catalogChanged(List<PersonalLink>? links) {
+    if (!mounted) return;
+    if (links == null) {
+      _done = true;
+    } else {
+      _latest = links;
+    }
+    _catalogBody = null;
+    if (_settled) setState(() {});
+  }
+
   @override
   void initState() {
     super.initState();
+    _subscription = widget.catalog?.listen(
+      _catalogChanged,
+      onError: (Object _) => _catalogChanged(null),
+      onDone: () => _catalogChanged(null),
+    );
     RemoteFeatures.current.addListener(_accessChanged);
   }
 
   void _accessChanged() {
-    if (mounted) setState(() {});
+    if (mounted) setState(() => _catalogBody = null);
+  }
+
+  @override
+  void didUpdateWidget(_CatalogSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _catalogBody = null;
   }
 
   @override
   void dispose() {
     RemoteFeatures.current.removeListener(_accessChanged);
+    _subscription?.cancel();
+    _headerOverContent.dispose();
     _query.dispose();
     super.dispose();
   }
@@ -1394,9 +1426,13 @@ class _CatalogSheetState extends State<_CatalogSheet> {
 
   @override
   Widget build(BuildContext context) {
+    _settled = !BackdropSampling.pausedOf(context);
+    final loading = widget.catalog != null && !_done;
+    final catalog = _latest;
     final primary = widget.primary;
     return MobileSheetViewport(
       glassHeader: true,
+      headerOverContent: _headerOverContent,
       header: Padding(
         padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
         child: SizedBox(
@@ -1421,18 +1457,21 @@ class _CatalogSheetState extends State<_CatalogSheet> {
       search: MobileGlassSearch(
         inScene: true,
         key: const ValueKey('catalog-search'),
-        autofocus: !widget.adding,
+        autofocus: _settled && !widget.adding,
         placeholder: '搜索应用和服务',
         onChanged: (value) => _query.value = value.trim().toLowerCase(),
       ),
-      content: FutureBuilder<void>(
-        future: widget.history,
-        builder: (_, _) => StreamBuilder<List<PersonalLink>>(
-          stream: widget.catalog,
-          builder: (_, snapshot) {
-            final loading = widget.catalog != null &&
-                snapshot.connectionState != ConnectionState.done;
-            late final links = _merge(snapshot.data);
+      content: _catalogBody ??= NotificationListener<ScrollNotification>(
+        onNotification: (event) {
+          if (event.depth == 0 && event.metrics.axis == Axis.vertical) {
+            _headerOverContent.value = event.metrics.extentBefore > 0;
+          }
+          return false;
+        },
+        child: FutureBuilder<void>(
+          future: widget.history,
+          builder: (_, _) {
+            late final links = _merge(catalog);
             late final all = _sections(links, includeRecent: false);
             late final idle = !widget.adding && widget.recent?.enabled == true
                 ? _sections(links, includeRecent: true)
@@ -1477,7 +1516,7 @@ class _CatalogSheetState extends State<_CatalogSheet> {
       ],
     );
     return ListView.builder(
-      key: ValueKey((widget.adding, query)),
+      key: ValueKey(widget.adding),
       padding: const EdgeInsets.fromLTRB(20, MobileSheetViewport.inset - 12, 20, 94),
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       itemCount: count == 0 ? 1 : count,

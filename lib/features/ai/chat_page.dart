@@ -1,5 +1,8 @@
+import '../../app/remote_features.dart';
+import '../../widgets/feature_unavailable.dart';
 import '../../widgets/ios_glass.dart';
 import '../../platform/ios_platform.dart';
+import 'package:huazhu/widgets/ecjtu_feedback.dart';
 import 'package:liquid_glass_widgets/kyant_backdrop.dart' show LocalBackdropScope, NativeBackdropStack;
 import '../../theme/source_han_fonts.dart';
 import '../../widgets/mobile_sheet.dart';
@@ -7,6 +10,7 @@ import '../../widgets/ecjtu_back_gesture.dart';
 import '../../widgets/ecjtu_swipe_back.dart';
 import '../../widgets/ecjtu_text_field.dart';
 import 'package:huazhu/widgets/ecjtu_text_context_menu.dart';
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart' show CupertinoButton, CupertinoIcons;
@@ -15,49 +19,76 @@ import '../../widgets/ecjtu_mobile_shell.dart' show EcjtuMobileHeader;
 import 'chat_ui_widgets.dart';
 import 'composer_popover.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../widgets/ecjtu_widgets.dart';
 import '../../theme/ecjtu_glass.dart';
 import '../../theme/ecjtu_theme.dart';
 import '../../widgets/ecjtu_back_to_top.dart';
 import '../../widgets/ecjtu_desktop_shell.dart';
+import 'ai_bridge.dart';
 import 'chat_controller.dart';
 import 'chat_conversations_dialog.dart';
 import 'chat_conversation_drawer.dart';
+import 'chat_dialog.dart';
 import 'chat_models.dart';
+import 'chat_file_link.dart';
+import 'chat_file_changes.dart';
 import 'chat_settings_dialog.dart';
 import 'chat_settings_overlay.dart';
+import 'chat_settings_local_adapter.dart';
 import 'chat_attachment_tray.dart';
 import 'chat_attachment_thumbnail_cache.dart';
+import 'chat_clipboard.dart';
+import 'provider_models.dart';
+import 'chat_activity_row.dart';
+import 'chat_activity_group.dart';
+import 'chat_privacy_confirmation.dart';
+import 'chat_action_confirmation.dart';
 import 'chat_composer_panel.dart';
+import 'chat_mode_control.dart';
 import 'chat_timeline.dart';
 import 'chat_command_overlay.dart';
 import 'chat_message_actions.dart';
 import 'chat_markdown_body.dart';
 
 export 'chat_controller.dart';
+export 'provider_models.dart';
 
 class AiChatPage extends StatefulWidget {
   const AiChatPage({
     super.key,
+    required this.bridge,
     this.onBack,
     this.backTitle = '返回工作台',
     this.controller,
+    this.onPermissionModeChanged,
+    this.onOpenLink,
     this.docked = false,
     this.draftController,
     this.onDetach,
+    this.onMergeWithBrowser,
+    this.onSeparatePane,
+    this.onPasteImage,
+    this.onContentInserted,
     this.onFirstLayoutReady,
     this.onFloat,
   });
 
+  final AiBridge bridge;
   final VoidCallback? onFloat;
   final VoidCallback? onFirstLayoutReady;
   final VoidCallback? onBack;
   final String backTitle;
   final AiChatController? controller;
+  final ValueChanged<ChatPermissionMode>? onPermissionModeChanged;
+  final Future<void> Function(Uri)? onOpenLink;
   final bool docked;
   final TextEditingController? draftController;
   final VoidCallback? onDetach;
+  final VoidCallback? onMergeWithBrowser, onSeparatePane;
+  final Future<bool> Function()? onPasteImage;
+  final ValueChanged<KeyboardInsertedContent>? onContentInserted;
 
   @override
   State<AiChatPage> createState() => AiChatPageState();
@@ -75,7 +106,10 @@ class AiChatPageState extends State<AiChatPage> with WidgetsBindingObserver {
   String? _lastSession;
   AiChatSettingsSection? _settingsSection;
   bool _conversationsOpen = false;
+  final _permissionsMenu = MenuController();
+  final _activityExpansions = <String, AiChatActivityExpansion>{};
   final _messages = AiChatMessageCache();
+  final _downloads = <Uri>{};
   late AiChatAttachmentThumbnailCache _thumbnails;
   bool _initialLayoutReported = false;
   bool _composerReady = !EcjtuTextField.usesUIKit;
@@ -125,6 +159,7 @@ class AiChatPageState extends State<AiChatPage> with WidgetsBindingObserver {
   bool? _timelineRunning;
   Object? _timelineKey;
   Widget? _timelineBody;
+  Widget? _fileChanges;
   Object? _layoutKey;
   Widget? _chatLayout;
 
@@ -142,7 +177,7 @@ class AiChatPageState extends State<AiChatPage> with WidgetsBindingObserver {
       }
       if (firstChange == entries.length) return;
       // Keep the sliver delegate and its index map while only the pending
-      // assistant row changes.
+      // assistant row changes. A grouped reply has no standalone row.
       final previous = _timelineEntries.last;
       final next = entries.last;
       if (firstChange == entries.length - 1 &&
@@ -151,7 +186,11 @@ class AiChatPageState extends State<AiChatPage> with WidgetsBindingObserver {
           next.kind == AiChatEntryKind.assistant &&
           next.isPending &&
           next.entryId == previous.entryId &&
-          _timelineItems.last.index == firstChange) {
+          _timelineItems.last.index == firstChange &&
+          !_timelineItems.last.isGroup) {
+        if (!identical(previous.fileChanges, next.fileChanges)) {
+          _fileChanges = null;
+        }
         _messages._remove(previous);
         _timelineEntries = entries;
         return;
@@ -160,11 +199,9 @@ class AiChatPageState extends State<AiChatPage> with WidgetsBindingObserver {
     _timelineRunning = running;
     _timelineEntries = entries;
     _messages.retain(entries);
+    _fileChanges = null;
     _messageIndices = null;
-    _timelineItems = [
-      for (final (index, entry) in entries.indexed)
-        AiChatTimelineItem.message(index, entry),
-    ];
+    _timelineItems = buildAiChatTimelineItems(entries, isRunning: running);
   }
 
   void _probeInitialLayout() {
@@ -190,19 +227,32 @@ class AiChatPageState extends State<AiChatPage> with WidgetsBindingObserver {
     _input = widget.draftController ?? TextEditingController();
     _attach();
     WidgetsBinding.instance.addObserver(this);
+    final state = WidgetsBinding.instance.lifecycleState;
+    _controller.setForeground(
+      state == null || state == AppLifecycleState.resumed,
+    );
     _probeInitialLayout();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) _controller.saveDraft();
+    _controller.setForeground(state == AppLifecycleState.resumed);
   }
 
   void _attach() {
     _historyBody = null;
     _timelineDirty = true;
     _timelineRunning = null;
-    _controller = widget.controller ?? AiChatController();
+    assert(
+      widget.controller == null ||
+          identical(widget.controller!.bridge, widget.bridge),
+    );
+    _controller =
+        widget.controller ??
+        AiChatController(
+          bridge: widget.bridge,
+          onPermissionModeChanged: widget.onPermissionModeChanged,
+        );
     _controller.bindDraft(_input);
     _lastSession = _controller.activeSessionId;
     _messages.clear();
@@ -243,11 +293,13 @@ class AiChatPageState extends State<AiChatPage> with WidgetsBindingObserver {
       _controller.bindDraft(_input);
       if (owned) previous.dispose();
     }
-    if (oldWidget.controller != widget.controller) {
+    if (oldWidget.controller != widget.controller ||
+        oldWidget.bridge != widget.bridge) {
       _controller.removeListener(_chatChanged);
       _controller.unbindDraft(_input);
       _thumbnails.dispose();
       if (oldWidget.controller == null) _controller.dispose();
+      _activityExpansions.clear();
       _messages.clear();
       _attach();
     }
@@ -257,9 +309,11 @@ class AiChatPageState extends State<AiChatPage> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _controller.removeListener(_chatChanged);
-    _controller.unbindDraft(_input);
     if (widget.controller == null) _controller.dispose();
-    if (_ownsInput) _input.dispose();
+    if (_ownsInput) {
+      _controller.unbindDraft(_input);
+      _input.dispose();
+    }
     _scroll.dispose();
     _thumbnails.dispose();
     super.dispose();
@@ -310,7 +364,8 @@ class AiChatPageState extends State<AiChatPage> with WidgetsBindingObserver {
     AiChatSettingsSection section = AiChatSettingsSection.configuration,
   }) async {
     final controller = _controller;
-    if (controller.loading) return;
+    await controller.initialConfigurationLoaded;
+    if (!mounted || !identical(controller, _controller)) return;
     dismissEcjtuPopup();
     FocusScope.of(context).unfocus();
     if (widget.docked && EcjtuMetrics.phoneLayout(context) &&
@@ -319,11 +374,11 @@ class AiChatPageState extends State<AiChatPage> with WidgetsBindingObserver {
       await showMobileSheet<void>(
         context: context,
         builder: (sheet) => AiChatSettingsDialog(
-          controller: controller,
-          initialSection: section,
-          onBack: () => Navigator.of(sheet).maybePop(),
-          running: controller.busy,
-          onStop: controller.cancel,
+                port: AiChatLocalSettingsAdapter(controller),
+                initialSection: section,
+                onBack: () => Navigator.of(sheet).maybePop(),
+                running: controller.busy,
+                onStop: controller.cancel,
         ),
       );
       return;
@@ -335,7 +390,6 @@ class AiChatPageState extends State<AiChatPage> with WidgetsBindingObserver {
   }
 
   void _returnToChat() {
-    if (!mounted) return;
     dismissEcjtuPopup();
     FocusScope.of(context).unfocus();
     setState(() {
@@ -344,23 +398,111 @@ class AiChatPageState extends State<AiChatPage> with WidgetsBindingObserver {
     });
   }
 
-  Future<void> _send() async {
-    if (_controller.loading || _controller.saving) return;
+  Future<void> _send({bool enqueue = false}) async {
     final input = _input.text;
-    switch (input.trim()) {
-      case '/new':
-        if (!_controller.busy) {
-          _input.clear();
-          await _controller.newConversation();
+    final command = await _controller.executeCommand(
+      input,
+      onOpenSettings: (target) => target == AiChatCommandTarget.permissions
+          ? _permissions()
+          : _settings(
+              section: switch (target) {
+                AiChatCommandTarget.agent => AiChatSettingsSection.instructions,
+                AiChatCommandTarget.permissions =>
+                  AiChatSettingsSection.permissions,
+                _ => AiChatSettingsSection.model,
+              },
+            ),
+    );
+    if (!mounted) return;
+    if (command != null) {
+      if (command.clearInput && _input.text == input) _input.clear();
+      return;
+    }
+    if (_controller.privacyRequest != null) {
+      final accepted = await _controller.send(input);
+      if (mounted && accepted && _input.text == input) _input.clear();
+      return;
+    }
+    if (_controller.busy) {
+      final accepted = await (enqueue
+          ? _controller.queue(input)
+          : _controller.steer(input));
+      if (mounted && accepted && _input.text == input) _input.clear();
+      return;
+    }
+    final future = _controller.send(input);
+    if (_controller.busy && _input.text == input) _input.clear();
+    await future;
+  }
+
+  Future<void> _permissions() async => _permissionsMenu.open();
+
+  Future<void> _openLink(Uri uri) async {
+    if (uri.scheme == 'file') {
+      final opened = await openAiLocalDocument(uri);
+      if (!opened && mounted) {
+        final target = context;
+        if (target.mounted) {
+          showEcjtuFeedback(target, '文件无法打开，请检查文件位置');
         }
-      case '/model':
-        _input.clear();
-        await _settings();
-      case '/stop':
-        _input.clear();
-        _controller.cancel();
-      default:
-        await _controller.send(input);
+      }
+      return;
+    }
+    if (uri.scheme == 'assistant-download') {
+      if (uri.pathSegments.length != 1 ||
+          !{'workbook', 'school_calendar'}.contains(uri.host) ||
+          !_downloads.add(uri)) {
+        return;
+      }
+      try {
+        final save = _controller.bridge.downloadDocument;
+        if (save == null) throw const FormatException();
+        final path = await save(uri.host, uri.pathSegments.single);
+        if (mounted && path != null && path.isNotEmpty) {
+          showEcjtuFeedback(context, '文件已下载');
+        }
+      } catch (_) {
+        if (mounted) {
+          showEcjtuFeedback(context, '文件未能保存，请重试');
+        }
+      } finally {
+        _downloads.remove(uri);
+      }
+      return;
+    }
+    if (!{'http', 'https'}.contains(uri.scheme) ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty) {
+      return;
+    }
+    try {
+      if (widget.onOpenLink case final callback?) {
+        await callback(uri);
+      } else if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+        throw const FormatException();
+      }
+    } catch (_) {
+      if (!mounted) return;
+      await showEcjtuDialog<void>(
+        context: context,
+        builder: (context) => AiChatDialogTheme(
+          child: AiChatDialogViewport(
+            child: EcjtuDialog(
+              title: const Text('链接'),
+              content: SelectableText(
+                uri.toString(),
+                contextMenuBuilder: buildEcjtuPlatformTextContextMenu,
+              ),
+              actions: [
+                AiChatAction(
+                  label: '关闭',
+                  onPressed: () => Navigator.pop(context),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
     }
   }
 
@@ -408,7 +550,7 @@ class AiChatPageState extends State<AiChatPage> with WidgetsBindingObserver {
                           ? null
                           : AiChatSettingsDialog(
                               key: const ValueKey('ai-inline-settings-page'),
-                              controller: _controller,
+                              port: AiChatLocalSettingsAdapter(_controller),
                               initialSection: _settingsSection!,
                               onBack: _returnToChat,
                               running: _controller.busy,
@@ -443,14 +585,28 @@ class AiChatPageState extends State<AiChatPage> with WidgetsBindingObserver {
     final items = _timelineItems;
     final running = _controller.busy;
     final session = _controller.activeSessionId;
-    final showStatus = running && entries.isNotEmpty && entries.last.kind != AiChatEntryKind.assistant;
-    final count = items.length + (showStatus ? 1 : 0);
+    final privacyRequest = _controller.privacyRequest;
+    final showStatus =
+        running &&
+        privacyRequest == null &&
+        (entries.isEmpty || entries.last.kind != AiChatEntryKind.assistant) &&
+        !entries.any((entry) => entry.isPending) &&
+        !items.any((item) => item.isGroup && item.isOpen);
+    final count =
+        items.length +
+        (entries.isEmpty ? 1 : 0) +
+        (showStatus ? 1 : 0) +
+        (privacyRequest == null ? 0 : 1);
     int? indexFor(Key key) {
+      if (privacyRequest != null &&
+          key == ValueKey('$session:privacy:${privacyRequest.id}')) {
+        return count - 1;
+      }
       if (showStatus && key == ValueKey('$session:status')) return items.length;
       final indices = _messageIndices ??= <Key, int>{
         for (var index = 0; index < items.length; index++)
           ValueKey(
-            '$session:entry:${items[index].index}',
+            '$session:${items[index].isGroup ? 'activity' : 'entry'}:${items[index].index}',
           ): index,
       };
       return indices[key];
@@ -463,10 +619,13 @@ class AiChatPageState extends State<AiChatPage> with WidgetsBindingObserver {
         EcjtuMetrics.phoneLayout(context) &&
         (Theme.of(context).platform == TargetPlatform.android ||
             Theme.of(context).platform == TargetPlatform.iOS);
-    final overlayHeader = floating && _controller.memoryError == null;
+    final overlayHeader =
+        floating &&
+        _controller.memoryError == null &&
+        _controller.configurationError == null;
     const headerHeight =
         EcjtuMobileHeader.topGap + EcjtuMobileHeader.toolbarExtent;
-    final empty = entries.isEmpty;
+    final empty = entries.isEmpty && !running && privacyRequest == null;
     Widget timeline(BuildContext context) => Align(
               alignment: Alignment.topCenter,
               child: ConstrainedBox(
@@ -505,7 +664,18 @@ class AiChatPageState extends State<AiChatPage> with WidgetsBindingObserver {
                         findChildIndexCallback: indexFor,
                         itemBuilder: (context, index) {
                           final Widget content;
-                          if (index == count - 1 && showStatus) {
+                          if (index == count - 1 && privacyRequest != null) {
+                            content = AiChatPrivacyConfirmation(
+                              key: ValueKey(
+                                'ai-privacy-request-${privacyRequest.id}',
+                              ),
+                              request: privacyRequest,
+                              onConfirm: (allow) => _controller.confirmPrivacy(
+                                allow,
+                                requestId: privacyRequest.id,
+                              ),
+                            );
+                          } else if (index == count - 1 && showStatus) {
                             content = Padding(
                               padding: const EdgeInsets.symmetric(
                                 vertical: 7,
@@ -532,14 +702,42 @@ class AiChatPageState extends State<AiChatPage> with WidgetsBindingObserver {
                                 ],
                               ),
                             );
+                          } else if (entries.isEmpty) {
+                            content = Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 20),
+                              child: Text(
+                                '想先聊些什么？',
+                                style: Theme.of(context).textTheme.titleMedium,
+                              ),
+                            );
                           } else {
                             final item = items[index];
-                            content = _messageRow(item, entries, running, idle);
+                            final id = '$session:${item.index}';
+                            content = item.isGroup
+                                ? AiChatActivityGroup(
+                                    key: ValueKey('ai-activity-group-$id'),
+                                    item: item,
+                                    expansion: _activityExpansions.putIfAbsent(
+                                      id,
+                                      AiChatActivityExpansion.new,
+                                    ),
+                                    isRunning: running && item.isOpen,
+                                    onOpenLink: (uri) =>
+                                        unawaited(_openLink(uri)),
+                                  )
+                                : _messageRow(item, entries, running, idle);
                           }
-                          final activity = index < items.length &&
-                              items[index].entry.kind == AiChatEntryKind.notice;
+                          final activity =
+                              (privacyRequest != null && index == count - 1) ||
+                              (index < items.length &&
+                                  (items[index].isGroup ||
+                                      items[index].entry?.kind ==
+                                          AiChatEntryKind.notice));
                           final itemKey = index < items.length
-                              ? 'entry:${items[index].index}' : 'status';
+                              ? '${items[index].isGroup ? 'activity' : 'entry'}:${items[index].index}'
+                              : privacyRequest != null && index == count - 1
+                              ? 'privacy:${privacyRequest.id}'
+                              : 'status';
                           return Padding(
                             key: ValueKey('$session:$itemKey'),
                             padding: EdgeInsets.only(bottom: activity ? 4 : 20),
@@ -550,7 +748,7 @@ class AiChatPageState extends State<AiChatPage> with WidgetsBindingObserver {
               ),
             );
     final timelineKey = (
-      items, session, idle, widget.docked, overlayHeader, floating,
+      items, session, privacyRequest, idle, widget.docked, overlayHeader, floating,
     );
     if (_timelineKey != timelineKey) {
       _timelineKey = timelineKey;
@@ -559,11 +757,20 @@ class AiChatPageState extends State<AiChatPage> with WidgetsBindingObserver {
     final timelineView = _timelineBody!;
     final header = _header(context, sidebar, idle, title);
     final footer = _footer(context, short, idle);
+    final fileChanges = _fileChanges ??= AiChatFileChangesBar(
+      key: ValueKey('file-changes-$session'),
+      entries: entries,
+      onOpenLink: (uri) => unawaited(_openLink(uri)),
+    );
     final layoutKey = (
       timelineView,
       header,
       footer,
+      fileChanges,
+      _controller.actionRequest,
       _controller.memoryError,
+      _controller.configurationError,
+      _controller.mode,
     );
     Widget withReply(Widget child) => _PendingReply(
       timeline: timelineView,
@@ -572,6 +779,25 @@ class AiChatPageState extends State<AiChatPage> with WidgetsBindingObserver {
     );
     if (_layoutKey == layoutKey) return withReply(_chatLayout!);
     final controls = <Widget>[
+          FeatureAdvisory(
+            _controller.mode.name == 'agent' ? RemoteFeature.aiAgent : RemoteFeature.aiChat,
+            related: const [RemoteFeature.aiTools, RemoteFeature.aiData, RemoteFeature.aiActions,
+              RemoteFeature.aiBrowser, RemoteFeature.aiAppImages, RemoteFeature.aiDesktop],
+            bounded: true,
+          ),
+          if (_controller.actionRequest case final request?)
+            AiChatActionConfirmation(
+              request: request,
+              onConfirm: (allow) =>
+                  _controller.confirmAction(allow, requestId: request.id),
+              onTransfer: (model, full) => _controller.confirmAction(
+                true,
+                requestId: request.id,
+                model: model,
+                full: full,
+              ),
+            ),
+          fileChanges,
           NotificationListener<EcjtuNativeEditorReady>(
             onNotification: (_) {
               _composerReady = true;
@@ -588,6 +814,8 @@ class AiChatPageState extends State<AiChatPage> with WidgetsBindingObserver {
           if (!overlayHeader) header,
           if (_controller.memoryError != null)
             _inlineNotice(context, _controller.memoryError!),
+          if (_controller.configurationError != null)
+            _inlineNotice(context, _controller.configurationError!),
           if (floating)
             Expanded(
               child: NativeBackdropStack(sourceKey: _composerScene, sheet: true, children: [
@@ -695,9 +923,15 @@ class AiChatPageState extends State<AiChatPage> with WidgetsBindingObserver {
             _canDetach,
             widget.docked,
             widget.onDetach,
+            widget.onMergeWithBrowser,
+            widget.onSeparatePane,
             widget.onBack,
             widget.backTitle,
             _controller,
+            _controller.supportsAgentMode,
+            _controller.mode,
+            _controller.workspace,
+            _controller.globalFiles,
             Theme.of(context),
           );
     if (_headerKey == stamp) return _cachedHeader!;
@@ -829,6 +1063,18 @@ class AiChatPageState extends State<AiChatPage> with WidgetsBindingObserver {
                 ),
               ),
             ),
+      mode: _controller.supportsAgentMode
+          ? AiChatModeControl(
+              mode: _controller.mode,
+              workspace: _controller.workspace,
+              globalFiles: _controller.globalFiles,
+              enabled: !_controller.saving,
+              showWorkspace: false,
+              onMode: _controller.setMode,
+              onWorkspace: (path, global) =>
+                  _controller.setWorkspace(path, global: global),
+            )
+          : null,
       actions: [
         if (_canDetach)
           AiChatCompactAction(
@@ -837,6 +1083,20 @@ class AiChatPageState extends State<AiChatPage> with WidgetsBindingObserver {
             tooltip: '在独立窗口打开',
             icon: Icons.open_in_new,
             onPressed: widget.onDetach,
+          ),
+        if (widget.onMergeWithBrowser != null || widget.onSeparatePane != null)
+          EcjtuActionMenu<String>(
+            key: const ValueKey('ai-pane-menu'),
+            tooltip: '侧栏显示方式',
+            width: 170,
+            items: [
+              if (widget.onMergeWithBrowser != null) 'merge',
+              if (widget.onSeparatePane != null) 'separate',
+            ],
+            labelBuilder: (value) => value == 'merge' ? '与浏览器合并' : '独立侧栏',
+            onSelected: (value) => value == 'merge'
+                ? widget.onMergeWithBrowser?.call()
+                : widget.onSeparatePane?.call(),
           ),
         if (!sidebar) ...[
           AiChatCompactAction(
@@ -862,22 +1122,30 @@ class AiChatPageState extends State<AiChatPage> with WidgetsBindingObserver {
   }
 
   Widget _footer(BuildContext context, bool short, bool idle) {
+    final config = _controller.configuration;
     final stamp = (
       short,
       idle,
       _controller.busy,
       _controller.loading,
+      _controller.services,
       _controller.saving,
+      _controller.privacyRequest != null,
       widget.docked,
       _input,
       _controller,
-      _controller.model,
-      _controller.reasoningEffort,
-      _controller.contextTokenLimit,
+      config,
       _controller.estimatedContextTokens,
+      _controller.permissionMode,
+      _controller.mode,
+      _controller.supportsAgentMode ? _controller.workspace : null,
+      _controller.globalFiles,
+      _controller.configuredModels,
       Object.hashAll(_controller.stagedAttachments.map((item) => item.id)),
       _controller.importingAttachments,
       _controller.attachmentError,
+      widget.onPasteImage,
+      widget.onContentInserted,
       Theme.of(context),
     );
     if (_footerKey == stamp) return _cachedFooter!;
@@ -904,8 +1172,27 @@ class AiChatPageState extends State<AiChatPage> with WidgetsBindingObserver {
               input: _input,
               focusNode: focusNode,
               thumbnails: _thumbnails,
+              onPasteImage:
+                  widget.onPasteImage ??
+                  () => pasteAiClipboardImage(
+                    stage: _controller.stageAttachments,
+                    isCurrent: _controller.captureAttachmentTarget(),
+                  ),
+              onContentInserted:
+                  widget.onContentInserted ??
+                  (content) {
+                    final bytes = content.data;
+                    if (bytes != null) {
+                      insertAiClipboardImage(
+                        bytes,
+                        stage: _controller.stageAttachments,
+                      );
+                    }
+                  },
               short: short,
               onSend: _send,
+              onQueue: () => _send(enqueue: true),
+              permissionsMenu: _permissionsMenu,
               onContext: () =>
                   _settings(section: AiChatSettingsSection.context),
             ),
@@ -931,7 +1218,7 @@ class AiChatPageState extends State<AiChatPage> with WidgetsBindingObserver {
     bool running,
     bool idle,
   ) {
-    final entry = item.entry;
+    final entry = item.entry!;
     if (entry.kind != AiChatEntryKind.assistant) {
       return _entry(entry, entries, running, idle);
     }
@@ -954,6 +1241,7 @@ class AiChatPageState extends State<AiChatPage> with WidgetsBindingObserver {
   ) {
     final message = _messages._resolve(
       entry,
+      (uri) => unawaited(_openLink(uri)),
       thumbnails: _thumbnails,
     );
     if (entry.kind != AiChatEntryKind.user &&
@@ -964,7 +1252,7 @@ class AiChatPageState extends State<AiChatPage> with WidgetsBindingObserver {
     final finalReply =
         identified &&
         entry.kind == AiChatEntryKind.assistant &&
-        !entry.isPending;
+        isAiChatFinalAssistant(entries, entry, isRunning: running);
     final actions = message.actions;
     if (actions != null &&
         actions.enabled == idle &&
@@ -1028,8 +1316,15 @@ class _CachedMessage {
 
 class AiChatMessageCache {
   final _widgets = Map<AiChatEntry, _CachedMessage>.identity();
+  Widget resolve(
+    AiChatEntry entry,
+    ValueChanged<Uri> onOpenLink, {
+    AiChatAttachmentThumbnailCache? thumbnails,
+  }) => _resolve(entry, onOpenLink, thumbnails: thumbnails).content;
+
   _CachedMessage _resolve(
-    AiChatEntry entry, {
+    AiChatEntry entry,
+    ValueChanged<Uri> onOpenLink, {
     AiChatAttachmentThumbnailCache? thumbnails,
   }) {
     final cached = _widgets[entry];
@@ -1038,6 +1333,7 @@ class AiChatMessageCache {
     return _widgets[entry] = _CachedMessage(
       AiChatMessageContent(
         entry: entry,
+        onOpenLink: onOpenLink,
         thumbnails: thumbnails,
       ),
     );
@@ -1063,9 +1359,11 @@ class AiChatMessageContent extends StatelessWidget {
   const AiChatMessageContent({
     super.key,
     required this.entry,
+    required this.onOpenLink,
     this.thumbnails,
   });
   final AiChatEntry entry;
+  final ValueChanged<Uri> onOpenLink;
   final AiChatAttachmentThumbnailCache? thumbnails;
 
   // Theme identity controls all typography and platform defaults. The two
@@ -1118,6 +1416,12 @@ class AiChatMessageContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => switch (entry.kind) {
+    AiChatEntryKind.tool ||
+    AiChatEntryKind.reasoning ||
+    AiChatEntryKind.progress => AiChatActivityRow(
+      entry: entry,
+      onOpenLink: onOpenLink,
+    ),
     AiChatEntryKind.notice => Text(
       entry.text,
       style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -1145,7 +1449,13 @@ class AiChatMessageContent extends StatelessWidget {
             ),
           AiChatAttachmentTray(
             thumbnails: thumbnails,
-            attachments: entry.attachments,
+            attachments: [
+              for (final value
+                  in (entry.result?['attachments'] as List? ?? const []).take(
+                    6,
+                  ))
+                if (value is Map) AiAttachmentSummary.fromJson(value),
+            ],
           ),
         ],
       ),
@@ -1155,12 +1465,45 @@ class AiChatMessageContent extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
+          if (entry.isError)
+            SelectionArea(
+              contextMenuBuilder: buildEcjtuPlatformSelectionContextMenu,
+              child: Text(
+                entry.text,
+                key: const ValueKey('ai-provider-error'),
+                style: Theme.of(
+                  context,
+                ).textTheme.bodyMedium?.copyWith(fontSize: 16, height: 1.65),
+              ),
+            )
+          else
             AiChatMarkdownBody(
               data: entry.text,
               streaming: entry.isPending,
               renderInterval: Duration.zero,
               selectable: true,
               styleSheet: _markdownStyle(context, bounds.maxWidth >= 700),
+              onTapLink: (_, href, _) {
+                final uri = Uri.tryParse(href ?? '');
+                if (uri != null) onOpenLink(uri);
+              },
+              imageBuilder: (_, _, alt) => Text(alt ?? '图片'),
+            ),
+          if (entry.deliveryLinks case final links when links.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  for (final link in links)
+                    AiChatLinkAction(
+                      title: link.title,
+                      uri: link.uri,
+                      onPressed: () => onOpenLink(link.uri),
+                    ),
+                ],
+              ),
             ),
         ],
       ),

@@ -1,3 +1,4 @@
+import '../../widgets/ecjtu_page.dart' show MobileDetailHeader;
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -744,6 +745,160 @@ class SmartWorkUpdatedLabel extends StatelessWidget {
   }
 }
 
+class SmartWorkSessionStatus extends StatelessWidget {
+  const SmartWorkSessionStatus({
+    super.key,
+    required this.authenticated,
+    this.pending = false,
+    this.title,
+    this.detail,
+    this.actionLabel,
+    this.onAction,
+  });
+
+  final bool authenticated;
+  final bool pending;
+  final String? title;
+  final String? detail;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final size = MediaQuery.sizeOf(context);
+    final detailText =
+        detail ?? (authenticated ? '' : '可先查看本地保存的学工信息，有网络后可重新登录');
+    final titleColor = authenticated
+        ? (dark ? const Color(0xFF71E0AA) : const Color(0xFF18794E))
+        : (EcjtuColors.textFrom(
+            context,
+            dark ? const Color(0xFFE1EDFF) : const Color(0xFF29445D),
+          ));
+    final markColor = authenticated
+        ? (dark ? const Color(0xFF55C894) : const Color(0xFF31966B))
+        : (EcjtuColors.mutedFrom(
+            context,
+            dark ? const Color(0xFFAEBDD2) : const Color(0xFF8AA9BD),
+          ));
+    final borderColor = EcjtuColors.borderFrom(
+      context,
+      (EcjtuColors.borderFrom(
+        context,
+        dark ? const Color(0xFF31546B) : const Color(0xFFD5E4EF),
+      )),
+    );
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 620),
+        child: Padding(
+          padding: EdgeInsets.only(
+            top: authenticated ? 14 : 18,
+            bottom: authenticated ? 10 : 14,
+          ),
+          child: workbenchAccentCard(
+            padding: EdgeInsets.symmetric(
+              horizontal: authenticated ? 12 : 14,
+              vertical: authenticated ? 9 : 12,
+            ),
+            background: EcjtuColors.surfaceFrom(
+              context,
+              dark ? const Color(0xFF101D31) : const Color(0xFFF8FBFD),
+            ),
+            border: borderColor,
+            accent: markColor,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                SizedBox(
+                  width: authenticated ? 21 : 25,
+                  height: authenticated ? 21 : 25,
+                  child: Center(
+                    child: authenticated
+                        ? ClipRect(
+                            child: SizedBox(
+                              width: 19,
+                              height: 19,
+                              child: OverflowBox(
+                                maxWidth: 28,
+                                maxHeight: 28,
+                                minWidth: 28,
+                                minHeight: 28,
+                                alignment: Alignment.center,
+                                child: EcjtuIcon(
+                                  'smart_work_status.svg',
+                                  size: 28,
+                                  color: markColor,
+                                ),
+                              ),
+                            ),
+                          )
+                        : EcjtuIcon(
+                            'smart_work_status.svg',
+                            size: 23,
+                            color: markColor,
+                          ),
+                  ),
+                ),
+                SizedBox(width: authenticated ? 10 : 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title ?? (authenticated ? '智慧学工会话可用' : '未确认登录状态'),
+                        style: TextStyle(
+                          color: titleColor,
+                          fontSize: EcjtuMetrics.fontBodyFor(size),
+                          fontWeight: FontWeight.w700,
+                          height: 1.3,
+                        ),
+                      ),
+                      if (detailText.isNotEmpty)
+                        Text(
+                          detailText,
+                          style: TextStyle(
+                            color: EcjtuColors.mutedFrom(
+                              context,
+                              (EcjtuColors.mutedFrom(
+                                context,
+                                dark
+                                    ? const Color(0xFF9EACC3)
+                                    : const Color(0xFF667B8E),
+                              )),
+                            ),
+                            fontSize: EcjtuMetrics.fontCaptionFor(size),
+                            height: 1.5,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                if (actionLabel != null && onAction != null)
+                  TextButton(
+                    onPressed: pending ? null : onAction,
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size(0, 32),
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      foregroundColor: EcjtuColors.textFrom(
+                        context,
+                        dark
+                            ? const Color(0xFFB7D9ED)
+                            : const Color(0xFF275B7A),
+                      ),
+                    ),
+                    child: Text(pending ? '正在登录' : actionLabel!),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class SmartWorkDetailHeading extends StatelessWidget {
   const SmartWorkDetailHeading({
     super.key,
@@ -1381,7 +1536,12 @@ class SmartWorkAvatarImage extends StatelessWidget {
         return const SizedBox.shrink();
       }
     }
-    return const Icon(Icons.person_outline_rounded);
+    return Image.network(
+      source,
+      fit: fit,
+      alignment: alignment,
+      errorBuilder: (_, _, _) => const SizedBox.shrink(),
+    );
   }
 }
 

@@ -430,7 +430,7 @@ class _EcjtuRetainedPagesState extends State<EcjtuRetainedPages>
             cancel: cancel,
             dismissedValue: 1,
           );
-          if (!pop && mounted) {
+          if (!pop && mounted)
             setState(() {
               _backGesture = false;
               _backCommitted = false;
@@ -438,7 +438,6 @@ class _EcjtuRetainedPagesState extends State<EcjtuRetainedPages>
               _outgoing = null;
               _transition.value = 1;
             });
-          }
           return pop && !committing;
         },
       ),

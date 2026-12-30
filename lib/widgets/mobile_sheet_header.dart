@@ -8,29 +8,33 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as liquid;
 import '../theme/ecjtu_theme.dart';
 import 'mobile_sheet.dart';
 import 'mobile_glass_search.dart';
-import 'package:flutter/material.dart' show Tooltip, TooltipTriggerMode;
+import 'package:flutter/material.dart' show Theme, Tooltip, TooltipTriggerMode;
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'mobile_chrome_button.dart';
 import 'ecjtu_mobile_shell.dart' show EcjtuMobileHeader, PaneGlassPulse;
 import '../theme/ecjtu_glass.dart';
 
 class MobileSheetHeader extends StatelessWidget {
   const MobileSheetHeader({
-    super.key,
     required this.title,
     required this.close,
     required this.onBack,
     this.trailing,
     this.editor,
     this.editorActive = true,
+    this.editorProgress,
     this.backLabel,
   });
   final String title;
   final String? backLabel;
   final Widget? trailing, editor;
   final bool close, editorActive;
+  final Animation<double>? editorProgress;
   final VoidCallback onBack;
 
+  static const searchHeight = 56.0;
+  static const searchClearance = Interval(0, .80, curve: Curves.easeOutCubic);
   static const searchCurve = Cubic(.28, 0, .28, 1);
 
   static Widget pulse(BuildContext context, bool alternate, Widget child) =>
@@ -85,6 +89,64 @@ class MobileSheetHeader extends StatelessWidget {
         },
       );
 
+  Widget _leading(BuildContext context, Color color, bool reduce) {
+    final label = backLabel ?? (close ? '关闭设置' : '返回设置');
+    final hidden = editor != null && editorActive;
+    final native = IosPlatform.usesSystemGlass;
+    final motion = editorProgress ?? (hidden
+        ? kAlwaysCompleteAnimation : kAlwaysDismissedAnimation);
+    final removal = motion.drive(
+      CurveTween(curve: const Interval(0, .96, curve: Curves.easeInOut)),
+    );
+    final button = native
+        ? IosGlassToolbar(
+            color: color,
+            visible: !hidden,
+            actions: [(close ? 'xmark' : 'chevron.left', label, onBack)],
+          )
+        : pulse(
+            context,
+            close,
+            MobileChromeButton(
+              onTap: onBack,
+              icon: AnimatedBuilder(
+                animation: removal,
+                builder: (_, child) => ChromeReveal(
+                  sigma: removal.value * 8,
+                  child: Transform.scale(
+                    scale: 1 - removal.value * .25,
+                    child: child,
+                  ),
+                ),
+                child: AnimatedSwitcher(
+                  duration: Duration(milliseconds: reduce ? 0 : 500),
+                  transitionBuilder: symbol,
+                  child: Icon(
+                    close ? CupertinoIcons.xmark : CupertinoIcons.chevron_left,
+                    key: ValueKey(close),
+                    size: 21,
+                    color: color,
+                  ),
+                ),
+              ),
+            ),
+          );
+    return IgnorePointer(
+      ignoring: hidden,
+      child: ExcludeSemantics(
+        excluding: hidden,
+        child: Tooltip(
+          triggerMode: TooltipTriggerMode.manual,
+          message: label,
+          child: native ? button : FadeTransition(
+            opacity: ReverseAnimation(removal),
+            child: RepaintBoundary(child: button),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final reduce = MediaQuery.disableAnimationsOf(context);
@@ -103,46 +165,7 @@ class MobileSheetHeader extends StatelessWidget {
             height: EcjtuMobileHeader.toolbarExtent,
             child: Row(
               children: [
-                if (editor != null && editorActive)
-                  const SizedBox.square(dimension: 44)
-                else
-                  Tooltip(
-                    triggerMode: TooltipTriggerMode.manual,
-                    message: backLabel ?? (close ? '关闭设置' : '返回设置'),
-                    child: IosPlatform.usesSystemGlass
-                        ? IosGlassToolbar(color: color, actions: [
-                            (close ? 'xmark' : 'chevron.left',
-                             backLabel ?? (close ? '关闭设置' : '返回设置'), onBack),
-                          ])
-                        : TweenAnimationBuilder<double>(
-                      duration: Duration(milliseconds: reduce ? 0 : 500),
-                      tween: Tween<double>(
-                        begin: close ? 1 : 0,
-                        end: close ? 1 : 0,
-                      ),
-                      builder: (_, value, child) => Transform.scale(
-                        scale: PaneGlassPulse.scaleAt(
-                          close ? value : 1 - value,
-                        ),
-                        child: child,
-                      ),
-                      child: MobileChromeButton(
-                        onTap: onBack,
-                        icon: AnimatedSwitcher(
-                          duration: Duration(milliseconds: reduce ? 0 : 500),
-                          transitionBuilder: symbol,
-                          child: Icon(
-                            close
-                                ? CupertinoIcons.xmark
-                                : CupertinoIcons.chevron_left,
-                            key: ValueKey(close),
-                            size: 21,
-                            color: color,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
+                _leading(context, color, reduce),
                 Expanded(
                   child: SizedBox(
                     width: double.infinity,
@@ -176,8 +199,73 @@ class MobileSheetHeader extends StatelessWidget {
               ],
             ),
           ),
-          _SheetSearchSlot(editor: editor, active: editorActive, reduced: reduce),
+          if (editorProgress != null && editor != null)
+            _DirectoryEditor(
+              animation: editorProgress!,
+              active: editorActive,
+              editor: editor!,
+            )
+          else
+            _SheetSearchSlot(editor: editor, active: editorActive, reduced: reduce),
         ],
+      ),
+    );
+  }
+}
+
+class _EditorClip extends CustomClipper<Rect> {
+  const _EditorClip(this.progress) : super(reclip: progress);
+  final Animation<double> progress;
+
+  @override
+  Rect getClip(Size size) {
+    final clearance = MobileSheetHeader.searchClearance.transform(progress.value);
+    return Rect.fromLTRB(-32, -24, size.width + 32,
+        size.height * clearance + 24 * const Interval(.80, 1).transform(progress.value));
+  }
+
+  @override
+  bool shouldReclip(_EditorClip oldClipper) => progress != oldClipper.progress;
+}
+
+class _DirectoryEditor extends StatusTransitionWidget {
+  const _DirectoryEditor({
+    required super.animation,
+    required this.active,
+    required this.editor,
+  });
+
+  final bool active;
+  final Widget editor;
+
+  @override
+  Widget build(BuildContext context) {
+    final separateIme = Theme.of(context).platform == TargetPlatform.android;
+    final reveal = animation.drive(
+      CurveTween(curve: const Interval(.04, .94, curve: Curves.easeInOut)),
+    );
+    return Offstage(
+      offstage: animation.isDismissed && !active,
+      child: BackdropSampling(
+        paused: !animation.isCompleted || BackdropSampling.pausedOf(context),
+        child: MobileSearchSlot(
+          active: active && (!separateIme || animation.isCompleted),
+          holdFocus: separateIme && !animation.isDismissed,
+          child: ClipRect(
+            clipper: _EditorClip(animation),
+            child: FadeTransition(
+              opacity: reveal,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 8, bottom: 4),
+                child: SizedBox(
+                  height: MobileSheetHeader.searchHeight - 12,
+                  width: double.infinity,
+                  child: RepaintBoundary(child: editor),
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -213,7 +301,7 @@ class _SheetSearchSlotState extends State<_SheetSearchSlot> {
           : Offstage(
               offstage: value == 0 && !active,
               child: BackdropSampling(
-                paused: !active || value < .65 || moving,
+                paused: !active || value < 1 || moving,
                 child: MobileSearchSlot.reveal(value, child),
               ),
             ),
@@ -225,7 +313,7 @@ class _SheetSearchSlotState extends State<_SheetSearchSlot> {
                 key: const ValueKey('sheet-editor'),
                 padding: const EdgeInsets.only(top: 8, bottom: 4),
                 child: SizedBox(
-                  height: 44,
+                  height: MobileSheetHeader.searchHeight - 12,
                   width: double.infinity,
                   child: RepaintBoundary(child: widget.editor),
                 ),
@@ -242,12 +330,14 @@ class MobileSheetViewport extends StatelessWidget {
     required this.content,
     this.search,
     this.glassHeader = false,
+    this.headerOverContent,
     this.sourceKey,
   });
   final GlobalKey? sourceKey;
   final Widget header, content;
   final Widget? search;
   final bool glassHeader;
+  final ValueListenable<bool>? headerOverContent;
   static const inset = 84.0;
   @override
   Widget build(BuildContext context) {
@@ -268,7 +358,14 @@ class MobileSheetViewport extends StatelessWidget {
               fit: StackFit.expand,
               children: [
                 if (!IosPlatform.usesSystemGlass && ui.ImageFilter.isShaderFilterSupported)
-                  const liquid.ProgressiveBlur(maxSigma: 3, falloff: 1.4),
+                  if (headerOverContent case final over?)
+                    ValueListenableBuilder<bool>(
+                      valueListenable: over,
+                      child: const liquid.ProgressiveBlur(maxSigma: 3, falloff: 1.4),
+                      builder: (_, visible, blur) => visible ? blur! : const SizedBox.shrink(),
+                    )
+                  else
+                    const liquid.ProgressiveBlur(maxSigma: 3, falloff: 1.4),
                 DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(

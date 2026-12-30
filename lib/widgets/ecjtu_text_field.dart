@@ -85,7 +85,8 @@ class EcjtuTextField extends TextField {
         int.tryParse(IosPlatform.info.systemVersion.split('.').first) ?? 0,
       );
 
-  bool get _requiresPlatformField {
+  @override
+  State<TextField> createState() {
     final search =
         maxLines == 1 &&
         !obscureText &&
@@ -96,14 +97,10 @@ class EcjtuTextField extends TextField {
         defaultTargetPlatform == TargetPlatform.iOS &&
         (int.tryParse(IosPlatform.info.systemVersion.split('.').first) ?? 0) >=
             16;
-    return adaptiveSearch || usesUIKit;
+    return (adaptiveSearch || usesUIKit)
+        ? _NativeTextFieldState()
+        : super.createState();
   }
-
-  @override
-  State<TextField> createState() =>
-      // The native field owns a platform view. Other fields keep Flutter's editing state.
-      // ignore: no_logic_in_create_state
-      _requiresPlatformField ? _NativeTextFieldState() : super.createState();
 }
 
 class _NativeTextFieldState extends State<TextField> {
@@ -179,11 +176,10 @@ class _NativeTextFieldState extends State<TextField> {
     EcjtuNativeControls.systemSearch.addListener(_searchModeChanged);
     _controller.addListener(_changed);
     _focus.addListener(_focusChanged);
-    if (widget.autofocus) {
+    if (widget.autofocus)
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _focus.requestFocus();
       });
-    }
   }
 
   @override
@@ -218,9 +214,8 @@ class _NativeTextFieldState extends State<TextField> {
     final channel = _channel;
     if (_receiving ||
         channel == null ||
-        (_search && !EcjtuTextField.usesSystemSearch)) {
+        (_search && !EcjtuTextField.usesSystemSearch))
       return;
-    }
     final next = _configuration;
     final previous = _sentConfiguration;
     if (previous != null &&
@@ -230,9 +225,8 @@ class _NativeTextFieldState extends State<TextField> {
             'autofill' => listEquals(next[key] as List, previous[key] as List),
             _ => next[key] == previous[key],
           },
-        )) {
+        ))
       return;
-    }
     _sentConfiguration = next;
     unawaited(channel.invokeMethod<void>('update', next));
   }
@@ -277,9 +271,8 @@ class _NativeTextFieldState extends State<TextField> {
       );
     } else if (call.method == 'baseline' && call.arguments is num) {
       final baseline = (call.arguments as num).toDouble();
-      if (_measuredBaseline != baseline) {
+      if (_measuredBaseline != baseline)
         setState(() => _measuredBaseline = baseline);
-      }
     } else if (call.method == 'edit') {
       final values = Map<Object?, Object?>.from(call.arguments as Map);
       final text = values['text'] as String;
@@ -340,21 +333,19 @@ class _NativeTextFieldState extends State<TextField> {
       _receiving = false;
       _update();
     } else if (call.method == 'submit') {
-      if (widget.onEditingComplete != null) {
+      if (widget.onEditingComplete != null)
         widget.onEditingComplete!();
-      } else if (widget.textInputAction == TextInputAction.next) {
+      else if (widget.textInputAction == TextInputAction.next)
         _focus.nextFocus();
-      } else if (widget.textInputAction == TextInputAction.previous) {
+      else if (widget.textInputAction == TextInputAction.previous)
         _focus.previousFocus();
-      } else {
+      else
         _focus.unfocus();
-      }
       widget.onSubmitted?.call(_controller.text);
     } else if (call.method == 'height' && call.arguments is num) {
       final height = (call.arguments as num).toDouble();
-      if ((height - _measuredHeight).abs() > .5) {
+      if ((height - _measuredHeight).abs() > .5)
         setState(() => _measuredHeight = height);
-      }
     } else if (call.method == 'image' && call.arguments is Uint8List) {
       widget.contentInsertionConfiguration?.onContentInserted(
         KeyboardInsertedContent(

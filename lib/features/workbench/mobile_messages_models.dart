@@ -27,7 +27,6 @@ class MobileMessage {
     this.richHtml = '',
     this.richStyle = '',
     this.imageUrls = const [],
-    this.images = const [],
   });
 
   final String id;
@@ -49,7 +48,6 @@ class MobileMessage {
   final String richHtml;
   final String richStyle;
   final List<String> imageUrls;
-  final List<MobileMessageImage> images;
 
   MobileMessage copyWith({
     String? id,
@@ -71,7 +69,6 @@ class MobileMessage {
     String? richHtml,
     String? richStyle,
     List<String>? imageUrls,
-    List<MobileMessageImage>? images,
   }) {
     return MobileMessage(
       id: id ?? this.id,
@@ -93,7 +90,6 @@ class MobileMessage {
       richHtml: richHtml ?? this.richHtml,
       richStyle: richStyle ?? this.richStyle,
       imageUrls: imageUrls ?? this.imageUrls,
-      images: images ?? this.images,
     );
   }
 
@@ -217,10 +213,12 @@ class MobileMessagesRequestException implements Exception {
   const MobileMessagesRequestException(
     this.message, {
     this.code = 'MOBILE_MESSAGES_FAILED',
+    this.sessionExpired = false,
   });
 
   final String message;
   final String code;
+  final bool sessionExpired;
 
   @override
   String toString() => message;

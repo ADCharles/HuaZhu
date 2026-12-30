@@ -41,9 +41,8 @@ class _GlassViewState extends State<_GlassView> {
         next.keys.every((key) {
           final a = _sent![key], b = next[key];
           return a is List && b is List ? listEquals(a, b) : a == b;
-        })) {
+        }))
       return;
-    }
     _sent = next;
     unawaited(channel.invokeMethod<void>('update', next));
   }
@@ -111,6 +110,7 @@ class IosGlassToolbar extends StatelessWidget {
     super.key,
     required this.actions,
     required this.color,
+    this.visible,
     this.reservePair = false,
     this.browser = false,
     this.plain = false,
@@ -119,6 +119,7 @@ class IosGlassToolbar extends StatelessWidget {
        assert(!plain || (!browser && actions.length == 1));
   final List<IosToolbarItem> actions;
   final Color color;
+  final bool? visible;
   final bool reservePair, browser, plain;
   final int? progress;
 
@@ -135,6 +136,7 @@ class IosGlassToolbar extends StatelessWidget {
     child: _GlassView(
       'toolbar',
       {
+        if (visible != null) 'visible': visible,
         'browser': browser,
         'plain': plain,
         'progress': progress,
@@ -257,9 +259,8 @@ class IosRowMenu extends StatelessWidget {
           },
           key: ValueKey(identity),
           onEvent: (event, index) {
-            if (event == 'select' && index >= 0 && index < items.length) {
+            if (event == 'select' && index >= 0 && index < items.length)
               onSelected(index);
-            }
           },
         ),
       ),
@@ -410,9 +411,8 @@ class IosListPopover extends StatelessWidget {
               case 'close':
                 onClose?.call();
               case 'select':
-                if (enabled && index >= 0 && index < items.length) {
+                if (enabled && index >= 0 && index < items.length)
                   onSelected(index);
-                }
             }
           },
         ),

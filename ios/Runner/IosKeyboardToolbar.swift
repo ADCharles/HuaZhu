@@ -133,6 +133,7 @@ final class IosKeyboardToolbar: NSObject {
     let overlap = window.bounds.intersection(frame)
     guard !overlap.isNull, overlap.height > 1,
       let responder = firstResponder(in: window) else { keyboardHidden(); return }
+    // WKWebView already supplies its own native completion accessory.
     guard responder.inputAccessoryView == nil else { keyboardHidden(); return }
     // iPad 妙控键盘只显示底部快捷键条（约 44pt），不是软键盘。
     // 这时不再叠加自定义“完成”条，避免页面先上跳再下移。

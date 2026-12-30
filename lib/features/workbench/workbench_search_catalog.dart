@@ -13,9 +13,39 @@ class WorkbenchSearchCatalog {
       kind: WorkbenchSearchKind.enhancement,
     ),
     WorkbenchSearchEntry(
+      title: '快速辅导员评价',
+      detail: '增强插件',
+      icon: 'smart_work_enhance.svg',
+      kind: WorkbenchSearchKind.enhancement,
+    ),
+    WorkbenchSearchEntry(
+      title: '快速学生互评',
+      detail: '增强插件',
+      icon: 'smart_work_enhance.svg',
+      kind: WorkbenchSearchKind.enhancement,
+    ),
+    WorkbenchSearchEntry(
       title: '快速请假',
       detail: '增强插件',
       icon: 'smart_work_clipboard.svg',
+      kind: WorkbenchSearchKind.enhancement,
+    ),
+    WorkbenchSearchEntry(
+      title: '电费充值',
+      detail: '增强插件',
+      icon: 'smart_work_wallet.svg',
+      kind: WorkbenchSearchKind.enhancement,
+    ),
+    WorkbenchSearchEntry(
+      title: '校园网登录',
+      detail: '增强插件',
+      icon: 'smart_work_lock.svg',
+      kind: WorkbenchSearchKind.enhancement,
+    ),
+    WorkbenchSearchEntry(
+      title: '学习通网页版',
+      detail: '增强插件',
+      icon: 'smart_work_book.svg',
       kind: WorkbenchSearchKind.enhancement,
     ),
   ];

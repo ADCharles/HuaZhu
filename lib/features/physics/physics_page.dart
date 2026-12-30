@@ -22,6 +22,7 @@ class PhysicsPage extends StatefulWidget {
   const PhysicsPage({
     super.key,
     required this.onBack,
+    required this.onOpenOfficial,
     this.onOpenCalculator,
     this.initialCatalogOpen = false,
     this.selectedCalculatorId,
@@ -29,6 +30,7 @@ class PhysicsPage extends StatefulWidget {
   });
 
   final VoidCallback onBack;
+  final VoidCallback onOpenOfficial;
   final ValueChanged<PhysicsCalculatorDefinition>? onOpenCalculator;
   final bool initialCatalogOpen;
   final String? selectedCalculatorId;
@@ -111,6 +113,13 @@ class _PhysicsPageState extends State<PhysicsPage> {
           ),
           SizedBox(height: workbenchHeaderGap(context)),
           const FeatureAdvisory(RemoteFeature.physics),
+          _PhysicsModuleEntry(
+            icon: 'smart_work_physics.svg',
+            title: '物理实验官网',
+            detail: '',
+            onPressed: widget.onOpenOfficial,
+          ),
+          SizedBox(height: workbenchEntryGap(context)),
           _PhysicsModuleEntry(
             icon: 'smart_work_calculator.svg',
             title: '物理实验计算器',

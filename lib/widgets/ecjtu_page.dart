@@ -658,6 +658,14 @@ class _EcjtuEntryCardState extends State<EcjtuEntryCard> {
                     )));
     final content = Container(
       width: double.infinity,
+      decoration: mobile && !dark
+          ? BoxDecoration(
+              borderRadius: BorderRadius.circular(radius),
+              boxShadow: const [
+                BoxShadow(color: Color(0x0D000000), blurRadius: 9, offset: Offset(0, 2)),
+              ],
+            )
+          : null,
       constraints: widget.fixedPreview
           ? BoxConstraints.tightFor(
               height:
@@ -692,7 +700,7 @@ class _EcjtuEntryCardState extends State<EcjtuEntryCard> {
                     context,
                     dark ? const Color(0xFF101D31) : const Color(0xFFF8FBFD),
                   )),
-            border: Border.all(color: borderColor),
+            border: mobile && !dark ? null : Border.all(color: borderColor),
             borderRadius: BorderRadius.circular(radius),
           ),
           foregroundDecoration: !mobile && palette == null
@@ -808,7 +816,7 @@ class _EcjtuEntryCardState extends State<EcjtuEntryCard> {
 }
 
 class MobileBackSlot extends InheritedWidget {
-  const MobileBackSlot({super.key, required this.targets, required super.child});
+  const MobileBackSlot({required this.targets, required super.child});
   final Map<Object, VoidCallback>? targets;
 
   static Map<Object, VoidCallback>? of(BuildContext context) =>
@@ -834,7 +842,7 @@ class _BackTargetState extends State<_BackTarget> {
     super.didChangeDependencies();
     _targets?.remove(this);
     _targets = MobileBackSlot.of(context);
-    if (EcjtuNavigationActivity.of(context) && TickerMode.valuesOf(context).enabled) {
+    if (EcjtuNavigationActivity.of(context) && TickerMode.of(context)) {
       _targets?[this] = () => widget.action();
     }
   }

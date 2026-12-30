@@ -102,9 +102,8 @@ class _EcjtuIosIconButtonState extends State<EcjtuIosIconButton> {
                   _sent![key] as List<String>,
                 )
               : next[key] == _sent![key],
-        )) {
+        ))
       return;
-    }
     _sent = next;
     await channel.invokeMethod<void>('update', next);
   }

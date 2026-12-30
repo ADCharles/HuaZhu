@@ -28,7 +28,7 @@ class _SheetActivityIndicatorState extends State<SheetActivityIndicator> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (!TickerMode.valuesOf(context).enabled) {
+    if (!TickerMode.of(context)) {
       _timer?.cancel();
       _timer = null;
     } else if (_timer == null) {

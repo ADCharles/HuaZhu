@@ -1,81 +1,146 @@
 name: huazhu
-description: 华助 · 日历、教务与校园生活
+description: 华助 · 校园助手
 publish_to: none
-version: 1.0.1+1
-
+version: 1.0.1+678
 environment:
   sdk: ^3.12.2
-
 dependencies:
-  flutter:
-    sdk: flutter
-  flutter_localizations:
-    sdk: flutter
-  cupertino_icons: ^1.0.8
-  fluent_ui: 4.16.1
-  flutter_svg: ^2.2.0
-  vector_graphics: ^1.2.3
-  archive: ^4.0.9
-  xml: ^7.0.1
-  extended_image: 10.1.0
-  flutter_markdown_plus: ^1.0.12
-  flutter_math_fork: ^0.7.4
-  flutter_widget_from_html_core: ^0.17.4
-  gal: ^2.3.3
-  html: ^0.15.6
   image: ^4.9.2
   image_picker: ^1.1.2
-  pasteboard: 0.5.0
+  image_picker_android: ^0.8.12+23
+  image_picker_platform_interface: ^2.10.0
+  path: ^1.9.1
+  flutter:
+    sdk: flutter
+  flutter_svg: ^2.2.0
+  vector_graphics: ^1.2.3
+  flutter_math_fork: ^0.7.4
+  archive: ^4.0.9
+  xml: ^7.0.1
+  path_provider: ^2.1.5
+  html: ^0.15.6
+  flutter_widget_from_html_core: ^0.17.4
+  flutter_markdown_plus: ^1.0.12
+  markdown: ^7.3.1
+  http: ^1.6.0
+  ffi: ^2.2.0
+  win32: ^5.15.0
+  pointycastle: ^4.0.0
+  crypto: ^3.0.7
   pdf: ^3.11.3
-  printing: ^5.15.0
+  printing:
+    path: packages/printing
+  pdfrx_engine: 0.5.0
+  qr: ^3.0.2
+  shared_preferences: ^2.5.3
+  flutter_secure_storage: ^9.2.4
   url_launcher: ^6.3.2
+  cupertino_icons: ^1.0.8
+  file_selector: ^1.0.3
+  pasteboard: 0.5.0
+  flutter_inappwebview: ^6.1.5
+  flutter_inappwebview_windows:
+    path: packages/flutter_inappwebview_windows
+  webview_windows: ^0.4.0
   window_manager: ^0.5.2
+  gal: ^2.3.3
+  diff_match_patch: 0.4.1
+  fluent_ui: 4.16.1
   liquid_glass_widgets:
     path: packages/liquid_glass_widgets
   tdesign_flutter:
     path: packages/tdesign_flutter
-  pointycastle: ^4.0.0
-  crypto: ^3.0.7
-  ffi: ^2.2.0
-  file_selector: ^1.1.0
-  path: ^1.9.1
-  path_provider: ^2.1.6
-  win32: ^5.15.0
-  markdown: ^7.3.1
-  http: ^1.6.0
-  shared_preferences: ^2.5.3
-
+  extended_image: 10.1.0
+  two_dimensional_scrollables: ^0.5.7
+  csv: ^9.0.0
+  flutter_localizations:
+    sdk: flutter
 dev_dependencies:
+  args: ^2.7.0
+  shared_preferences_platform_interface: ^2.4.2
+  standard_message_codec: ^0.0.1+4
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
-
+dependency_overrides:
+  path_provider_windows:
+    path: packages/path_provider_windows
+  flutter_secure_storage_windows:
+    path: packages/flutter_secure_storage_windows
+  flutter_inappwebview_windows:
+    path: packages/flutter_inappwebview_windows
+  flutter_inappwebview_android:
+    path: packages/flutter_inappwebview_android
 flutter:
   uses-material-design: true
   assets:
-    - assets/huazhu.png
-    - assets/icons/
-    - path: assets/fonts/SourceHanSansCN-Regular.otf
-      platforms: [android, windows, macos, linux, web]
-    - path: assets/fonts/SourceHanSansCN-Medium.otf
-      platforms: [android, windows, macos, linux, web]
-    - path: assets/fonts/SourceHanSansCN-Bold.otf
-      platforms: [android, windows, macos, linux, web]
-    - path: assets/fonts/SourceHanSansCN-Heavy.otf
-      platforms: [android, windows, macos, linux, web]
-
+  - assets/ai/skills/handbook/SKILL.md
+  - assets/ai/skills/physics/SKILL.md
+  - assets/ai/skills/coursework/SKILL.md
+  - path: skills/huazhu/SKILL.md
+    platforms:
+    - windows
+    - macos
+    - linux
+  - path: skills/huazhu/references/mcp.md
+    platforms:
+    - windows
+    - macos
+    - linux
+  - path: assets/ai/huazhu-skill.zip
+    platforms:
+    - windows
+    - macos
+    - linux
+  - assets/demo/
+  - assets/physics_formulas/
+  - assets/icons/
+  - path: assets/browser/
+    platforms:
+    - windows
+  - assets/licenses/
+  - assets/chat/
+  - assets/chat/emoji/
+  - path: assets/fonts/SourceHanSansCN-Regular.otf
+    platforms:
+    - android
+    - windows
+    - macos
+    - linux
+    - web
+  - path: assets/fonts/SourceHanSansCN-Medium.otf
+    platforms:
+    - android
+    - windows
+    - macos
+    - linux
+    - web
+  - path: assets/fonts/SourceHanSansCN-Bold.otf
+    platforms:
+    - android
+    - windows
+    - macos
+    - linux
+    - web
+  - path: assets/fonts/SourceHanSansCN-Heavy.otf
+    platforms:
+    - android
+    - windows
+    - macos
+    - linux
+    - web
   fonts:
-    - family: LXGWWenKai
-      fonts:
-        - asset: assets/fonts/LXGWWenKai-Regular.ttf
-          weight: 400
-    - family: NotoSansSCPdf
-      fonts:
-        - asset: assets/fonts/NotoSansSC-Regular.ttf
-        - asset: assets/fonts/NotoSansSC-Bold.ttf
-          weight: 700
-    - family: NotoSansSC
-      fonts:
-        - asset: assets/fonts/NotoSansSC-Regular.ttf
-        - asset: assets/fonts/NotoSansSC-Bold.ttf
-          weight: 700
+  - family: LXGWWenKai
+    fonts:
+    - asset: assets/fonts/LXGWWenKai-Regular.ttf
+      weight: 400
+  - family: NotoSansSCPdf
+    fonts:
+    - asset: assets/fonts/NotoSansSC-Regular.ttf
+    - asset: assets/fonts/NotoSansSC-Bold.ttf
+      weight: 700
+  - family: NotoSansSC
+    fonts:
+    - asset: assets/fonts/NotoSansSC-Regular.ttf
+    - asset: assets/fonts/NotoSansSC-Bold.ttf
+      weight: 700

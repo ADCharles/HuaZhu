@@ -13,6 +13,8 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 
+import '../../data/school_http_client.dart';
+import '../../data/session_store.dart';
 import '../../theme/ecjtu_theme.dart';
 import '../../widgets/ecjtu_widgets.dart';
 import '../../widgets/ecjtu_desktop_navigation_scope.dart';
@@ -104,10 +106,15 @@ class ArrangementPage extends StatefulWidget {
     this.onOpenCurriculum,
     this.onRequestCurriculum,
     this.onOpenJwxtInfoTool,
+    this.jwxtHttp,
+    this.jwxtSessions,
     this.onRequestEmptyClassrooms,
     this.initialEmptyClassrooms,
     this.weixinEmptyClassroomClient,
-    this.secondaryCredits,
+    this.weixinCreditClient,
+    this.calendarUrl = '',
+    this.onOpenCalendarSettings,
+    this.peekAcademicCredits,
     this.loadAcademicCredits,
     this.loadCachedAcademicCredits,
     this.creditsOffline = false,
@@ -125,6 +132,7 @@ class ArrangementPage extends StatefulWidget {
     this.onAcademicBack,this.academicBackLabel='返回教务',
   });
 
+  final AcademicCreditSummary? Function()? peekAcademicCredits;
   final Future<AcademicCreditSummary> Function()? loadAcademicCredits;
   final Future<AcademicCreditSummary> Function()? loadCachedAcademicCredits;
   final bool creditsOffline;
@@ -194,11 +202,16 @@ class ArrangementPage extends StatefulWidget {
   /// 打开教务信息查询子页（教师课表/教师授课/班级上课/学生手册），由壳层实现。
   final ValueChanged<int>? onOpenJwxtInfoTool;
 
+  /// 教务 HTTP 会话（由壳层传入），供教师课表/教师授课/班级上课/学生手册使用。
+  final SchoolHttpClient? jwxtHttp;
+  final SessionStore? jwxtSessions;
   final Future<EmptyClassroomCatalog> Function(EmptyClassroomQuery)?
   onRequestEmptyClassrooms;
   final EmptyClassroomCatalog? initialEmptyClassrooms;
   final WeixinEmptyClassroomClient? weixinEmptyClassroomClient;
-  final SecondaryCreditSummary? secondaryCredits;
+  final WeixinCreditClient? weixinCreditClient;
+  final String calendarUrl;
+  final VoidCallback? onOpenCalendarSettings;
   final String? currentTerm;
   final int? currentWeek;
   final bool? initialFullSchedule;
@@ -229,7 +242,7 @@ class _ArrangementPageState extends State<ArrangementPage> {
   }
   var _showFullSchedule = true;
   bool _scheduleModeTouched = false;
-  String get _scheduleModeKey => 'huazhu.demo.schedule.full.${widget.studentId}';
+  String get _scheduleModeKey => 'ecjtu.schedule.full.${widget.studentId}';
   Future<void> _restoreScheduleMode() async {
     final value = (await SharedPreferences.getInstance()).getBool(
       _scheduleModeKey,
@@ -522,6 +535,7 @@ class _ArrangementPageState extends State<ArrangementPage> {
         key: ValueKey(widget.studentId),
         preferWechat: widget.wechatCredits,
         onSourceChanged: widget.onCreditSourceChanged,
+        peekAcademicCredits: widget.peekAcademicCredits,
         loadAcademicCredits: widget.loadAcademicCredits,
         loadCachedAcademicCredits: widget.loadCachedAcademicCredits,
         offline: widget.creditsOffline,
@@ -535,13 +549,17 @@ class _ArrangementPageState extends State<ArrangementPage> {
         onOpenEvaluation: widget.onOpenScoreEvaluation,
         evaluationRevision: widget.evaluationRevision,
         onBack: () => _selectTool(0),
-        secondaryCredits: widget.secondaryCredits,
+        calendarUrl: widget.calendarUrl,
+        onOpenCalendarSettings: widget.onOpenCalendarSettings ?? () {},
+        creditClient:
+            widget.weixinCreditClient ?? WeixinCreditClient(SchoolHttpClient()),
       );
     }
     if (view == 2) {
       return EmptyClassroomPage(
         key: ValueKey(widget.studentId),
-        preferWechat: widget.wechatClassrooms ?? false,
+        preferWechat: widget.wechatClassrooms ??
+            (WeixinCreditClient.extractWeiXinId(widget.calendarUrl)?.trim().isNotEmpty ?? false),
         onSourceChanged: widget.onClassroomSourceChanged,
         initialCatalog: widget.initialEmptyClassrooms,
         onBack: () => _selectTool(0),
@@ -549,11 +567,12 @@ class _ArrangementPageState extends State<ArrangementPage> {
         currentTerm: widget.currentTerm,
         currentWeek: widget.currentWeek,
         weixinClient: widget.weixinEmptyClassroomClient,
+        onRefresh: () => widget.jwxtHttp?.clearAcademicQueryCache(),
       );
     }
     if (view >= kJwxtToolTeacherSchedule) {
       return JwxtInfoToolPage(
-        key: ValueKey((view, widget.snapshot.schedules, widget.scoreSnapshot)),
+        key: ValueKey('jwxt-info-$view'),
         title: switch (view) {
           kJwxtToolTeacherSchedule => '教师课表',
           kJwxtToolTeacherAssign => '教师授课情况',
@@ -562,8 +581,8 @@ class _ArrangementPageState extends State<ArrangementPage> {
         },
         kind: view,
         studentId: widget.studentId,
-        snapshot: widget.snapshot,
-        scores: widget.scoreSnapshot,
+        http: widget.jwxtHttp ?? SchoolHttpClient(),
+        sessions: widget.jwxtSessions ?? PersistentSessionStore(),
         onBack: () => _selectTool(0),
       );
     }
@@ -693,7 +712,8 @@ class _ArrangementPageState extends State<ArrangementPage> {
         ? _experimentLoading || widget.experimentSyncing
         : widget.arrangementLoading;
     final switchSource = _section == ArrangementSection.exams &&
-        widget.onExamSourceChanged != null;
+        widget.onExamSourceChanged != null &&
+        (WeixinCreditClient.extractWeiXinId(widget.calendarUrl)?.trim().isNotEmpty ?? false);
     final filters = switchSource
         ? Wrap(
             key: desktop ? null : const ValueKey('arrangement-filter-row'),
@@ -1040,8 +1060,8 @@ class _ArrangementPageState extends State<ArrangementPage> {
     final upper = math.max(24, current != null && current <= 40 ? current : 24);
     final weeks = <int>{
       for (var week = 1; week <= upper; week++) week,
-      ?current,
-      ?calendarWeek,
+      if (current != null) current,
+      if (calendarWeek != null) calendarWeek,
       for (final record in widget.snapshot.schedules)
         if (record.term == term) ...record.weeks,
     };

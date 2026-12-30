@@ -894,9 +894,8 @@ class _AccountBadgeState extends State<_AccountBadge>
   void didUpdateWidget(covariant _AccountBadge oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.width == widget.width &&
-        oldWidget.showAccountId == widget.showAccountId) {
+        oldWidget.showAccountId == widget.showAccountId)
       return;
-    }
     final fromWidth = _width.value;
     final fromDetail = _detail.value;
     _width = Tween(begin: fromWidth, end: widget.width).animate(_curve);

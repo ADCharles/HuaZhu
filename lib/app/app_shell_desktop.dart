@@ -1,6 +1,43 @@
 part of 'app_shell.dart';
 
-extension _Desktop on _AppShellState {
+extension _AppShellDesktop on _AppShellState {
+  bool get _desktopShell =>
+      !kIsWeb &&
+      !Platform.isAndroid &&
+      !Platform.isIOS &&
+      (defaultTargetPlatform == TargetPlatform.windows ||
+          defaultTargetPlatform == TargetPlatform.macOS ||
+          defaultTargetPlatform == TargetPlatform.linux);
+
+  bool get _headerRefreshing =>
+      _runtime.loginActivity != null ||
+      _secondaryLoginInProgress ||
+      _headerSessionRefreshing ||
+      _switchingAuthMode != null ||
+      _dataSyncLoading ||
+      _activeRecoveryLabel.isNotEmpty ||
+      _syncItems(
+        includeFetched: true,
+      ).any((item) => item.state == SettingsSyncState.pending);
+
+  bool get _showMessagesRailItem =>
+      _runtime.activeAccount?.authMode == AuthMode.mobile &&
+      !_settings.hideMessagesEntry;
+
+  bool get _workbenchSubpageOpen =>
+      _showWorkbenchSearch ||
+      _showSmartWork ||
+      _showPhysics ||
+      _showEnhancements ||
+      _showMobileApplications ||
+      _showCampusApplications ||
+      _showNoticesCalendar;
+
+  bool get _desktopWorkbenchLanding =>
+      _desktopShell && _selected == AppTab.workbench && !_workbenchSubpageOpen;
+
+  void _openDesktopDetail() => _setState(() => _desktopDetailOpen = true);
+
   String _railIcon(AppTab tab) => switch (tab) {
     AppTab.calendar => 'desktop_calendar.svg',
     AppTab.workbench => 'desktop_workbench.svg',
@@ -15,125 +52,108 @@ extension _Desktop on _AppShellState {
     AppTab.settings => '设置',
   };
 
-  Widget _desktop() {
-    return LayoutBuilder(
-      builder: (context, box) {
-        final width = (box.maxWidth * .3).clamp(360.0, 480.0);
-        final narrow = box.maxWidth < 860;
-        return Row(
+  Widget _buildDesktopScaffold(
+    AccountIdentity? account, {
+    required bool includeWeb,
+  }) {
+    final titleHeight = _desktopTitleBarHeight;
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      body: MediaQuery.removePadding(
+        context: context,
+        removeTop: true,
+        child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            SizedBox(height: titleHeight),
             Expanded(
-              child: Offstage(
-                offstage: _chatOpen && narrow,
-                child: _workspace(),
-              ),
-            ),
-            if (_chatOpen)
-              SizedBox(
-                width: narrow ? box.maxWidth : width,
-                child: MediaQuery(
-                  data: MediaQuery.of(context).copyWith(
-                    size: Size(narrow ? box.maxWidth : width, box.maxHeight),
-                  ),
-                  child: EcjtuPaneSurface(
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        const Positioned(
-                          left: 0,
-                          right: EcjtuDesktopMetrics.captionReserve,
-                          top: 0,
-                          height: EcjtuDesktopMetrics.titleBarHeight,
-                          child: EcjtuWindowDragArea(),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(
-                            4,
-                            EcjtuDesktopMetrics.titleBarHeight,
-                            8,
-                            8,
-                          ),
-                          child: EcjtuDesktopContentPanel(
-                            child: LocalChat(
-                              onClose: () => _setState(() => _chatOpen = false),
-                            ),
-                          ),
-                        ),
-                      ],
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final secondary = _desktopSecondaryPanel();
+                  return EcjtuDesktopAdaptiveBody(
+                    rail: IgnorePointer(
+                      ignoring: _showAccountManager,
+                      child: _buildDesktopRail(account),
                     ),
-                  ),
-                ),
-              ),
-          ],
-        );
-      },
-    );
-  }
-
-  Widget _workspace() {
-    final account = _account;
-    final secondary = _desktopSecondaryPanel();
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        Scaffold(
-          backgroundColor: Colors.transparent,
-          body: MediaQuery.removePadding(
-            context: context,
-            removeTop: true,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const SizedBox(height: EcjtuDesktopMetrics.titleBarHeight),
-                Expanded(
-                  child: EcjtuDesktopAdaptiveBody(
-                    rail: _buildDesktopRail(account),
                     secondary: secondary,
                     preferContent:
-                        _selected == AppTab.calendar && !_communications,
-                    detailOpen: _desktopDetailOpen,
-                    minimumContentWidth:
-                        _selected == AppTab.workbench && !_communications
+                        _selected == AppTab.calendar && !_showMobileMessages,
+                    detailOpen: _desktopDetailOpen &&
+                        (!_desktopWorkbenchLanding || _showMobileMessages),
+                    minimumContentWidth: _selected == AppTab.workbench && !_showMobileMessages
                         ? 340
                         : EcjtuDesktopMetrics.minimumContentWithSecondary,
-                    overlayOpen: false,
+                    overlayOpen: _showAccountManager,
                     onBack: () => _setState(() => _desktopDetailOpen = false),
                     content: EcjtuDesktopContentPanel(
                       integrated: true,
                       child: EcjtuDesktopNavigationScope(
                         secondaryVisible: secondary != null,
-                        child: _body(),
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            IgnorePointer(
+                              ignoring: _showAccountManager,
+                              child: _buildPageBody(
+                                includeWeb: includeWeb,
+                                fullPhoneMessages: false,
+                              ),
+                            ),
+                            if (_showAccountManager)
+                              Positioned.fill(
+                                child: _buildAccountManagerOverlay(),
+                              ),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                ),
-              ],
+                  );
+                },
+              ),
             ),
-          ),
+          ],
         ),
-        Positioned(
-          left: 0,
-          top: 0,
-          right: _chatOpen ? 0 : EcjtuDesktopMetrics.captionReserve - 12,
-          height: EcjtuDesktopMetrics.titleBarHeight,
-          child: EcjtuDesktopTitleBar(
-            badge: AppEdition.badge,
-            accountName: _settings.showDesktopHeaderAccount
-                ? account.studentName
-                : null,
-            studentId: account.studentId,
-            accountTooltip: '个人信息',
-            onAccountPressed: () => _selectSettings(SettingsSection.profile),
-            date: _dateLabel,
-            syncStatus: '',
-            showSyncControls: _settings.showDataSyncControls,
-            refreshing: false,
-            reserveCaption: false,
-            onRefresh: _refresh,
-          ),
-        ),
-      ],
+      ),
+    );
+  }
+
+  double get _desktopTitleBarHeight => math.max(
+    MediaQuery.paddingOf(context).top,
+    EcjtuDesktopMetrics.titleBarHeight,
+  );
+
+  Widget _buildDesktopTitleBar(
+    AccountIdentity? account, {
+    required bool reserveCaption,
+  }) {
+    final week = _headerWeekLabel;
+    final sync = DataSyncText.fromFeedback(_headerSyncFeedback);
+    return EcjtuDesktopTitleBar(
+      badge: AppEdition.badge,
+      accountName: _settings.showDesktopHeaderAccount
+          ? account?.studentName
+          : null,
+      studentId: account?.studentId,
+      accountDetail: _settings.originalLoginSystem ? account?.authMode.displayName : null,
+      accountTooltip: account != null ? '个人信息' : null,
+      onAccountPressed: account != null
+          ? () {
+              _onRootNavigationChanged(_rootTabs.indexOf(AppTab.settings));
+              _setState(() {
+                _desktopDetailOpen = true;
+                _aiSettingsSection = SettingsSection.profile;
+                _aiSettingsRevision++;
+              });
+            }
+          : null,
+      date: '$_headerDateLabel ${week?.replaceAll(RegExp('[（）]'), '') ?? ''}'
+          .trim(),
+      syncStatus: sync.status,
+      syncTime: sync.time,
+      refreshing: _headerRefreshing,
+      showSyncControls: _settings.showDataSyncControls,
+      reserveCaption: reserveCaption,
+      onRefresh: _requestDataRefresh,
     );
   }
 
@@ -152,18 +172,12 @@ extension _Desktop on _AppShellState {
         child: Column(
           children: [
             const SizedBox(height: 4),
-            for (
-              var index = 0;
-              index < _AppShellState._rootTabs.length;
-              index++
-            )
-              if (_AppShellState._rootTabs[index] != AppTab.settings)
+            for (var index = 0; index < _rootTabs.length; index++)
+              if (_rootTabs[index] != AppTab.settings)
                 EcjtuDesktopRailItem(
-                  icon: _railIcon(_AppShellState._rootTabs[index]),
-                  label: _railLabel(_AppShellState._rootTabs[index]),
-                  selected:
-                      rootSelected &&
-                      _selected == _AppShellState._rootTabs[index],
+                  icon: _railIcon(_rootTabs[index]),
+                  label: _railLabel(_rootTabs[index]),
+                  selected: rootSelected && _selected == _rootTabs[index],
                   onPressed: () => _onRootNavigationChanged(index),
                 ),
             if (_showMessagesRailItem)
@@ -171,23 +185,28 @@ extension _Desktop on _AppShellState {
                 icon: 'communication.svg',
                 label: '通讯',
                 selected: _showMobileMessages,
+                badge: mobileMessagesEntryBadgeCount(
+                  settings: _settings,
+                  authMode: account?.authMode,
+                  mailUnread: _mobileMessages.unreadCount,
+                  chatUnread: _chatUnreadCount,
+                ),
                 onPressed: _openMobileMessages,
               ),
             const Spacer(),
-
-            EcjtuDesktopRailItem(
-              icon: 'desktop_ai.svg',
-              label: 'AI',
-              selected: false,
-              onPressed: _openChat,
-            ),
+            if (RemoteFeatures.chat && _hasApplicationAccess)
+              EcjtuDesktopRailItem(
+                icon: 'desktop_ai.svg',
+                label: 'AI',
+                selected: false,
+                onPressed: () => unawaited(_openAiChat()),
+              ),
             EcjtuDesktopRailItem(
               icon: 'desktop_settings.svg',
               label: '设置',
               selected: rootSelected && _selected == AppTab.settings,
-              onPressed: () => _onRootNavigationChanged(
-                _AppShellState._rootTabs.indexOf(AppTab.settings),
-              ),
+              onPressed: () =>
+                  _onRootNavigationChanged(_rootTabs.indexOf(AppTab.settings)),
             ),
             const SizedBox(height: 6),
           ],
@@ -196,14 +215,8 @@ extension _Desktop on _AppShellState {
     );
   }
 
-  Widget _desktopSettingsLink(SettingsSection section, String title) =>
-      EcjtuDesktopSecondaryItem(
-        title: title,
-        selected: _section == section,
-        onPressed: () => _selectSettings(section),
-      );
   Widget? _desktopSecondaryPanel() {
-    if (_showMobileMessages) {
+    if (_showMobileMessages)
       return EcjtuDesktopSecondaryPanel(
         onNavigate: _openDesktopDetail,
         title: '通讯',
@@ -219,7 +232,6 @@ extension _Desktop on _AppShellState {
             ),
         ],
       );
-    }
     if (_selected == AppTab.calendar) {
       final weekStart = DateUtils.dateOnly(
         _calendarDate,
@@ -253,8 +265,7 @@ extension _Desktop on _AppShellState {
         children: [
           EcjtuDesktopSecondaryGroup(
             key: ValueKey('calendar-week-$weekStart'),
-            title:
-                '2026.1 第${DemoAccounts.calendar(_accountIndex, _calendarDate).teachingWeek}周',
+            title: _displayCalendarContext.displayText,
             initiallyExpanded: true,
             children: [
               for (var day = 0; day < 7; day++)
@@ -276,11 +287,17 @@ extension _Desktop on _AppShellState {
       return EcjtuDesktopSecondaryPanel(
         onNavigate: _openDesktopDetail,
         title: '设置',
-        footer: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Text(
-            '版本号：${AppEdition.displayVersionLabel}',
-            style: Theme.of(context).textTheme.bodySmall,
+        footer: AiProtectedControls(
+          child: InkWell(
+            onTap: () => _settingsPageKey.currentState?.handleVersionTap(),
+            borderRadius: BorderRadius.circular(6),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Text(
+                '版本号：${AppEdition.displayVersionLabel}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
           ),
         ),
         children: [
@@ -291,14 +308,16 @@ extension _Desktop on _AppShellState {
           _desktopSettingsLink(SettingsSection.appearance, '显示模式'),
           _desktopSettingsLink(SettingsSection.cache, '缓存管理'),
           _desktopSettingsLink(SettingsSection.components, '组件管理'),
-
+          if (RemoteFeatures.connection)
+            _desktopSettingsLink(SettingsSection.aiConnection, 'AI 连接'),
+          _desktopSettingsLink(SettingsSection.donation, '支持开发'),
           if (_settings.experimentalMultiAccount)
             EcjtuDesktopSecondaryGroup(
               key: const ValueKey('settings-accounts'),
               title: '账号管理',
               children: [
                 _desktopSettingsLink(SettingsSection.profile, '个人信息'),
-
+                _desktopSettingsLink(SettingsSection.addAccount, '添加账户'),
                 _desktopSettingsLink(SettingsSection.accountList, '已添加账户'),
               ],
             ),
@@ -307,6 +326,12 @@ extension _Desktop on _AppShellState {
             title: '关于',
             children: [
               _desktopSettingsLink(SettingsSection.about, '应用介绍与更新'),
+              _desktopSettingsLink(SettingsSection.terms, '用户协议'),
+              _desktopSettingsLink(SettingsSection.privacy, '隐私政策'),
+              _desktopSettingsLink(
+                SettingsSection.personalInformation,
+                '个人信息收集清单',
+              ),
               _desktopSettingsLink(SettingsSection.openSource, '开源软件声明'),
             ],
           ),
@@ -323,7 +348,7 @@ extension _Desktop on _AppShellState {
         onNavigate: _openDesktopDetail,
         title: '教务',
         children: [
-          for (final (page, title, _) in pages)
+          for (final (page, title, icon) in pages)
             if (page == AcademicPage.curriculum)
               EcjtuDesktopSecondaryGroup(
                 title: title,
@@ -344,7 +369,10 @@ extension _Desktop on _AppShellState {
                       title: label,
                       selected:
                           _academicPage == page && _academicToolView == view,
-                      onPressed: () => _openAcademic(page, toolView: view),
+                      onPressed: () => _onAcademicNavigationChanged(
+                        page.index + 1,
+                        toolView: view,
+                      ),
                     ),
                 ],
               )
@@ -365,8 +393,8 @@ extension _Desktop on _AppShellState {
                           _academicPage == page &&
                           _arrangementSection == section,
                       onPressed: () {
-                        _openAcademic(page);
-                        _setState(() => _arrangementSection = section);
+                        _onAcademicNavigationChanged(page.index + 1);
+                        _onArrangementSectionChanged(section);
                       },
                     ),
                 ],
@@ -375,58 +403,217 @@ extension _Desktop on _AppShellState {
               EcjtuDesktopSecondaryItem(
                 title: title,
                 selected: _academicPage == page,
-                onPressed: () => _openAcademic(page),
+                onPressed: () => _onAcademicNavigationChanged(page.index + 1),
               ),
         ],
       );
     }
     if (_selected == AppTab.workbench) {
+      final entries = WorkbenchCatalog.forAuthMode(
+        _runtime.activeAccount?.authMode, includeUnavailable: true,
+      );
+      bool open(WorkbenchDestination destination) => switch (destination) {
+        WorkbenchDestination.smartWork => _showSmartWork,
+        WorkbenchDestination.physics => _showPhysics,
+        WorkbenchDestination.enhancements => _showEnhancements,
+        WorkbenchDestination.mobileApplications => _showMobileApplications,
+        WorkbenchDestination.campusApplications => _showCampusApplications,
+        WorkbenchDestination.noticesAndCalendar => _showNoticesCalendar,
+      };
       return EcjtuDesktopSecondaryPanel(
         onNavigate: _openDesktopDetail,
         title: '工作台',
         search: EcjtuDesktopWorkbenchSearch(
-          key: ValueKey(_accountIndex),
-          noticesAvailable: true,
-          loadEntries: () async =>
-              LocalWorkbenchData(_accountIndex).searchEntries([]),
+          key: ValueKey(
+            'desktop-search-${_runtime.activeAccount?.studentId}-${_settings.offlineMode}-${RemoteFeatures.current.generation}',
+          ),
+          noticesAvailable: _runtime.activeAccount?.authMode != AuthMode.jwxt,
+          loadEntries: () => _runtime.loadWorkbenchSearchEntries(
+            offline: _settings.offlineMode,
+          ),
           onOpen: (entry) {
             _openDesktopDetail();
-            _workKey.currentState?.openResult(entry);
+            _openWorkbenchSearchEntry(entry);
           },
         ),
         children: [
-          for (final (title, pages) in const [
-            ('智慧学工', ['学工服务', '学工信息', '学工通知']),
-            ('物理实验', <String>[]),
-            ('增强插件', ['快速评教']),
-            ('移动应用', <String>[]),
-            ('交大应用', <String>[]),
-            ('通知', <String>[]),
-            ('校历', <String>[]),
-            ('浏览器', <String>[]),
-          ])
-            if (pages.isEmpty)
-              EcjtuDesktopSecondaryItem(
-                title: title,
-                selected: title == _workPage,
-                onPressed: () => _openWorkbench(title),
-              )
-            else
+          for (final entry in entries)
+            if (entry.destination == WorkbenchDestination.smartWork)
               EcjtuDesktopSecondaryGroup(
-                key: ValueKey(title),
-                title: title,
+                key: const ValueKey('workbench-smartwork-functions'),
+                title: entry.title,
                 children: [
-                  for (final item in pages)
+                  for (final (view, title, icon) in [
+                    (
+                      SmartWorkPageView.serviceMenu,
+                      '学工服务',
+                      'smart_work_grid.svg',
+                    ),
+                    (SmartWorkPageView.menu, '学工信息', 'desktop_academic.svg'),
+                    (
+                      SmartWorkPageView.notifications,
+                      '学工通知',
+                      'desktop_messages.svg',
+                    ),
+                  ])
                     EcjtuDesktopSecondaryItem(
-                      title: item,
-                      selected: _workPage == item,
-                      onPressed: () => _openWorkbench(item),
+                      title: title,
+                      selected:
+                          (_showSmartWork &&
+                          (_smartWorkPage == view ||
+                              (view == SmartWorkPageView.menu &&
+                                  !const {
+                                    SmartWorkPageView.module,
+                                    SmartWorkPageView.serviceMenu,
+                                    SmartWorkPageView.notifications,
+                                  }.contains(_smartWorkPage)))),
+                      onPressed: () {
+                        _openWorkbenchDestination(
+                          WorkbenchDestination.smartWork,
+                        );
+                        _setState(() => _smartWorkPage = view);
+                      },
                     ),
                 ],
+              )
+            else if (entry.destination == WorkbenchDestination.enhancements)
+              EcjtuDesktopSecondaryGroup(
+                key: const ValueKey('workbench-enhancement-functions'),
+                title: entry.title,
+                children: [
+                  EcjtuDesktopSecondaryItem(
+                    title: '快速辅导员评价',
+                    selected: false,
+                    onPressed: _openCounselorEvaluation,
+                  ),
+                  EcjtuDesktopSecondaryItem(
+                    title: '快速学生互评',
+                    selected: false,
+                    onPressed: () async {
+                      if (await confirmQuickStudentEvaluation(context) &&
+                          mounted) {
+                        await _openMutualEvaluation();
+                      }
+                    },
+                  ),
+                  for (final (view, title, icon) in [
+                    (
+                      EnhancementsPageView.teachingEvaluation,
+                      '快速评教',
+                      'smart_work_clipboard.svg',
+                    ),
+                    (
+                      EnhancementsPageView.leave,
+                      '快速请假',
+                      'smart_work_clipboard.svg',
+                    ),
+                    if (_runtime.activeAccount?.authMode == AuthMode.mobile)
+                      (
+                        EnhancementsPageView.electricity,
+                        '电费充值',
+                        'smart_work_wallet.svg',
+                      ),
+                    (
+                      EnhancementsPageView.campusNetwork,
+                      '校园网登录',
+                      'smart_work_lock.svg',
+                    ),
+                  ])
+                    EcjtuDesktopSecondaryItem(
+                      title: title,
+                      selected: _showEnhancements && _enhancementPage == view,
+                      onPressed: () {
+                        _openWorkbenchDestination(
+                          WorkbenchDestination.enhancements,
+                        );
+                        _setState(() => _enhancementPage = view);
+                      },
+                    ),
+                  EcjtuDesktopSecondaryItem(
+                    title: '学习通网页版',
+                    selected: false,
+                    onPressed: () => unawaited(_openOnlineLearning()),
+                  ),
+                ],
+              )
+            else if (entry.destination == WorkbenchDestination.physics)
+              EcjtuDesktopSecondaryGroup(
+                title: entry.title,
+                key: const ValueKey('workbench-physics-functions'),
+                children: [
+                  EcjtuDesktopSecondaryItem(
+                    title: '物理实验官网',
+                    selected: false,
+                    onPressed: () => unawaited(_openPhysicsOfficial()),
+                  ),
+                  EcjtuDesktopSecondaryItem(
+                    title: '物理实验计算器',
+                    selected: _showPhysics,
+                    onPressed: () {
+                      _openWorkbenchDestination(WorkbenchDestination.physics);
+                      _setState(() => _physicsCatalogOpen = true);
+                    },
+                  ),
+                ],
+              )
+            else if (entry.destination ==
+                WorkbenchDestination.noticesAndCalendar) ...[
+              for (final (calendar, label) in [(false, '通知'), (true, '校历')])
+                EcjtuDesktopSecondaryItem(
+                  title: label,
+                  selected:
+                      _showNoticesCalendar && _noticesCalendarOpen == calendar,
+                  onPressed: () {
+                    _openWorkbenchDestination(
+                      WorkbenchDestination.noticesAndCalendar,
+                    );
+                    _setState(() {
+                      _noticesCalendarOpen = calendar;
+                      _noticesCalendarNavigationRevision++;
+                    });
+                  },
+                ),
+            ] else
+              EcjtuDesktopSecondaryItem(
+                title: entry.title,
+                selected: !_showWorkbenchSearch && open(entry.destination),
+                onPressed: () => _openWorkbenchDestination(entry.destination),
               ),
+          if (Platform.isWindows)
+            ValueListenableBuilder<bool>(
+              valueListenable: _browserSidebarOpening,
+              builder: (context, opening, child) => EcjtuDesktopSecondaryItem(
+                title: '浏览器',
+                selected: opening || (_browserPaneVisible && !_aiPaneActive),
+                opensDetail: false,
+                onPressed: _openBrowserFromWorkbench,
+              ),
+            ),
         ],
       );
     }
     return null;
+  }
+
+  Widget _desktopSettingsLink(SettingsSection section, String title) =>
+      EcjtuDesktopSecondaryItem(
+        title: title,
+        selected:
+            _selected == AppTab.settings &&
+            (_aiSettingsSection ?? SettingsSection.data) == section,
+        onPressed: () => _showSettingsSection(section),
+      );
+
+  void _showSettingsSection(SettingsSection? section) {
+    if (section == SettingsSection.aiConnection && !RemoteFeatures.connection) return;
+    _dismissAiPage();
+    if (_selected != AppTab.settings) {
+      _onRootNavigationChanged(_rootTabs.indexOf(AppTab.settings));
+    }
+    _setState(() {
+      _aiSettingsSection = section;
+      if (!_desktopShell) _mobileDetailTabs.add(AppTab.settings);
+      _aiSettingsRevision++;
+    });
   }
 }

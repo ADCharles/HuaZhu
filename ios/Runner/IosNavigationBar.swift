@@ -197,6 +197,9 @@ final class IosNavigationBar: NSObject, FlutterPlatformView, UITabBarDelegate {
           let index = items.firstIndex(where: { $0 === item }),
           labels.indices.contains(index) else { return }
     selectedIndex = index
+    #if DEBUG
+    NSLog("[IosTabSelection] delegate index=%d count=%d", index, labels.count)
+    #endif
     channel.invokeMethod("select", arguments: ["index": index, "labels": labels])
   }
 }

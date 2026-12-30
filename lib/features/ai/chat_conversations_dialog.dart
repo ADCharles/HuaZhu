@@ -1,9 +1,10 @@
 import '../../widgets/ios_glass.dart';
 import '../../platform/ios_platform.dart';
+import 'package:huazhu/widgets/ecjtu_feedback.dart';
 import '../../widgets/ecjtu_mobile_shell.dart' show EcjtuMobileHeader;
 import '../../widgets/mobile_sheet.dart';
 import '../../widgets/mobile_sheet_header.dart';
-import 'package:flutter/services.dart' show HapticFeedback;
+import 'package:flutter/services.dart' show HapticFeedback, LogicalKeyboardKey;
 import 'package:liquid_glass_widgets/kyant_backdrop.dart' show LocalBackdropScope, NativeBackdropStack, NativeBackdrop;
 import '../../widgets/mobile_glass_search.dart';
 import 'chat_models.dart';
@@ -16,16 +17,112 @@ import 'package:huazhu/widgets/ecjtu_text_field.dart';
 import 'package:huazhu/widgets/ecjtu_text_context_menu.dart';
 import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
 
 import '../../widgets/ecjtu_widgets.dart';
 import 'chat_controller.dart';
 import 'chat_inline_page.dart';
 import 'chat_ui_widgets.dart';
+import 'chat_execution_mode.dart';
 
 typedef AiChatConversationItem = ({String id, String title});
 
+class AiChatConversationSidebar extends StatelessWidget {
+  const AiChatConversationSidebar({
+    super.key,
+    required this.controller,
+    this.onSettings,
+    this.onBack,
+    this.backTitle = '返回工作台',
+  });
+  final AiChatController controller;
+  final VoidCallback? onSettings, onBack;
+  final String backTitle;
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      color: Theme.of(context).colorScheme.surfaceContainerLow,
+      border: Border(
+        right: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
+      ),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Align(
+          alignment: Alignment.centerLeft,
+          child: AiChatCompactAction(
+            tooltip: '设置',
+            icon: Icons.settings_outlined,
+            label: '设置',
+            onPressed: onSettings,
+          ),
+        ),
+        const SizedBox(height: 12),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: AiChatCompactAction(
+            tooltip: '新对话',
+            glyph: const EcjtuIcon('smart_work_clipboard', size: 17),
+            label: '新对话',
+            onPressed: _idle(controller) ? controller.newConversation : null,
+          ),
+        ),
+        const SizedBox(height: 12),
+        Expanded(
+          child: _localList(
+            controller,
+            listKey: const ValueKey('ai-conversation-sidebar-list'),
+          ),
+        ),
+        if (onBack != null)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: EcjtuBackAction(label: backTitle, onPressed: onBack),
+          ),
+      ],
+    ),
+  );
+}
+
 bool _idle(AiChatController controller) =>
     !controller.loading && !controller.saving;
+Widget _localList(
+  AiChatController controller, {
+  Key? listKey,
+  VoidCallback? onOpen,
+}) => _ConversationList(
+  listKey: listKey,
+  sessions: [
+    for (final session in controller.visibleSessions)
+      (id: session.id, title: session.title),
+  ],
+  selected: controller.activeSessionId,
+  enabled: _idle(controller),
+  onSelect: (id) async {
+    await controller.switchConversation(id);
+    onOpen?.call();
+  },
+  onRename: controller.renameConversation,
+  onDelete: controller.deleteConversation,
+);
+
+class AiChatConversationsPopover extends StatelessWidget {
+  const AiChatConversationsPopover({
+    super.key,
+    required this.controller,
+    this.onManage,
+  });
+  final AiChatController controller;
+  final VoidCallback? onManage;
+  @override
+  Widget build(BuildContext context) => AiChatCompactAction(
+    tooltip: '对话记录',
+    glyph: const EcjtuIcon('smart_work_list', size: 17),
+    onPressed: onManage,
+  );
+}
 
 class AiChatConversationsDialog extends StatefulWidget {
   const AiChatConversationsDialog({
@@ -66,6 +163,7 @@ class _ConversationsDialogState extends State<AiChatConversationsDialog> {
     final running = controller.runningConversations;
     final selected = controller.activeSessionId;
     final mobile = AiChatConversationApi.mobileTitles;
+    final agent = controller.supportsAgentMode;
     late final hasContent =
         widget.hasDraft ||
         (widget.hasEntries ?? controller.entries.isNotEmpty) ||
@@ -80,6 +178,7 @@ class _ConversationsDialogState extends State<AiChatConversationsDialog> {
     // Compare only the displayed metadata, without retaining message histories.
     final page = _page;
     if (mobile &&
+        !agent &&
         page != null &&
         page.selected == selected &&
         page.loading == controller.loading &&
@@ -94,6 +193,7 @@ class _ConversationsDialogState extends State<AiChatConversationsDialog> {
         if (index >= page.sessions.length ||
             page.sessions[index].id != session.id ||
             page.sessions[index].title != session.title ||
+            page.sessionModes[session.id] != session.mode ||
             page.pinnedSessions.contains(session.id) != session.pinned) {
           same = false;
           break;
@@ -105,10 +205,16 @@ class _ConversationsDialogState extends State<AiChatConversationsDialog> {
 
     final items = <AiChatConversationItem>[];
     final pinned = <String>{};
+    final modes = <String, AiChatMode>{};
+    final workspaces = <String, String>{};
     for (final session in sessions) {
       if (!visible(session)) continue;
       items.add((id: session.id, title: session.title));
       if (session.pinned) pinned.add(session.id);
+      modes[session.id] = session.mode;
+      if (agent && session.mode == AiChatMode.agent) {
+        workspaces[session.id] = controller.sessionWorkspace(session);
+      }
     }
     return _page = AiChatConversationListPage(
       onSettings: widget.onSettings,
@@ -117,7 +223,12 @@ class _ConversationsDialogState extends State<AiChatConversationsDialog> {
       selected: selected,
       loading: controller.loading,
       historyError: controller.memoryError,
+      workspaces: agent ? controller.workspaces : const [],
+      sessionModes: modes,
+      sessionWorkspaces: workspaces,
+      activeWorkspace: agent ? controller.workspace : '',
       runningSessions: running,
+      onMove: controller.moveConversation,
       enabled: _idle(controller),
       running: controller.busy,
       onStop: controller.cancel,
@@ -152,8 +263,13 @@ class AiChatConversationListPage extends StatefulWidget {
     this.navigation,
     this.loading = false,
     this.historyError,
+    this.workspaces = const [],
+    this.sessionWorkspaces = const {},
+    this.activeWorkspace = '',
     this.runningSessions = const {},
     this.pinnedSessions = const {},
+    this.onMove,
+    this.sessionModes = const {},
     this.onSettings,
   });
   final VoidCallback? onSettings;
@@ -164,7 +280,12 @@ class AiChatConversationListPage extends StatefulWidget {
   final VoidCallback onBack;
   final VoidCallback? onStop;
   final Widget? navigation;
+  final List<String> workspaces;
+  final Map<String, String> sessionWorkspaces;
+  final Map<String, AiChatMode> sessionModes;
+  final String activeWorkspace;
   final Set<String> runningSessions, pinnedSessions;
+  final Future<void> Function(String, String)? onMove;
   final Future<void> Function(String) onSelect, onDelete;
   final Future<void> Function(String, String) onRename;
   final Future<void> Function() onNew;
@@ -299,76 +420,120 @@ class _ConversationListPageState extends State<AiChatConversationListPage> {
     _selection.removeWhere((id) => !ids.contains(id));
   }
 
-  final _menu = liquid.GlassPopoverController();
   final _historySource = GlobalKey();
-  final _menuAnchor = ValueNotifier<Rect?>(null);
+  bool _menuOpen = false;
+  LocalHistoryEntry? _selectionHistory;
 
-  @override
-  void dispose() {
-    _menuAnchor.dispose();
-    super.dispose();
-  }
-  _ConversationRowState? _menuTarget;
-  String? _menuId;
-  List<String> _menuItems = const [];
-
-  void _showMenu(_ConversationRowState row) {
-    if (_menu.isOpen || _selecting) return;
-    final host = context.findRenderObject();
+  Future<void> _showMenu(_ConversationRowState row) async {
+    if (_menuOpen || _selecting) return;
     final tile = row.context.findRenderObject();
-    if (host is! RenderBox || tile is! RenderBox || !tile.hasSize) return;
-    final origin = tile.localToGlobal(Offset.zero, ancestor: host);
-    _menuAnchor.value = origin & tile.size;
-    // The row can leave the tree before the closing overlay finishes painting.
-    _menuItems = row._items;
-    _menuTarget = row;
-    _menuId = row.widget.session.id;
+    final overlay = Navigator.of(context, rootNavigator: true).overlay?.context.findRenderObject();
+    if (tile is! RenderBox || overlay is! RenderBox || !tile.hasSize) return;
+    final rect = Rect.fromPoints(
+      tile.localToGlobal(Offset.zero, ancestor: overlay),
+      tile.localToGlobal(tile.size.bottomRight(Offset.zero), ancestor: overlay),
+    );
+    final id = row.widget.session.id;
+    final items = row._items;
+    final colors = EcjtuGlass.of(context);
+    final settings = MobileChromeButton.menuMaterial(context).copyWith(
+      glassColor: colors.dark ? const Color(0xC6252529) : const Color(0xDCF9F9FB),
+      blur: 12,
+      backdropLens: (height: 12.0, amount: 16.0),
+    );
+    final media = MediaQuery.of(context);
+    final width = (overlay.size.width - 32).clamp(0.0, 246.0);
+    final left = rect.left.clamp(16.0, overlay.size.width - width - 16);
+    final rowHeight = (media.textScaler.scale(17) * 1.3 + 18).clamp(46.0, double.infinity);
+    final bottom = overlay.size.height - media.viewInsets.bottom - media.padding.bottom - 12;
+    final top = media.padding.top + 12;
+    final below = bottom - rect.bottom - 5;
+    final above = rect.top - top - 5;
+    final full = rowHeight * items.length + 21;
+    final upward = below < full && above > below;
+    final height = (upward ? above : below).clamp(0.0, full);
+    final y = upward ? rect.top - height - 5 : rect.bottom + 5;
+    _menuOpen = true;
     HapticFeedback.selectionClick();
     row._highlight(true);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      if (_selecting || !row.mounted || row.widget.session.id != _menuId) {
-        row._highlight(false);
-        return;
+    try {
+      final action = await showGeneralDialog<String>(
+        context: context,
+        barrierLabel: '收起菜单',
+        barrierDismissible: true,
+        barrierColor: const Color(0x18000000),
+        transitionDuration: const Duration(milliseconds: 185),
+        pageBuilder: (ctx, _, _) => Stack(children: [
+          Positioned(
+            top: y, left: left, width: width, height: height,
+            child: LocalBackdropScope(
+              source: _historySource,
+              child: Material(type: MaterialType.transparency,
+                child: liquid.AdaptiveGlass(
+                  settings: settings,
+                  shape: const liquid.LiquidRoundedSuperellipse(borderRadius: 25),
+                  quality: liquid.GlassQuality.premium,
+                  child: row._menuContent((action) => Navigator.of(ctx).pop(action), colors, items, rowHeight),
+                ),
+              ),
+            ),
+          ),
+        ]),
+        transitionBuilder: (_, animation, _, child) {
+          final progress = Curves.easeOutCubic.transform(animation.value);
+          return Transform.scale(
+            origin: Offset(left + 24 - overlay.size.width / 2,
+                (upward ? y + height : y) - overlay.size.height / 2),
+            scale: .88 + .12 * progress,
+            child: Opacity(opacity: progress, child: child),
+          );
+        },
+      );
+      if (action != null && mounted && row.mounted && row.widget.session.id == id) {
+        row._act(action);
       }
-      _menu.open();
+    } finally {
+      _menuOpen = false;
+      if (row.mounted) row._highlight(false);
+    }
+  }
+
+  void _endSelection() {
+    final entry = _selectionHistory;
+    _selectionHistory = null;
+    entry?.remove();
+    if (!mounted || !_selecting) return;
+    setState(() {
+      _selecting = false;
+      _selection.clear();
+      _query = '';
+      _error = null;
     });
   }
 
-  Widget _rowMenu(BuildContext context) {
-    final colors = EcjtuGlass.of(context);
-    final rowHeight = (MediaQuery.textScalerOf(context).scale(17) * 1.3 + 16)
-        .clamp(44.0, double.infinity);
-    return liquid.GlassPopover(
-      controller: _menu,
-      alignment: liquid.GlassMenuAlignment.topLeft,
-      anchorGap: 4,
-      onClose: () => _menuTarget?._highlight(false),
-      showTriggerGhost: false,
-      enableInteractionGlow: false,
-      interactionScale: 1,
-      stretch: 0,
-      inScene: NativeBackdrop.enabled && Theme.of(context).platform == TargetPlatform.android,
-      settings: MobileChromeButton.menuMaterial(context),
-      blurRampDuration: Duration.zero,
-      popoverWidth: (MediaQuery.sizeOf(context).width - 40).clamp(160.0, 228.0),
-      popoverBorderRadius: 25,
-      screenPadding: const EdgeInsets.fromLTRB(16, 16, 16, 80),
-      triggerBuilder: (_, _) => const IgnorePointer(child: SizedBox.square(dimension: 44)),
-      contentBuilder: (_, close) {
-        final target = _menuTarget;
-        if (target == null || !target.mounted || target.widget.session.id != _menuId) {
-          return const SizedBox.shrink();
-        }
-        return target._menuContent(close, colors, _menuItems, rowHeight);
-      },
-    );
+  void _startSelection([String? id]) {
+    if (!_selecting && AiChatConversationApi.mobileTitles) {
+      final route = ModalRoute.of(context);
+      if (route != null) {
+        _selectionHistory = LocalHistoryEntry(onRemove: () {
+          _selectionHistory = null;
+          if (mounted) _endSelection();
+        }, impliesAppBarDismissal: false);
+        route.addLocalHistoryEntry(_selectionHistory!);
+      }
+    }
+    setState(() {
+      _selecting = true;
+      if (id != null) _selection.add(id);
+    });
   }
 
-  void _startSelection(String id) => setState(() {
-    _selecting = true;
-    _selection.add(id);
-  });
+  @override
+  void dispose() {
+    _selecting = false;
+    _selectionHistory?.remove();
+    super.dispose();
+  }
 
   void _toggle(String id) => setState(() {
     if (!_selection.remove(id)) _selection.add(id);
@@ -376,7 +541,8 @@ class _ConversationListPageState extends State<AiChatConversationListPage> {
 
   Future<void> _deleteSelected() async {
     if (_deleting) return;
-    final ids = _selection.toList();
+    final ids = _selection.toList(growable: false);
+    if (ids.isEmpty || !await _confirmConversationDelete(context, ids.length) || !mounted) return;
     setState(() {
       _error = null;
       _deleting = true;
@@ -391,13 +557,16 @@ class _ConversationListPageState extends State<AiChatConversationListPage> {
         }
       }
     } finally {
-      if (mounted) setState(() => _deleting = false);
+      if (mounted) {
+        setState(() => _deleting = false);
+        if (_selection.isEmpty) _endSelection();
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final query = _query.toLowerCase();
+    final query = _query.trim().toLowerCase();
     final unique = {for (final item in widget.sessions) item.id: item}.values;
     final sessions = query.isEmpty
         ? unique.toList()
@@ -413,6 +582,11 @@ class _ConversationListPageState extends State<AiChatConversationListPage> {
     final onStop = widget.onStop;
     final onNew = widget.onNew;
     final navigation = widget.navigation;
+    final workspaces = widget.workspaces;
+    final onMove = widget.onMove;
+    final sessionWorkspaces = widget.sessionWorkspaces;
+    final activeWorkspace = widget.activeWorkspace;
+    final runningSessions = widget.runningSessions;
     final onSelect = widget.onSelect;
     final onRename = widget.onRename;
     final onDelete = widget.onDelete;
@@ -421,14 +595,13 @@ class _ConversationListPageState extends State<AiChatConversationListPage> {
     final body = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (mobile && !_selecting)
-            const SizedBox(height: EcjtuMobileHeader.topGap + EcjtuMobileHeader.toolbarExtent),
-          if (!mobile || _selecting)
+
+          if (!mobile)
           Padding(
             padding: const EdgeInsets.all(12),
             child: Column(
               children: [
-                if (!mobile) EcjtuTextField(
+                EcjtuTextField(
                   key: const ValueKey('ai-conversation-search'),
                   decoration: const InputDecoration(hintText: '搜索对话'),
                   onChanged: (value) => setState(() => _query = value),
@@ -441,10 +614,7 @@ class _ConversationListPageState extends State<AiChatConversationListPage> {
                     AiChatAction(
                       label: _selecting ? '完成' : '多选',
                       onPressed: enabled
-                          ? () => setState(() {
-                              _selecting = !_selecting;
-                              _selection.clear();
-                            })
+                          ? (_selecting ? _endSelection : () => _startSelection())
                           : null,
                     ),
                     if (_selecting) ...[
@@ -480,9 +650,12 @@ class _ConversationListPageState extends State<AiChatConversationListPage> {
               sourceKey: mobile ? _historySource : null,
               sheet: mobile,
               children: [
-                sessions.isEmpty
+                _HistoryViewport(
+                  mobile: mobile,
+                  hasFooter: !_selecting || _selection.isNotEmpty,
+                  child: sessions.isEmpty
                 ? Align(
-                    alignment: Alignment.topCenter,
+                    alignment: mobile ? Alignment.center : Alignment.topCenter,
                     child: Padding(
                       padding: const EdgeInsets.all(20),
                       child: widget.loading
@@ -495,6 +668,23 @@ class _ConversationListPageState extends State<AiChatConversationListPage> {
                               ? '暂无对话记录' : '没有找到匹配的对话')),
                     ),
                   )
+                : workspaces.isNotEmpty && onMove != null
+                ? _WorkspaceConversations(
+                    workspaces: workspaces,
+                    sessions: sessions,
+                    sessionWorkspaces: sessionWorkspaces,
+                    activeWorkspace: activeWorkspace,
+                    selected: selected,
+                    enabled: enabled,
+                    runningSessions: runningSessions,
+                    onMove: onMove,
+                    onSelect: onSelect,
+                    onRename: onRename,
+                    onDelete: onDelete,
+                    sessionModes: widget.sessionModes,
+                    selection: _selection,
+                    onToggle: _selecting ? _toggle : null,
+                  )
                 : _ConversationList(
                     listKey: const ValueKey('ai-conversation-popover-list'),
                     sessions: sessions,
@@ -503,87 +693,149 @@ class _ConversationListPageState extends State<AiChatConversationListPage> {
                     onSelect: onSelect,
                     onRename: onRename,
                     onDelete: onDelete,
+                    sessionModes: widget.sessionModes,
                     selection: _selection,
                     onToggle: _selecting ? _toggle : null,
                   ),
+                ),
                 const SizedBox.shrink(),
               ],
             )),
           ),
-          if (mobile && !_selecting)
-            AiChatConversationDrawer.history(footer: true, Padding(
-              padding: const EdgeInsets.fromLTRB(24, 8, 24, 16),
-              child: Row(children: [
-                  CupertinoButton(
-                    color: EcjtuGlass.of(context).accent,
-                    minimumSize: const Size(100,50),
-                    borderRadius: BorderRadius.circular(25),
-                    padding: const EdgeInsets.symmetric(horizontal: 17),
-                    onPressed: enabled ? onNew : null,
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      Icon(CupertinoIcons.square_pencil, size: 22, color: EcjtuGlass.of(context).dark ? Colors.black : Colors.white),
-                      const SizedBox(width: 6),
-                      Text('新建', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w500, color: EcjtuGlass.of(context).dark ? Colors.black : Colors.white)),
-                    ]),
-                  ),
-                  const Spacer(),
-                  if (running && onStop != null)
-                    CupertinoButton(
-                      padding: EdgeInsets.zero,
-                      onPressed: onStop,
-                      child: const Icon(CupertinoIcons.stop_circle, semanticLabel: '停止'),
-                    ),
-                  _HistoryActions(
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      CupertinoButton(
-                        minimumSize: const Size.square(50),
-                        padding: EdgeInsets.zero,
-                        onPressed: enabled && !widget.loading ? _search : null,
-                        child: Icon(CupertinoIcons.search, color: EcjtuGlass.of(context).text, size: 23, semanticLabel: '搜索对话'),
-                      ),
-                      if (widget.onSettings != null)
-                        CupertinoButton(
-                          minimumSize: const Size.square(50),
-                          padding: EdgeInsets.zero,
-                          onPressed: widget.onSettings,
-                          child: Icon(CupertinoIcons.gear, color: EcjtuGlass.of(context).text, size: 23, semanticLabel: 'AI 设置'),
-                        ),
-                    ]),
-                  ),
-              ]),
-            )),
         ],
       );
     if (mobile) {
-      return Stack(
-        fit: StackFit.expand,
-        children: [
-          AiChatConversationDrawer.slide(body),
-          if (!_selecting)
-            Positioned(
-              top: EcjtuMobileHeader.topGap,
-              right: EcjtuMobileHeader.sideInset,
-              height: EcjtuMobileHeader.toolbarExtent,
-              child: Center(child: AiChatConversationDrawer.returnButton(onBack)),
-            ),
-          if (!IosPlatform.usesSystemGlass) ValueListenableBuilder<Rect?>(
-            valueListenable: _menuAnchor,
-            builder: (_, anchor, child) => anchor == null
-                ? const SizedBox.shrink()
-                : Positioned(
-                    left: anchor.left,
-                    top: anchor.top,
-                    width: 44,
-                    height: anchor.height,
-                    child: child!,
-                  ),
-            child: LocalBackdropScope(
-              source: _historySource,
-              child: _rowMenu(context),
-            ),
-          ),
-        ],
+      final palette = EcjtuGlass.of(context);
+      final ink = palette.text;
+      final accent = palette.accent;
+      Widget action(IconData icon, String label, VoidCallback? tap) =>
+          CupertinoButton(
+            minimumSize: const Size.square(44),
+            padding: EdgeInsets.zero,
+            onPressed: tap,
+            child: Icon(icon, size: 21, color: tap == null
+                ? palette.muted.withValues(alpha: .5)
+                : ink, semanticLabel: label),
+          );
+      Widget group(List<Widget> actions) => LocalBackdropScope(
+        source: _historySource,
+        child: _HistoryActions(child: Row(mainAxisSize: MainAxisSize.min, children: actions)),
       );
+      Widget command(IconData icon, String label, VoidCallback? tap, {bool primary = false}) {
+        final fill = primary ? accent : Color.alphaBlend(
+          accent.withValues(alpha: palette.dark ? .17 : .1), palette.mobileCanvas,
+        );
+        final text = tap == null
+            ? palette.muted
+            : primary
+                ? (ThemeData.estimateBrightnessForColor(fill) == Brightness.dark
+                    ? Colors.white : Colors.black87)
+                : accent;
+        return group([
+          CupertinoButton(
+            minimumSize: const Size.square(44),
+            borderRadius: BorderRadius.circular(22),
+            padding: const EdgeInsets.symmetric(horizontal: 13),
+            color: fill,
+            onPressed: tap,
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(icon, size: 19, color: text),
+              const SizedBox(width: 5),
+              Text(label, style: TextStyle(
+                fontSize: 16, fontWeight: FontWeight.w500, color: text,
+              )),
+            ]),
+          ),
+        ]);
+      }
+      return Stack(fit: StackFit.expand, children: [
+        ColoredBox(
+          color: palette.mobileCanvas,
+          child: Stack(fit: StackFit.expand, children: [
+            body,
+            if (_selecting) ...[
+              Positioned(
+                top: EcjtuMobileHeader.topGap,
+                left: EcjtuMobileHeader.sideInset, right: EcjtuMobileHeader.sideInset,
+                height: EcjtuMobileHeader.toolbarExtent,
+                child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                  group([CupertinoButton(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    onPressed: enabled ? _endSelection : null,
+                    child: Text('完成', style: TextStyle(color: accent, fontSize: 16, fontWeight: FontWeight.w500)),
+                  )]),
+                  Flexible(child: Text(_selection.isEmpty ? '选择对话' : '已选 ${_selection.length}', maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: ink, fontSize: 16, fontWeight: FontWeight.w500))),
+                  group([CupertinoButton(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    onPressed: !enabled || sessions.isEmpty ? null : () {
+                      final shown = sessions.map((s) => s.id).toSet();
+                      setState(() {
+                        if (_selection.containsAll(shown)) {
+                          _selection.removeAll(shown);
+                        } else {
+                          _selection.addAll(shown);
+                        }
+                      });
+                    },
+                    child: Text(sessions.isNotEmpty && sessions.every((s) => _selection.contains(s.id))
+                        ? '取消全选' : '全选', style: TextStyle(color: sessions.isEmpty ? palette.muted : accent, fontSize: 16)),
+                  )]),
+                ]),
+              ),
+              if (_selection.isNotEmpty)
+                Positioned(
+                  right: EcjtuMobileHeader.sideInset,
+                  bottom: 16 + MediaQuery.paddingOf(context).bottom,
+                  child: group([
+                    CupertinoButton(
+                      minimumSize: const Size(44, 44),
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      onPressed: enabled ? _deleteSelected : null,
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(CupertinoIcons.trash, size: 20, color: Theme.of(context).colorScheme.error),
+                        const SizedBox(width: 6),
+                        Text('删除所选', style: TextStyle(
+                          fontSize: 16, fontWeight: FontWeight.w500,
+                          color: Theme.of(context).colorScheme.error,
+                        )),
+                      ]),
+                    ),
+                  ]),
+                ),
+            ] else ...[
+              Positioned(
+                top: EcjtuMobileHeader.topGap,
+                left: EcjtuMobileHeader.sideInset,
+                height: EcjtuMobileHeader.toolbarExtent,
+                child: Center(child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  command(CupertinoIcons.square_pencil, '新建',
+                      enabled ? onNew : null, primary: true),
+                  const SizedBox(width: 10),
+                  command(CupertinoIcons.checkmark_circle, '多选',
+                      enabled && sessions.isNotEmpty ? () => _startSelection() : null),
+                ])),
+              ),
+              Positioned(
+                left: EcjtuMobileHeader.sideInset, bottom: 16 + MediaQuery.paddingOf(context).bottom,
+                child: group([
+                  action(CupertinoIcons.search, '搜索对话', enabled && !widget.loading ? _search : null),
+                  if (widget.onSettings != null) action(CupertinoIcons.gear, 'AI 设置', widget.onSettings),
+                  if (running && onStop != null) action(CupertinoIcons.stop_circle, '停止', onStop),
+                ]),
+              ),
+            ],
+          ]),
+        ),
+        if (!_selecting)
+          Positioned(
+            top: EcjtuMobileHeader.topGap,
+            right: EcjtuMobileHeader.sideInset,
+            height: EcjtuMobileHeader.toolbarExtent,
+            child: Center(child: AiChatConversationDrawer.returnButton(onBack)),
+          ),
+      ]);
     }
     return AiChatInlinePage(
       key: const ValueKey('ai-conversations-inline'),
@@ -597,6 +849,176 @@ class _ConversationListPageState extends State<AiChatConversationListPage> {
   }
 }
 
+class _WorkspaceConversations extends StatefulWidget {
+  const _WorkspaceConversations({
+    required this.workspaces,
+    required this.sessions,
+    required this.sessionWorkspaces,
+    required this.activeWorkspace,
+    required this.selected,
+    required this.enabled,
+    required this.runningSessions,
+    required this.onMove,
+    required this.onSelect,
+    required this.onRename,
+    required this.onDelete,
+    this.sessionModes = const {},
+    this.selection = const {},
+    this.onToggle,
+  });
+  final List<String> workspaces;
+  final List<AiChatConversationItem> sessions;
+  final Map<String, String> sessionWorkspaces;
+  final String activeWorkspace;
+  final String? selected;
+  final bool enabled;
+  final Set<String> runningSessions;
+  final Future<void> Function(String, String) onMove, onRename;
+  final Future<void> Function(String) onSelect, onDelete;
+  final Map<String, AiChatMode> sessionModes;
+  final Set<String> selection;
+  final ValueChanged<String>? onToggle;
+  @override
+  State<_WorkspaceConversations> createState() =>
+      _WorkspaceConversationsState();
+}
+
+class _WorkspaceConversationsState extends State<_WorkspaceConversations> {
+  final _expanded = <String>{};
+  @override
+  void initState() {
+    super.initState();
+    _expanded.add(widget.activeWorkspace);
+  }
+
+  @override
+  void didUpdateWidget(_WorkspaceConversations oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.activeWorkspace != widget.activeWorkspace) {
+      _expanded.add(widget.activeWorkspace);
+    }
+  }
+
+  Future<void> _move(String id, String path) async {
+    try {
+      await widget.onMove(id, path);
+      if (mounted) setState(() => _expanded.add(path));
+    } catch (_) {
+      if (mounted)
+        showEcjtuFeedback(context, '对话暂时无法移动，请稍后重试');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final items = <WidgetBuilder>[];
+    for (final session in widget.sessions.where(
+      (s) => !widget.sessionWorkspaces.containsKey(s.id),
+    )) {
+      items.add(
+        (context) => _ConversationRow(
+          key: ValueKey(session.id),
+          session: session,
+          selected: session.id == widget.selected,
+          enabled: widget.enabled,
+          onSelect: widget.onSelect,
+          onRename: widget.onRename,
+          onDelete: widget.onDelete,
+          mode: widget.sessionModes[session.id],
+          checked: widget.selection.contains(session.id),
+          onToggle: widget.onToggle,
+        ),
+      );
+    }
+    for (final workspace in widget.workspaces) {
+      final sessions = widget.sessions
+          .where(
+            (session) =>
+                p.equals(widget.sessionWorkspaces[session.id] ?? '', workspace),
+          )
+          .toList();
+      items.add(
+        (context) => DragTarget<String>(
+          key: ValueKey('ai-workspace-drop-$workspace'),
+          onWillAcceptWithDetails: (details) =>
+              widget.enabled &&
+              !widget.runningSessions.contains(details.data) &&
+              widget.sessionWorkspaces.containsKey(details.data) &&
+              !p.equals(widget.sessionWorkspaces[details.data]!, workspace),
+          onAcceptWithDetails: (details) => _move(details.data, workspace),
+          builder: (context, candidates, _) => Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: AiChatCompactAction(
+              tooltip: workspace,
+              showTooltip: false,
+              label: '${p.basename(workspace)}  ·  ${sessions.length}',
+              glyph: const AiChatIcon(Icons.folder_open_outlined, size: 17),
+              trailingIcon: _expanded.contains(workspace)
+                  ? Icons.expand_more
+                  : Icons.chevron_right,
+              selected: candidates.isNotEmpty,
+              onPressed: () => setState(() {
+                if (!_expanded.remove(workspace)) _expanded.add(workspace);
+              }),
+            ),
+          ),
+        ),
+      );
+      if (!_expanded.contains(workspace)) continue;
+      for (final session in sessions) {
+        items.add((context) {
+          final row = _ConversationRow(
+            key: ValueKey(session.id),
+            session: session,
+            selected: session.id == widget.selected,
+            enabled: widget.enabled,
+            onSelect: widget.onSelect,
+            onRename: widget.onRename,
+            onDelete: widget.onDelete,
+            mode: widget.sessionModes[session.id],
+            checked: widget.selection.contains(session.id),
+            onToggle: widget.onToggle,
+          );
+          return Padding(
+            padding: const EdgeInsets.only(left: 14),
+            child: Draggable<String>(
+              key: ValueKey('ai-conversation-drag-${session.id}'),
+              data: session.id,
+              maxSimultaneousDrags:
+                  widget.enabled && !widget.runningSessions.contains(session.id)
+                  ? 1
+                  : 0,
+              feedback: Material(
+                elevation: 2,
+                borderRadius: BorderRadius.circular(6),
+                child: SizedBox(
+                  width: 240,
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Text(
+                      session.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              ),
+              childWhenDragging: Opacity(opacity: .4, child: row),
+              child: row,
+            ),
+          );
+        });
+      }
+    }
+    return ListView.builder(
+      key: const ValueKey('ai-workspace-conversations'),
+      padding: _conversationInsets(context, AiChatConversationApi.mobileTitles, widget.onToggle != null),
+      itemCount: items.length,
+      itemBuilder: (context, index) => items[index](context),
+    );
+  }
+}
+
 class _ConversationList extends StatelessWidget {
   const _ConversationList({
     this.listKey,
@@ -606,6 +1028,7 @@ class _ConversationList extends StatelessWidget {
     required this.onSelect,
     required this.onRename,
     required this.onDelete,
+    this.sessionModes = const {},
     this.selection = const {},
     this.onToggle,
   });
@@ -615,6 +1038,7 @@ class _ConversationList extends StatelessWidget {
   final bool enabled;
   final Future<void> Function(String) onSelect, onDelete;
   final Future<void> Function(String, String) onRename;
+  final Map<String, AiChatMode> sessionModes;
   final Set<String> selection;
   final ValueChanged<String>? onToggle;
   @override
@@ -646,8 +1070,9 @@ class _ConversationList extends StatelessWidget {
     }
     final colors = EcjtuGlass.of(context);
     return ListView.builder(
+      primary: false,
       key:listKey,
-      padding:phone ? const EdgeInsets.symmetric(horizontal:16) : const EdgeInsets.all(12),
+      padding: _conversationInsets(context, phone, onToggle != null),
       itemCount:rows.length,
       itemBuilder:(context,index) {
         final item=rows[index];
@@ -662,7 +1087,7 @@ class _ConversationList extends StatelessWidget {
         return _ConversationRow(
           key: ValueKey(session.id),session:session,
           selected:session.id==selected, enabled:enabled,onSelect:onSelect,
-          onRename:onRename,onDelete:onDelete,
+          onRename:onRename,onDelete:onDelete,mode:sessionModes[session.id],
           checked:selection.contains(session.id),onToggle:onToggle,
         );
       },
@@ -679,6 +1104,7 @@ class _ConversationRow extends StatefulWidget {
     required this.onSelect,
     required this.onRename,
     required this.onDelete,
+    this.mode,
     this.checked = false,
     this.onToggle,
   });
@@ -686,6 +1112,7 @@ class _ConversationRow extends StatefulWidget {
   final bool selected, enabled;
   final Future<void> Function(String) onSelect, onDelete;
   final Future<void> Function(String, String) onRename;
+  final AiChatMode? mode;
   final bool checked;
   final ValueChanged<String>? onToggle;
   @override
@@ -748,12 +1175,19 @@ class _ConversationRowState extends State<_ConversationRow> {
                       context.findAncestorStateOfType<_ConversationListPageState>()
                           ?._startSelection(widget.session.id);
                     } else if (value == 'delete') {
-                      _perform(() => widget.onDelete(widget.session.id));
+      final id = widget.session.id;
+      final remove = widget.onDelete;
+      _perform(() async {
+        if (await _confirmConversationDelete(context, 1, title: widget.session.title) &&
+            mounted && widget.session.id == id) await remove(id);
+      });
                     } else {
                       setState(() {
                         _title.text = AiChatConversationApi.mobileTitles
                             ? AiChatConversationApi.shortTitle(widget.session.title)
                             : widget.session.title;
+                        _title.selection = TextSelection(baseOffset: 0, extentOffset: _title.text.length);
+                        _error = null;
                         _renaming = true;
                       });
                     }
@@ -763,9 +1197,7 @@ class _ConversationRowState extends State<_ConversationRow> {
   Widget build(BuildContext context) {
     final row = _buildRow(context, EcjtuGlass.of(context));
     if (!AiChatConversationApi.mobileTitles || _renaming || _working ||
-        !widget.enabled || widget.onToggle != null) {
-      return row;
-    }
+        !widget.enabled || widget.onToggle != null) return row;
     if (IosPlatform.usesSystemGlass) {
       final actions = _items;
       return IosRowMenu(
@@ -799,7 +1231,7 @@ class _ConversationRowState extends State<_ConversationRow> {
   }
 
   Widget _menuContent(
-    VoidCallback close,
+    ValueChanged<String> choose,
     EcjtuGlass colors,
     List<String> items,
     double rowHeight,
@@ -823,13 +1255,168 @@ class _ConversationRowState extends State<_ConversationRow> {
                     ? (colors.dark ? const Color(0xFFFF453A) : const Color(0xFFFF3B30))
                     : colors.text,
               ),
-              onTap: () {
-                close();
-                _act(item);
-              },
+              onTap: () => choose(item),
             ),
           ],
         ],
+      ),
+    );
+  }
+
+  void _cancelRename() {
+    if (!_working) setState(() {
+      _renaming = false;
+      _error = null;
+    });
+  }
+
+  void _saveRename() {
+    final name = _title.text.trim();
+    if (_working || name.isEmpty) return;
+    if (name == widget.session.title) {
+      _cancelRename();
+      return;
+    }
+    _perform(() => widget.onRename(widget.session.id, name));
+  }
+
+  Widget _renameEditor(EcjtuGlass colors) {
+    final compact = colors.mobile;
+    Widget action(bool save, VoidCallback? onPressed) {
+      final label = save ? '保存' : '取消';
+      if (!compact) return AiChatAction(label: label, onPressed: onPressed);
+      return Semantics(
+        label: label,
+        button: true,
+        child: CupertinoButton(
+          padding: EdgeInsets.zero,
+          onPressed: onPressed,
+          child: Icon(
+            save ? CupertinoIcons.checkmark_circle_fill : CupertinoIcons.xmark,
+            size: save ? 26 : 18,
+            color: save && onPressed != null ? colors.accent : colors.muted,
+          ),
+        ),
+      );
+    }
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): _cancelRename,
+      },
+      child: TextFieldTapRegion(
+        child: Row(
+          children: [
+            Expanded(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: colors.accent.withValues(alpha: colors.dark ? .12 : .055),
+                  borderRadius: BorderRadius.circular(compact ? 14 : 8),
+                  border: Border.all(color: colors.accent.withValues(alpha: .36)),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 10),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: EcjtuTextField(
+                          key: const ValueKey('ai-conversation-rename'),
+                          controller: _title,
+                          autofocus: true,
+                          enabled: !_working,
+                          textInputAction: TextInputAction.done,
+                          textAlignVertical: TextAlignVertical.center,
+                          style: TextStyle(fontSize: compact ? 17 : 15, color: colors.text),
+                          maxLength: AiChatConversationApi.mobileTitles
+                              ? AiChatConversationApi.mobileTitleLimit : 80,
+                          decoration: const InputDecoration(
+                            counterText: '',
+                            isCollapsed: true,
+                            filled: false,
+                            contentPadding: EdgeInsets.symmetric(vertical: 10),
+                            border: InputBorder.none,
+                            enabledBorder: InputBorder.none,
+                            focusedBorder: InputBorder.none,
+                          ),
+                          onSubmitted: (_) => _saveRename(),
+                          contextMenuBuilder: buildEcjtuPlatformTextContextMenu,
+                        ),
+                      ),
+                      if (compact) action(false, _working ? null : _cancelRename),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            if (!compact) ...[
+              const SizedBox(width: 6),
+              action(false, _working ? null : _cancelRename),
+              const SizedBox(width: 6),
+            ],
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: _title,
+              builder: (_, value, _) => action(
+                true, _working || value.text.trim().isEmpty ? null : _saveRename,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _mobileRow(EcjtuGlass colors) {
+    final toggle = widget.onToggle;
+    final selecting = toggle != null;
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero : const Duration(milliseconds: 160);
+    final title = Expanded(child: Text(widget.session.title,
+        maxLines: 1, overflow: TextOverflow.ellipsis,
+        style: TextStyle(fontSize: 17, color: colors.text)));
+    return Semantics(
+      checked: selecting ? widget.checked : null,
+      child: AnimatedContainer(
+        duration: duration,
+        curve: Curves.easeOutCubic,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(14),
+          color: selecting
+              ? colors.accent.withValues(alpha: widget.checked ? .10 : 0)
+              : colors.text.withValues(alpha: widget.selected ? .07 : 0),
+        ),
+        child: CupertinoButton(
+          alignment: Alignment.centerLeft,
+          pressedOpacity: selecting ? 1 : .45,
+          padding: const EdgeInsets.symmetric(horizontal: 9),
+          onPressed: !widget.enabled || _working ? null : () {
+            if (toggle != null) {
+              toggle(widget.session.id);
+            } else {
+              _perform(() => widget.onSelect(widget.session.id));
+            }
+          },
+          child: Row(children: [
+            if (selecting) ...[
+              TweenAnimationBuilder<double>(
+                tween: Tween(end: widget.checked ? 1 : 0),
+                duration: duration,
+                curve: Curves.easeOutCubic,
+                child: const Icon(CupertinoIcons.check_mark, size: 15, color: Colors.white),
+                builder: (_, progress, check) => Container(
+                  width: 20, height: 20, alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: colors.accent.withValues(alpha: progress),
+                    border: Border.all(width: 1.5,
+                        color: Color.lerp(colors.muted, colors.accent, progress)!),
+                  ),
+                  child: Transform.scale(scale: progress, child: check),
+                ),
+              ),
+              const SizedBox(width: 10),
+            ],
+            title,
+          ]),
+        ),
       ),
     );
   }
@@ -839,9 +1426,12 @@ class _ConversationRowState extends State<_ConversationRow> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (_renaming)
+          _renameEditor(colors)
+        else
         Row(
           children: [
-            if (widget.onToggle != null)
+            if (widget.onToggle != null && !colors.mobile)
               Checkbox(
                 value: widget.checked,
                 onChanged: widget.enabled
@@ -849,47 +1439,8 @@ class _ConversationRowState extends State<_ConversationRow> {
                     : null,
               ),
             Expanded(
-              child: _renaming
-                  ? EcjtuTextField(
-                      key: const ValueKey('ai-conversation-rename'),
-                      controller: _title,
-                      autofocus: true,
-                      enabled: !_working,
-                      maxLength: AiChatConversationApi.mobileTitles
-                          ? AiChatConversationApi.mobileTitleLimit : 80,
-                      decoration: const InputDecoration(counterText: ''),
-                      onSubmitted: (value) {
-                        if (value.trim().isNotEmpty) {
-                          _perform(
-                            () => widget.onRename(
-                              widget.session.id,
-                              value.trim(),
-                            ),
-                          );
-                        }
-                      },
-
-                      contextMenuBuilder: buildEcjtuPlatformTextContextMenu,
-                    )
-                  : colors.mobile
-                  ? CupertinoButton(
-                      alignment: Alignment.centerLeft,
-                      color: widget.selected
-                          ? colors.text.withValues(alpha: .07)
-                          : null,
-                      borderRadius: BorderRadius.circular(14),
-                      padding: const EdgeInsets.symmetric(horizontal: 9),
-                      onPressed: !widget.enabled || _working ? null : () {
-                        if (widget.onToggle case final toggle?) {
-                          toggle(widget.session.id);
-                        } else {
-                          _perform(() => widget.onSelect(widget.session.id));
-                        }
-                      },
-                      child: Text(widget.session.title,
-                        maxLines: 1, overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 17, color: colors.text)),
-                    )
+              child: colors.mobile
+                  ? _mobileRow(colors)
                   : AiChatCompactAction(
                       tooltip: widget.session.title,
                       label: widget.session.title,
@@ -904,11 +1455,12 @@ class _ConversationRowState extends State<_ConversationRow> {
                           : null,
                     ),
             ),
-                          if (!colors.mobile)
+            if (widget.mode != null &&
+                (widget.mode == AiChatMode.agent || !colors.mobile))
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 4),
                 child: Text(
-                                '聊天',
+                  widget.mode == AiChatMode.agent ? 'Agent' : '聊天',
                   style: Theme.of(context).textTheme.labelSmall,
                 ),
               ),
@@ -925,35 +1477,6 @@ class _ConversationRowState extends State<_ConversationRow> {
               ),
           ],
         ),
-        if (_renaming) ...[
-          Wrap(
-            alignment: WrapAlignment.end,
-            spacing: 8,
-            children: [
-              AiChatAction(
-                label: '取消',
-                onPressed: _working
-                    ? null
-                    : () => setState(() => _renaming = false),
-              ),
-              AiChatAction(
-                label: '保存',
-                onPressed: _working
-                    ? null
-                    : () {
-                        if (_title.text.trim().isNotEmpty) {
-                          _perform(
-                            () => widget.onRename(
-                              widget.session.id,
-                              _title.text.trim(),
-                            ),
-                          );
-                        }
-                      },
-              ),
-            ],
-          ),
-        ],
         if (_error != null) Text(_error!),
       ],
     ),
@@ -979,6 +1502,49 @@ class _ConversationActions extends StatelessWidget {
   );
 }
 
+class _HistoryViewport extends StatelessWidget {
+  const _HistoryViewport({
+    required this.mobile,
+    required this.hasFooter,
+    required this.child,
+  });
+
+  final bool mobile, hasFooter;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!mobile) return child;
+    final canvas = EcjtuGlass.of(context).mobileCanvas;
+    Widget edge({required bool top}) {
+      return Positioned(
+        top: top ? 0 : null,
+        bottom: top ? null : 0,
+        left: 0,
+        right: 0,
+        height: top
+            ? EcjtuMobileHeader.topGap + EcjtuMobileHeader.toolbarExtent + 12
+            : 78 + MediaQuery.paddingOf(context).bottom,
+        child: IgnorePointer(
+          child: DecoratedBox(decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: top ? Alignment.topCenter : Alignment.bottomCenter,
+              end: top ? Alignment.bottomCenter : Alignment.topCenter,
+              stops: const [0, .65, 1],
+              colors: [canvas, canvas.withValues(alpha: .96), canvas.withValues(alpha: 0)],
+            ),
+          )),
+        ),
+      );
+    }
+    return Stack(fit: StackFit.expand, children: [
+      child,
+      edge(top: true),
+      if (hasFooter) edge(top: false),
+    ]);
+  }
+}
+
 class _HistoryActions extends StatelessWidget {
   const _HistoryActions({required this.child});
   final Widget child;
@@ -986,13 +1552,13 @@ class _HistoryActions extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (IosPlatform.usesSystemGlass) {
-      return SizedBox(height: 50, child: IosGlassSurface(child: child));
+      return SizedBox(height: 44, child: IosGlassSurface(child: child));
     }
-    const shape = liquid.LiquidRoundedSuperellipse(borderRadius: 25);
+    const shape = liquid.LiquidRoundedSuperellipse(borderRadius: 22);
     final settings = MobileChromeButton.aiToolbar(context);
     if (Theme.of(context).platform == TargetPlatform.android && NativeBackdrop.enabled) {
       return SizedBox(
-        height: 50,
+        height: 44,
         child: liquid.AdaptiveGlass(
           shape: shape, settings: settings,
           quality: liquid.GlassQuality.premium, child: child,
@@ -1000,8 +1566,30 @@ class _HistoryActions extends StatelessWidget {
       );
     }
     return liquid.GlassContainer(
-      height: 50, useOwnLayer: true, shape: shape, settings: settings,
+      height: 44, useOwnLayer: true, shape: shape, settings: settings,
       quality: liquid.GlassQuality.premium, child: child,
     );
   }
 }
+
+EdgeInsets _conversationInsets(BuildContext context, bool phone, bool selecting) {
+  if (!phone) return const EdgeInsets.all(12);
+  return EdgeInsets.fromLTRB(16, EcjtuMobileHeader.topGap +
+      EcjtuMobileHeader.toolbarExtent + 12, 16,
+      (selecting ? 78.0 : 82.0) + MediaQuery.paddingOf(context).bottom);
+}
+
+Future<bool> _confirmConversationDelete(BuildContext context, int count, {String? title}) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (dialog) => EcjtuDialog(
+        maxWidth: 380,
+        title: Text(title == null ? '删除选中的 $count 条对话？' : '删除对话？'),
+        content: Text(title == null ? '删除后无法恢复。' : '「$title」将被删除，删除后无法恢复。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('取消')),
+          TextButton(onPressed: () => Navigator.pop(dialog, true),
+            child: Text('删除',style: TextStyle(color: Theme.of(context).colorScheme.error))),
+        ],
+      ),
+    ) == true;

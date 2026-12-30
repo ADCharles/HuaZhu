@@ -89,13 +89,11 @@ class AiChatSurface extends StatelessWidget {
   Widget build(BuildContext context) {
     if(!EcjtuMetrics.phoneLayout(context)||(!composer&&!userMessage))return EcjtuCard(padding:padding,child:child);
     final c=EcjtuGlass.of(context);
-    if (userMessage) {
-      return Align(alignment:Alignment.centerRight,child:Container(
+    if(userMessage)return Align(alignment:Alignment.centerRight,child:Container(
       constraints:BoxConstraints(maxWidth:MediaQuery.sizeOf(context).width*.80),
       padding:const EdgeInsets.symmetric(horizontal:16,vertical:11),
       decoration:BoxDecoration(color:c.dark?const Color(0xff272729):const Color(0xffeeeeef),borderRadius:BorderRadius.circular(21)),
       child:child));
-    }
     const inset = EdgeInsets.fromLTRB(8, 6, 8, 8);
     if (IosPlatform.usesSystemGlass) {
       return IosGlassSurface(
@@ -235,8 +233,14 @@ class AiChatComposerToolbar extends StatelessWidget {
     required this.model,
     required this.contextIndicator,
     required this.send,
+    this.permissions,
+    this.taskActions = const [],
+    this.contextHasMetrics = false,
   });
   final Widget attachment, model, contextIndicator, send;
+  final Widget? permissions;
+  final List<Widget> taskActions;
+  final bool contextHasMetrics;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -248,6 +252,7 @@ class AiChatComposerToolbar extends StatelessWidget {
           Row(
             children: [
               attachment,
+              if (permissions != null) permissions!,
               const SizedBox(width: 4),
               Expanded(
                 child: Align(alignment: Alignment.centerLeft, child: model),
@@ -256,6 +261,32 @@ class AiChatComposerToolbar extends StatelessWidget {
                 constraints: BoxConstraints(maxWidth: bounds.maxWidth * .36),
                 child: contextIndicator,
               ),
+              if (taskActions.length == 1) taskActions.first,
+              if (taskActions.length > 1)
+                MenuAnchor(
+                  style: MenuStyle(
+                    backgroundColor: WidgetStatePropertyAll(
+                      Theme.of(context).colorScheme.surface,
+                    ),
+                    elevation: const WidgetStatePropertyAll(0),
+                    shape: WidgetStatePropertyAll(
+                      RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                    ),
+                    side: WidgetStatePropertyAll(
+                      BorderSide(
+                        color: Theme.of(context).colorScheme.outlineVariant,
+                      ),
+                    ),
+                  ),
+                  menuChildren: taskActions,
+                  builder: (context, menu, _) => AiChatCompactAction(
+                    tooltip: '发送方式',
+                    icon: Icons.expand_more,
+                    onPressed: () => menu.isOpen ? menu.close() : menu.open(),
+                  ),
+                ),
               const SizedBox(width: 6),
               send,
             ],
@@ -306,6 +337,56 @@ class AiChatAction extends StatelessWidget {
       return TextButton(style: style, onPressed: onPressed, child: Text(label));
     }
     return EcjtuDialogAction(label: label, onPressed: onPressed, selected: emphasized);
+  }
+}
+
+class AiChatLinkAction extends StatelessWidget {
+  const AiChatLinkAction({
+    super.key,
+    required this.title,
+    required this.uri,
+    required this.onPressed,
+  });
+  final String title;
+  final Uri uri;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final download = uri.scheme == 'assistant-download';
+    final label = download ? title : '打开$title';
+    return Tooltip(
+      message: label,
+      child: Semantics(
+        button: true,
+        label: label,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 320),
+          child: EcjtuDialogAction(
+            label: label,
+            onPressed: onPressed,
+            content: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                AiChatIcon(
+                  download ? Icons.download_outlined : Icons.open_in_new,
+                  size: 16,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 

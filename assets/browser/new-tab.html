@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; font-src 'self'; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>新标签页</title>
+  <link rel="icon" href="../icons/huazhu_browser.svg" type="image/svg+xml">
+  <link rel="preload" href="../fonts/SourceHanSansCN-Bold.otf" as="font" type="font/otf" crossorigin>
+  <style>
+    @font-face {
+      font-family: "Source Han Sans";
+      src: url("../fonts/SourceHanSansCN-Bold.otf") format("opentype");
+      font-weight: 700;
+      font-display: optional;
+    }
+    :root {
+      color-scheme: light dark;
+      background: var(--surface);
+      --surface: #fafafa;
+      --text: #202124;
+      --tile: #efeff1;
+      --hover: #e6e6e8;
+      --ring: #1566cd;
+      font: 14px "Microsoft YaHei UI", "Segoe UI", sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme]) { --surface: #191a1d; --text: #f2f2f3; --tile: #292a2e; --hover: #343539; --ring: #8fc2ff; }
+    }
+    :root[data-theme="dark"] { --surface: #191a1d; --text: #f2f2f3; --tile: #292a2e; --hover: #343539; --ring: #8fc2ff; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--surface); color: var(--text); }
+    main {
+      min-height: 100vh;
+      display: grid;
+      align-content: center;
+      justify-items: center;
+      gap: 28px;
+      padding: 32px 16px;
+    }
+    h1 {
+      margin: 0;
+      font: 400 clamp(19px, 4vw, 29px)/1.25 "Source Han Sans", sans-serif;
+      white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .brand-mark { width: 39px; height: 39px; flex: none; }
+    nav { display: grid; width: min(100%, 448px); grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; min-height: 208px; }
+    nav[hidden] { visibility: hidden; }
+    nav a[data-opening] { background: var(--hover); }
+    progress {
+      position: fixed; inset: 0 0 auto; width: 100%; height: 2px;
+      appearance: none; border: 0; color: var(--ring); accent-color: var(--ring);
+    }
+    progress::-webkit-progress-bar { background: transparent; }
+    nav a {
+      min-height: 104px;
+      padding: 8px 3px;
+      display: grid;
+      justify-items: center;
+      align-content: center;
+      gap: 8px;
+      border-radius: 10px;
+      color: inherit;
+      background: transparent;
+      border: 0;
+      min-width: 0;
+      cursor: pointer;
+      font: inherit;
+      font-size: 12px;
+      text-align: center;
+      text-decoration: none;
+    }
+    .label { display: block; width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    nav a:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+    .icon { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; background: var(--tile); }
+    .icon::before { content: ""; width: 21px; height: 21px; mask: var(--icon) center / contain no-repeat; background: currentColor; }
+    .site-icon:has(img)::before { display: none; }
+    .site-icon img { width: 24px; height: 24px; object-fit: contain; }
+    @media (hover: hover) { nav a:hover:not([data-opening]) { background: var(--hover); } }
+  </style>
+</head>
+<body>
+  <progress hidden aria-label="正在打开网页"></progress>
+  <main>
+    <h1><img class="brand-mark" src="../icons/huazhu_browser.svg" alt="" width="39" height="39">华助浏览器</h1>
+    <nav hidden aria-label="常用校内应用">
+      <a href="#shortcut=builtIn%3Aacademic" data-key="builtIn:academic" data-address="https://campus.invalid/"><span class="icon" style="--icon: url(../icons/smart_work_graduation.svg)"></span><span class="label">教务系统</span></a>
+      <a href="#shortcut=builtIn%3Aportal" data-key="builtIn:portal" data-address="https://campus.invalid/"><span class="icon" style="--icon: url(../icons/smart_work_grid.svg)"></span><span class="label">智慧交大</span></a>
+      <a href="#shortcut=builtIn%3Asmart-work" data-key="builtIn:smart-work" data-address="https://campus.invalid/"><span class="icon" style="--icon: url(../icons/smart_work_users.svg)"></span><span class="label">智慧学工</span></a>
+      <a href="#shortcut=builtIn%3Anetwork-teaching" data-key="builtIn:network-teaching" data-address="https://campus.invalid/"><span class="icon" style="--icon: url(../icons/smart_work_book.svg)"></span><span class="label">网络教学</span></a>
+      <a href="#shortcut=builtIn%3Ahall" data-key="builtIn:hall" data-address="https://campus.invalid/"><span class="icon" style="--icon: url(../icons/smart_work_clipboard.svg)"></span><span class="label">服务大厅</span></a>
+      <a href="#shortcut=builtIn%3Aphysics" data-key="builtIn:physics" data-address="https://campus.invalid/"><span class="icon" style="--icon: url(../icons/smart_work_physics.svg)"></span><span class="label">物理实验</span></a>
+      <a href="#shortcut=builtIn%3Acard" data-key="builtIn:card" data-address="https://campus.invalid/"><span class="icon" style="--icon: url(../icons/smart_work_wallet.svg)"></span><span class="label">校园一卡通</span></a>
+      <a href="#shortcut=builtIn%3Asoftware" data-key="builtIn:software" data-address="https://campus.invalid/"><span class="icon" style="--icon: url(../icons/smart_work_badge.svg)"></span><span class="label">正版软件</span></a>
+    </nav>
+  </main>
+  <script src="new-tab.js"></script>
+</body>
+</html>

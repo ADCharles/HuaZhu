@@ -53,6 +53,7 @@ END
 // Icon with lowest ID value placed first to ensure application icon
 // remains consistent on all systems.
 IDI_APP_ICON            ICON                    "resources\\app_icon.ico"
+IDI_HUAZHU_BROWSER      ICON                    "../browser_runtime/huazhu_browser.ico"
 
 
 /////////////////////////////////////////////////////////////////////////////
@@ -61,15 +62,26 @@ IDI_APP_ICON            ICON                    "resources\\app_icon.ico"
 //
 
 #if defined(FLUTTER_VERSION_MAJOR) && defined(FLUTTER_VERSION_MINOR) && defined(FLUTTER_VERSION_PATCH) && defined(FLUTTER_VERSION_BUILD)
+#if defined(ECJTU_DEV_EDITION) || defined(ECJTU_TEST_EDITION)
 #define VERSION_AS_NUMBER FLUTTER_VERSION_MAJOR,FLUTTER_VERSION_MINOR,FLUTTER_VERSION_PATCH,FLUTTER_VERSION_BUILD
 #else
-#define VERSION_AS_NUMBER 1,0,0,0
+#define VERSION_AS_NUMBER FLUTTER_VERSION_MAJOR,FLUTTER_VERSION_MINOR,FLUTTER_VERSION_PATCH,0
+#endif
+#else
+#define VERSION_AS_NUMBER 1,0,1,0
 #endif
 
 #if defined(FLUTTER_VERSION)
 #define VERSION_AS_STRING FLUTTER_VERSION
 #else
-#define VERSION_AS_STRING "1.0.0"
+#define VERSION_AS_STRING "1.0.1"
+#endif
+#if defined(FLUTTER_VERSION_MAJOR) && defined(FLUTTER_VERSION_MINOR) && defined(FLUTTER_VERSION_PATCH)
+#define STRINGIFY_VERSION_PART_IMPL(x) #x
+#define STRINGIFY_VERSION_PART(x) STRINGIFY_VERSION_PART_IMPL(x)
+#define PUBLIC_VERSION_STRING STRINGIFY_VERSION_PART(FLUTTER_VERSION_MAJOR) "." STRINGIFY_VERSION_PART(FLUTTER_VERSION_MINOR) "." STRINGIFY_VERSION_PART(FLUTTER_VERSION_PATCH)
+#else
+#define PUBLIC_VERSION_STRING VERSION_AS_STRING
 #endif
 
 VS_VERSION_INFO VERSIONINFO
@@ -89,14 +101,37 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "ADCharles" "\0"
-            VALUE "FileDescription", "HuaZhu" "\0"
+#ifdef ECJTU_DEV_EDITION
+            VALUE "CompanyName", "org.huazhu.community" "\0"
+            VALUE "FileDescription", "HuaZhu Dev" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "HuaZhu" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 ADCharles. All rights reserved." "\0"
-            VALUE "OriginalFilename", "huazhu.exe" "\0"
-            VALUE "ProductName", "HuaZhu" "\0"
+            VALUE "InternalName", "HuaZhu.Community.dev" "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 ADCharles Studio. All rights reserved." "\0"
+            VALUE "OriginalFilename", "HuaZhu.Community.dev.exe" "\0"
+            VALUE "ProductName", "HuaZhu.Community.dev" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
+#elif defined(ECJTU_TEST_EDITION)
+            // 测试版：独立 ProductName，让 path_provider 把数据放到
+            // %APPDATA%\org.huazhu.community\HuaZhu.Community.test，与正式版完全隔离
+            // （登录凭据、设置、缓存都不共用）。
+            VALUE "CompanyName", "org.huazhu.community" "\0"
+            VALUE "FileDescription", "HuaZhu Test" "\0"
+            VALUE "FileVersion", VERSION_AS_STRING "\0"
+            VALUE "InternalName", "HuaZhu.Community.test" "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 ADCharles Studio. All rights reserved." "\0"
+            VALUE "OriginalFilename", "HuaZhu.Community.test.exe" "\0"
+            VALUE "ProductName", "HuaZhu.Community.test" "\0"
+            VALUE "ProductVersion", VERSION_AS_STRING "\0"
+#else
+            VALUE "CompanyName", "org.huazhu.community" "\0"
+            VALUE "FileDescription", "HuaZhu.Community.pro" "\0"
+            VALUE "FileVersion", PUBLIC_VERSION_STRING "\0"
+            VALUE "InternalName", "HuaZhu.Community.pro" "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 ADCharles Studio. All rights reserved." "\0"
+            VALUE "OriginalFilename", "HuaZhu.Community.pro.exe" "\0"
+            VALUE "ProductName", "HuaZhu.Community.pro" "\0"
+            VALUE "ProductVersion", PUBLIC_VERSION_STRING "\0"
+#endif
         END
     END
     BLOCK "VarFileInfo"

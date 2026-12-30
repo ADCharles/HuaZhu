@@ -1,7 +1,12 @@
+#include "../../packages/flutter_inappwebview_windows/windows/utils/resize_timing.h"
 #include "win32_window.h"
+#include "edition_identity.h"
 
+#include <algorithm>
 #include <dwmapi.h>
 #include <flutter_windows.h>
+
+#include "resource.h"
 
 #include "resource.h"
 
@@ -16,7 +21,7 @@ namespace {
 #define DWMWA_USE_IMMERSIVE_DARK_MODE 20
 #endif
 
-constexpr const wchar_t kWindowClassName[] = L"FLUTTER_RUNNER_WIN32_WINDOW";
+constexpr const wchar_t kWindowClassName[] = ECJTU_RUNNER_WINDOW_CLASS;
 
 /// Registry key for app theme preference.
 ///
@@ -91,13 +96,12 @@ const wchar_t* WindowClassRegistrar::GetWindowClass() {
     WNDCLASS window_class{};
     window_class.hCursor = LoadCursor(nullptr, IDC_ARROW);
     window_class.lpszClassName = kWindowClassName;
-    window_class.style = CS_HREDRAW | CS_VREDRAW;
+    window_class.style = 0;
     window_class.cbClsExtra = 0;
     window_class.cbWndExtra = 0;
     window_class.hInstance = GetModuleHandle(nullptr);
-    window_class.hIcon =
-        LoadIcon(window_class.hInstance, MAKEINTRESOURCE(IDI_APP_ICON));
-    window_class.hbrBackground = 0;
+    window_class.hIcon = nullptr;
+    window_class.hbrBackground = nullptr;
     window_class.lpszMenuName = nullptr;
     window_class.lpfnWndProc = Win32Window::WndProc;
     RegisterClass(&window_class);
@@ -122,7 +126,7 @@ Win32Window::~Win32Window() {
 
 bool Win32Window::Create(const std::wstring& title,
                          const Point& origin,
-                         const Size& size) {
+                         const Size& size, bool physical_pixels) {
   Destroy();
 
   const wchar_t* window_class =
@@ -132,10 +136,10 @@ bool Win32Window::Create(const std::wstring& title,
                               static_cast<LONG>(origin.y)};
   HMONITOR monitor = MonitorFromPoint(target_point, MONITOR_DEFAULTTONEAREST);
   UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
-  double scale_factor = dpi / 96.0;
+  const double scale_factor = physical_pixels ? 1.0 : dpi / 96.0;
 
   HWND window = CreateWindow(
-      window_class, title.c_str(), WS_OVERLAPPEDWINDOW,
+      window_class, title.c_str(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
       Scale(origin.x, scale_factor), Scale(origin.y, scale_factor),
       Scale(size.width, scale_factor), Scale(size.height, scale_factor),
       nullptr, nullptr, GetModuleHandle(nullptr), this);
@@ -145,7 +149,24 @@ bool Win32Window::Create(const std::wstring& title,
   }
 
   UpdateTheme(window);
-
+  const DWMNCRENDERINGPOLICY rendering = DWMNCRP_ENABLED;
+  DwmSetWindowAttribute(window, DWMWA_NCRENDERING_POLICY, &rendering, sizeof(rendering));
+  const COLORREF border = 0xFFFFFFFE;
+  DwmSetWindowAttribute(window, 34, &border, sizeof(border));
+  const MARGINS shadow{0, 0, 0, 1};
+  DwmExtendFrameIntoClientArea(window, &shadow);
+  HICON small_icon = static_cast<HICON>(LoadImage(
+      GetModuleHandle(nullptr), MAKEINTRESOURCE(IDI_APP_ICON), IMAGE_ICON,
+      GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
+      LR_DEFAULTCOLOR));
+  HICON large_icon = static_cast<HICON>(LoadImage(
+      GetModuleHandle(nullptr), MAKEINTRESOURCE(IDI_APP_ICON), IMAGE_ICON,
+      GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON),
+      LR_DEFAULTCOLOR));
+  SendMessage(window, WM_SETICON, ICON_SMALL,
+              reinterpret_cast<LPARAM>(small_icon));
+  SendMessage(window, WM_SETICON, ICON_BIG,
+              reinterpret_cast<LPARAM>(large_icon));
   return OnCreate();
 }
 
@@ -179,9 +200,13 @@ Win32Window::MessageHandler(HWND hwnd,
                             WPARAM const wparam,
                             LPARAM const lparam) noexcept {
   switch (message) {
+    case WM_ERASEBKGND: {
+      return 1;
+    }
+
     case WM_DESTROY:
+      OnDestroy();
       window_handle_ = nullptr;
-      Destroy();
       if (quit_on_close_) {
         PostQuitMessage(0);
       }
@@ -197,18 +222,21 @@ Win32Window::MessageHandler(HWND hwnd,
 
       return 0;
     }
+    case WM_EXITSIZEMOVE:
+      ecjtu::ResizeTiming::Flush();
+      break;
     case WM_SIZE: {
+      ecjtu::ResizeTiming timing(1, hwnd);
       RECT rect = GetClientArea();
-      if (child_content_ != nullptr) {
-        // Size and position the child window.
-        MoveWindow(child_content_, rect.left, rect.top, rect.right - rect.left,
-                   rect.bottom - rect.top, TRUE);
-      }
+      SetChildContentBounds(rect.left, rect.top, rect.right - rect.left,
+                            rect.bottom - rect.top);
       return 0;
     }
 
+    case WM_NCACTIVATE:
+      return DefWindowProcW(hwnd, message, wparam, -1);
     case WM_ACTIVATE:
-      if (child_content_ != nullptr) {
+      if (LOWORD(wparam) != WA_INACTIVE && child_content_ != nullptr) {
         SetFocus(child_content_);
       }
       return 0;
@@ -216,14 +244,33 @@ Win32Window::MessageHandler(HWND hwnd,
     case WM_DWMCOLORIZATIONCOLORCHANGED:
       UpdateTheme(hwnd);
       return 0;
+
+    case WM_SETTINGCHANGE:
+      UpdateTheme(hwnd);
+      break;
+
+    case WM_GETMINMAXINFO: {
+      auto info = reinterpret_cast<MINMAXINFO*>(lparam);
+      UINT dpi = GetDpiForWindow(hwnd);
+      if (dpi == 0) {
+        dpi = 96;
+      }
+      const double scale_factor = dpi / 96.0;
+      RECT padded{0, 0, Scale(360, scale_factor), Scale(640, scale_factor)};
+      const DWORD style = static_cast<DWORD>(GetWindowLong(hwnd, GWL_STYLE));
+      const DWORD ex_style =
+          static_cast<DWORD>(GetWindowLong(hwnd, GWL_EXSTYLE));
+      AdjustWindowRectExForDpi(&padded, style, FALSE, ex_style, dpi);
+      info->ptMinTrackSize.x = padded.right - padded.left;
+      info->ptMinTrackSize.y = padded.bottom - padded.top;
+      return 0;
+    }
   }
 
   return DefWindowProc(window_handle_, message, wparam, lparam);
 }
 
 void Win32Window::Destroy() {
-  OnDestroy();
-
   if (window_handle_) {
     DestroyWindow(window_handle_);
     window_handle_ = nullptr;
@@ -239,14 +286,40 @@ Win32Window* Win32Window::GetThisFromHandle(HWND const window) noexcept {
 }
 
 void Win32Window::SetChildContent(HWND content) {
+  SetChildContent(content, nullptr);
+}
+
+void Win32Window::SetChildContent(HWND content, const RECT* initial_bounds) {
   child_content_ = content;
   SetParent(content, window_handle_);
-  RECT frame = GetClientArea();
+  const RECT frame = initial_bounds ? *initial_bounds : GetClientArea();
 
   MoveWindow(content, frame.left, frame.top, frame.right - frame.left,
              frame.bottom - frame.top, true);
 
   SetFocus(child_content_);
+}
+
+void Win32Window::SetChildContentBounds(int x, int y, int width, int height) {
+  if (child_content_ == nullptr) return;
+  width = std::max(0, width);
+  height = std::max(0, height);
+  RECT current{};
+  if (GetWindowRect(child_content_, &current)) {
+    MapWindowPoints(nullptr, window_handle_,
+                    reinterpret_cast<POINT*>(&current), 2);
+    if (current.left == x && current.top == y &&
+        current.right - current.left == width &&
+        current.bottom - current.top == height) {
+      return;
+    }
+  }
+  SetWindowPos(child_content_, nullptr, x, y, width, height,
+               SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+HWND Win32Window::GetChildContent() const {
+  return child_content_;
 }
 
 RECT Win32Window::GetClientArea() {
@@ -284,5 +357,11 @@ void Win32Window::UpdateTheme(HWND const window) {
     BOOL enable_dark_mode = light_mode == 0;
     DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE,
                           &enable_dark_mode, sizeof(enable_dark_mode));
+
+    constexpr DWORD kSystemBackdropAttribute = 38;
+    constexpr int kMainWindowBackdrop = 1;
+    int backdrop = kMainWindowBackdrop;
+    DwmSetWindowAttribute(window, kSystemBackdropAttribute, &backdrop,
+                          sizeof(backdrop));
   }
 }

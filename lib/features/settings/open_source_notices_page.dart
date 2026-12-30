@@ -1,8 +1,10 @@
 import 'package:huazhu/widgets/ecjtu_text_context_menu.dart';
+import 'dart:io';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../theme/ecjtu_theme.dart';
 import '../../widgets/ecjtu_document_scroll_view.dart';
@@ -22,7 +24,7 @@ class OpenSourceNoticesPage extends StatelessWidget {
       ),
       body: const OpenSourceNoticesContent(),
     );
-    if (defaultTargetPlatform != TargetPlatform.windows) return page;
+    if (!Platform.isWindows) return page;
     final titleInset = MediaQuery.paddingOf(context).top;
     return Padding(
       padding: EdgeInsets.only(top: titleInset),
@@ -197,6 +199,7 @@ class _NoticeRow extends StatefulWidget {
 
 class _NoticeRowState extends State<_NoticeRow>
     with AutomaticKeepAliveClientMixin {
+  static final _packageName = RegExp(r'^[a-z][a-z0-9_]*$');
   bool expanded = false;
   @override
   bool get wantKeepAlive => expanded;
@@ -206,6 +209,28 @@ class _NoticeRowState extends State<_NoticeRow>
     super.build(context);
     final component = widget.component;
     final name = component.name;
+    final home = switch (component.sortName) {
+      'flutter' ||
+      'flutter_localizations' ||
+      'sky_engine' => 'https://flutter.dev/',
+      'dart' || 'dart sdk' => 'https://dart.dev/',
+      'skia' => 'https://skia.org/',
+      'chromium' => 'https://www.chromium.org/',
+      'sqlite' => 'https://sqlite.org/',
+      'flutter_inappwebview_windows' => 'https://inappwebview.dev/',
+      'libpng' => 'https://www.libpng.org/pub/png/libpng.html',
+      'harfbuzz' => 'https://harfbuzz.github.io/',
+      'libjpeg-turbo' => 'https://libjpeg-turbo.org/',
+      'libwebp' => 'https://developers.google.com/speed/webp',
+      'icu' => 'https://icu.unicode.org/',
+      'freetype' => 'https://freetype.org/',
+      'boringssl' => 'https://boringssl.googlesource.com/boringssl/',
+      'zlib' => 'https://zlib.net/',
+      _ =>
+        _packageName.hasMatch(name)
+            ? 'https://pub.dev/packages/$name'
+            : null,
+    };
     late final bodyStyle = TextStyle(
       color: EcjtuColors.mutedFor(context),
       fontSize: 14,
@@ -256,6 +281,14 @@ class _NoticeRowState extends State<_NoticeRow>
           setState(() => expanded = !expanded);
           updateKeepAlive();
         }),
+        if (home != null)
+          link(
+            '项目主页',
+            () => launchUrl(
+              Uri.parse(home),
+              mode: LaunchMode.externalApplication,
+            ),
+          ),
       ],
     );
     return Container(
@@ -418,15 +451,19 @@ Set<String> _packagesFor(TargetPlatform platform) =>
 const _platformPackages = <TargetPlatform, Set<String>>{
   TargetPlatform.windows: {
     'file_selector_windows',
+    'flutter_inappwebview_windows',
+    'flutter_secure_storage_windows',
     'jni',
     'path_provider_windows',
     'screen_retriever_windows',
     'shared_preferences_windows',
     'url_launcher_windows',
+    'webview_windows',
     'window_manager',
   },
   TargetPlatform.android: {
     'file_selector_android',
+    'flutter_inappwebview_android',
     'jni',
     'jni_flutter',
     'path_provider_android',
@@ -435,12 +472,15 @@ const _platformPackages = <TargetPlatform, Set<String>>{
   },
   TargetPlatform.iOS: {
     'file_selector_ios',
+    'flutter_inappwebview_ios',
     'path_provider_foundation',
     'shared_preferences_foundation',
     'url_launcher_ios',
   },
   TargetPlatform.macOS: {
     'file_selector_macos',
+    'flutter_inappwebview_macos',
+    'flutter_secure_storage_macos',
     'path_provider_foundation',
     'screen_retriever_macos',
     'shared_preferences_foundation',
@@ -448,6 +488,7 @@ const _platformPackages = <TargetPlatform, Set<String>>{
   },
   TargetPlatform.linux: {
     'file_selector_linux',
+    'flutter_secure_storage_linux',
     'path_provider_linux',
     'screen_retriever_linux',
     'shared_preferences_linux',
@@ -458,6 +499,8 @@ const _platformPackages = <TargetPlatform, Set<String>>{
 
 const _webOnlyPackages = <String>{
   'file_selector_web',
+  'flutter_inappwebview_web',
+  'flutter_secure_storage_web',
   'shared_preferences_web',
   'url_launcher_web',
 };

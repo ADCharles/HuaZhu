@@ -1,6 +1,4 @@
-import 'dart:async';
 import 'dart:typed_data';
-import 'mobile_messages_models.dart';
 import 'mobile_chat_content.dart';
 
 class MobileChatLine {
@@ -73,41 +71,4 @@ List<MobileChatLine> mergeMobileChatLines(
       return time != 0 ? time : a.id.compareTo(b.id);
     });
   return lines.length > 1000 ? lines.sublist(lines.length - 1000) : lines;
-}
-
-class MobileChatHistory {
-  MobileChatHistory(this.owner, Iterable<MobilePortalContact> contacts)
-    : people = Map.unmodifiable({
-        for (final contact in contacts) contact.userId: contact,
-      });
-
-  final String owner;
-  final Map<String, MobilePortalContact> people;
-  final _changes = StreamController<String>.broadcast();
-  Stream<String> get changes => _changes.stream;
-  final _messages = <String, List<MobileChatLine>>{};
-  final _unread = <String, int>{};
-  final drafts = <String, String>{};
-
-  List<String> get recent => _messages.keys.toList().reversed.toList();
-  List<MobileChatLine> lines(String? peer) => _messages[peer] ?? const [];
-  int unread(String peer) => _unread[peer] ?? 0;
-  int get unreadCount => _unread.values.fold(0, (a, b) => a + b);
-
-  void add(String peer, MobileChatLine line, {bool read = false}) {
-    if (!people.containsKey(peer)) {
-      throw const MobileMessagesRequestException('找不到联系人');
-    }
-    final previous = lines(peer);
-    final next = [...previous, line];
-    if (next.length > 1000) next.removeAt(0);
-    _messages.remove(peer);
-    _messages[peer] = List.unmodifiable(next);
-    if (!line.mine && !read) _unread[peer] = unread(peer) + 1;
-    _changes.add(peer);
-  }
-
-  void markRead(String peer) {
-    if (_unread.remove(peer) != null) _changes.add(peer);
-  }
 }

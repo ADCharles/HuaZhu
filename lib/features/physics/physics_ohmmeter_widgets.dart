@@ -263,8 +263,8 @@ class _OhmmeterCalibrationSettings extends StatelessWidget {
             ),
             OutlinedButton(
               onPressed: onGenerate,
-              style: physicsSecondaryButtonStyle(context),
               child: const Text('生成标定电阻'),
+              style: physicsSecondaryButtonStyle(context),
             ),
           ],
         ),
@@ -410,8 +410,8 @@ class _OhmmeterResultContent extends StatelessWidget {
         const SizedBox(height: 14),
         OutlinedButton(
           onPressed: saving ? null : onSave,
-          style: physicsSecondaryButtonStyle(context),
           child: Text(saving ? '正在保存' : '保存数据'),
+          style: physicsSecondaryButtonStyle(context),
         ),
       ],
     );

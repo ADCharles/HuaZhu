@@ -502,8 +502,8 @@ class _SoundOutputContent extends StatelessWidget {
         const SizedBox(height: 12),
         OutlinedButton(
           onPressed: saving ? null : onSave,
-          style: physicsSecondaryButtonStyle(context),
           child: Text(saving ? '正在保存' : '保存数据'),
+          style: physicsSecondaryButtonStyle(context),
         ),
       ],
     );

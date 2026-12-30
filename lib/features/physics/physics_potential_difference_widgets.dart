@@ -116,8 +116,8 @@ class _PotentialInputContent extends StatelessWidget {
         const SizedBox(height: 10),
         OutlinedButton(
           onPressed: onPaste,
-          style: physicsSecondaryButtonStyle(context),
           child: const Text('一键识别粘贴数据'),
+          style: physicsSecondaryButtonStyle(context),
         ),
         const SizedBox(height: 10),
         _PotentialInputTable(state: state, dark: dark, onChanged: onRowChanged),
@@ -197,14 +197,14 @@ class _PotentialOutputContent extends StatelessWidget {
           children: [
             OutlinedButton(
               onPressed: exporting || points.isEmpty ? null : onExport,
-              style: physicsSecondaryButtonStyle(context),
               child: Text(exporting ? '正在生成' : '生成误差图 PDF'),
+              style: physicsSecondaryButtonStyle(context),
             ),
             const SizedBox(height: 12),
             OutlinedButton(
               onPressed: saving ? null : onSave,
-              style: physicsSecondaryButtonStyle(context),
               child: Text(saving ? '正在保存' : '保存数据'),
+              style: physicsSecondaryButtonStyle(context),
             ),
           ],
         ),

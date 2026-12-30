@@ -105,6 +105,7 @@ class _ScoresPageState extends State<ScoresPage> {
   bool _courseSearchClosing = false;
   final _courseSearchVisibility = ValueNotifier<bool>(false);
   bool get _courseSearchOpen => _courseSearchVisibility.value;
+  final _searchNames = Expando<String>();
   final _courseQueryValue = ValueNotifier<String>('');
   String get _courseQuery => _courseQueryValue.value;
   set _courseQuery(String value) => _courseQueryValue.value = value;
@@ -252,8 +253,10 @@ class _ScoresPageState extends State<ScoresPage> {
   }
 
   void _updateCourseQuery(String value) {
-    final query = value.trim().toLowerCase();
-    _anchorCourses(_courseSearchOpen || query.isNotEmpty);
+    if (value == _courseQuery) return;
+    if (!_courseSearchOpen && value.trim().isEmpty != _courseQuery.trim().isEmpty) {
+      _anchorCourses(value.trim().isNotEmpty);
+    }
     _courseQuery = value;
   }
 
@@ -318,7 +321,7 @@ class _ScoresPageState extends State<ScoresPage> {
   }
 
   Widget _buildScores(BuildContext context) {
-    final readingPage = !_plannerLoaded || widget.loading;
+    final readingPage = widget.loading || (!_plannerLoaded && widget.snapshot.records.isEmpty);
     if (readingPage ||
         (widget.snapshot.records.isEmpty &&
             widget.registrations.isEmpty &&
@@ -489,7 +492,7 @@ class _ScoresPageState extends State<ScoresPage> {
         contentFrameMaxWidth: 1580,
         slivers: [
           SliverToBoxAdapter(child: RepaintBoundary(child: summary)),
-          ?courses,
+          if (courses != null) courses,
           if (courses != null)
             ValueListenableBuilder<double?>(
               valueListenable: _courseAnchor,
@@ -736,9 +739,8 @@ class _ScoresPageState extends State<ScoresPage> {
 
   List<ScoreRecord> get _effectiveRecords {
     if (listEquals(_recordsSource, widget.snapshot.records) &&
-        mapEquals(_recordOverridesCache, _includeOverrides)) {
+        mapEquals(_recordOverridesCache, _includeOverrides))
       return _recordsCache!;
-    }
     _recordsSource = widget.snapshot.records;
     _recordOverridesCache = Map.of(_includeOverrides);
     _summariesCache.clear();
@@ -1306,7 +1308,7 @@ class _ScoresPageState extends State<ScoresPage> {
         ? records
         : records
               .where(
-                (record) => record.courseName.toLowerCase().contains(query),
+                (record) => (_searchNames[record] ??= record.courseName.toLowerCase()).contains(query),
               )
               .toList();
     void onExpanded() {
@@ -1422,12 +1424,8 @@ class _ScoresPageState extends State<ScoresPage> {
       active: _courseSearchOpen,
       onPressed: () {
         final opening = !_courseSearchOpen;
-        if (!_courseDetailsOpen || (!opening && _courseQuery.isNotEmpty)) {
-          setState(() {
-            _courseDetailsOpen = true;
-            if (!opening) _courseQuery = '';
-          });
-        }
+        if (!_courseDetailsOpen) setState(() => _courseDetailsOpen = true);
+        if (!opening && _courseQuery.isNotEmpty) _courseQuery = '';
         _anchorCourses(opening);
         _courseSearchVisibility.value = opening;
       },
@@ -2068,9 +2066,8 @@ class _RenderScorePaintSection extends RenderProxyBox {
     if (!_courseList ||
         top == null ||
         position == null ||
-        !position.hasViewportDimension) {
+        !position.hasViewportDimension)
       return null;
-    }
     // Match RenderViewport's semantic cache so accessibility focus can
     // advance to the next off-screen course in either direction.
     final start = position.pixels - top;
@@ -2193,7 +2190,7 @@ class _CourseDetailsRevealState extends State<_CourseDetailsReveal>
         sizeFactor: MediaQuery.disableAnimationsOf(context)
             ? AlwaysStoppedAnimation(widget.open ? 1 : 0)
             : _curve,
-        alignment: Alignment.topCenter,
+        axisAlignment: -1,
         child: IgnorePointer(
           ignoring: !widget.open,
           child: ExcludeFocus(
@@ -2504,9 +2501,9 @@ class _PlannerResult extends StatelessWidget {
         boxShadow: dark
             ? const [
                 BoxShadow(
-                  color: Color(0x48000000),
-                  blurRadius: 28,
-                  offset: Offset(0, 10),
+                  color: Color(0x33000000),
+                  blurRadius: 16,
+                  offset: Offset(0, 4),
                 ),
               ]
             : [
@@ -2688,7 +2685,13 @@ class _CourseSearchField extends StatefulWidget {
 }
 
 class _CourseSearchFieldState extends State<_CourseSearchField> {
-  bool _glassMounted = false;
+  late final _mobileField = RepaintBoundary(
+    child: MobileGlassSearch(
+      placeholder: '搜索课程',
+      controller: _controller,
+      focusNode: _focus,
+    ),
+  );
   late final TextEditingController _controller;
   final _focus = FocusNode();
 
@@ -2742,19 +2745,7 @@ class _CourseSearchFieldState extends State<_CourseSearchField> {
 
   @override
   Widget build(BuildContext context) {
-    if (EcjtuMetrics.phoneLayout(context)) {
-      // A wide, inline editor contributes to the height of its action row.
-      if (!_glassMounted &&
-          !widget.active &&
-          MediaQuery.sizeOf(context).width < 760) {
-        return const SizedBox.shrink();
-      }
-      _glassMounted = true;
-      return MobileGlassSearch(
-        placeholder: '搜索课程', controller: _controller, focusNode: _focus,
-        autofocus: widget.active,
-      );
-    }
+    if (EcjtuMetrics.phoneLayout(context)) return _mobileField;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final size = MediaQuery.sizeOf(context);
     return ListenableBuilder(

@@ -18,12 +18,13 @@ class MobileSearchSlot extends InheritedWidget {
   MobileSearchSlot({
     super.key,
     required this.active,
+    bool holdFocus = false,
     required Widget child,
   }) : super(
          child: ExcludeSemantics(
            excluding: !active,
            child: ExcludeFocus(
-             excluding: !active,
+             excluding: !active && !holdFocus,
              child: IgnorePointer(ignoring: !active, child: child),
            ),
          ),
@@ -106,9 +107,8 @@ class _MobileGlassSearchState extends State<MobileGlassSearch> {
           !widget.autofocus ||
           ModalRoute.isCurrentOf(context) == false ||
           !_focus.canRequestFocus ||
-          _focus.hasFocus) {
+          _focus.hasFocus)
         return;
-      }
       _focus.requestFocus();
     });
   }
@@ -211,6 +211,7 @@ class _MobileGlassSearchState extends State<MobileGlassSearch> {
             child: useLens
                 ? BackdropLensSampler(
                     radius: MobileGlassSearch.fieldHeight / 2,
+                    retainWhenPaused: false,
                     child: field,
                   )
                 : field,

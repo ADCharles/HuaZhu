@@ -3,7 +3,12 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
+import 'package:vector_graphics/vector_graphics.dart';
 
+import 'physics_formula_assets.dart';
+
+/// Fixed equations are compiled vector assets; calculated values keep a local
+/// parsed equation for this element, never a shared mutable math syntax tree.
 class PhysicsFormula extends StatefulWidget {
   const PhysicsFormula(
     this.expression, {
@@ -23,6 +28,7 @@ class PhysicsFormula extends StatefulWidget {
 }
 
 class _PhysicsFormulaState extends State<PhysicsFormula> {
+  static final _loaders = <String, AssetBytesLoader>{};
   Math? _dynamic;
   List<Math>? _dynamicParts;
   TextStyle? _dynamicStyle;
@@ -37,10 +43,65 @@ class _PhysicsFormulaState extends State<PhysicsFormula> {
     }
   }
 
+  Widget _vector(Map data, TextStyle style, double size) {
+    final id = data['id'] as String;
+    final width = (data['width'] as num).toDouble() * size;
+    final height = (data['height'] as num).toDouble() * size;
+    final baseline = (data['baseline'] as num).toDouble() * size;
+    return Align(
+      alignment: Alignment.centerLeft,
+      widthFactor: 1,
+      heightFactor: 1,
+      child: _FormulaBaseline(
+        baseline: baseline,
+        child: SizedBox(
+          width: width,
+          height: height,
+          child: VectorGraphic(
+            loader: _loaders.putIfAbsent(
+              id,
+              () => AssetBytesLoader('assets/physics_formulas/$id.svg.vec'),
+            ),
+            width: width,
+            height: height,
+            colorFilter: ColorFilter.mode(
+              style.color ?? Theme.of(context).colorScheme.onSurface,
+              BlendMode.srcIn,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final style = DefaultTextStyle.of(context).style.merge(widget.textStyle);
     final size = MediaQuery.textScalerOf(context).scale(style.fontSize ?? 14);
+    final asset = physicsFormulaAssets[widget.expression] as Map?;
+    if (asset != null) {
+      final equation =
+          asset[widget.mathStyle == MathStyle.display ? 'd' : 't'] as Map;
+      final whole = equation['whole'] as Map;
+      if (!widget.wrap) {
+        return Semantics(
+          label: widget.expression,
+          child: _vector(whole, style, size),
+        );
+      }
+      return Semantics(
+        label: widget.expression,
+        child: _FormulaFlow(
+          spacing: size * .18,
+          runSpacing: size * .35,
+          children: [
+            _vector(whole, style, size),
+            for (final part in equation['parts'] as List)
+              _vector(part as Map, style, size),
+          ],
+        ),
+      );
+    }
     if (_dynamic == null || _dynamicStyle != style) {
       _dynamicStyle = style;
       _dynamic = Math.tex(
@@ -63,6 +124,46 @@ class _PhysicsFormulaState extends State<PhysicsFormula> {
   }
 }
 
+// SVGs have no typographic baseline. Report the MathJax baseline without
+// moving the picture or reducing its height to the ascent alone.
+class _FormulaBaseline extends SingleChildRenderObjectWidget {
+  const _FormulaBaseline({required this.baseline, required super.child});
+  final double baseline;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderFormulaBaseline(baseline);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    covariant _RenderFormulaBaseline renderObject,
+  ) {
+    renderObject.baseline = baseline;
+  }
+}
+
+class _RenderFormulaBaseline extends RenderProxyBox {
+  _RenderFormulaBaseline(this._baseline);
+  double _baseline;
+  set baseline(double value) {
+    if (_baseline == value) return;
+    _baseline = value;
+    markNeedsLayout();
+  }
+
+  @override
+  double computeDistanceToActualBaseline(TextBaseline baseline) => _baseline;
+
+  @override
+  double computeDryBaseline(
+    BoxConstraints constraints,
+    TextBaseline baseline,
+  ) => _baseline;
+}
+
+// Keep the unsplit equation when it fits. Each wrapped run shares an actual
+// mathematical baseline; centering the individual SVG boxes misaligns fractions.
 class _FormulaFlow extends MultiChildRenderObjectWidget {
   const _FormulaFlow({
     required this.spacing,

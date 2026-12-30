@@ -73,7 +73,7 @@ import '../../theme/glass_theme_helpers.dart';
 /// ```dart
 /// GlassContainer(
 ///   clipBehavior: Clip.antiAlias,
-///   child: Image.asset('photo.png'),
+///   child: Image.network('...'),
 /// )
 /// ```
 ///

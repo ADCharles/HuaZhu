@@ -56,12 +56,11 @@ class _DiaryImageState extends State<DiaryImage> {
                 future: _file,
                 builder: (context, snapshot) {
                   if (snapshot.hasError) return const Text('图片无法读取');
-                  if (!snapshot.hasData) {
+                  if (!snapshot.hasData)
                     return const SizedBox(
                       height: 80,
                       child: Center(child: CircularProgressIndicator()),
                     );
-                  }
                   return ClipRRect(
                     borderRadius: BorderRadius.circular(6),
                     child: Image.file(
@@ -70,7 +69,7 @@ class _DiaryImageState extends State<DiaryImage> {
                       fit: BoxFit.contain,
                       semanticLabel: widget.alt,
                       cacheWidth: 1400,
-                      errorBuilder: (_, _, _) => const Text('图片无法读取'),
+                      errorBuilder: (_, __, ___) => const Text('图片无法读取'),
                     ),
                   );
                 },

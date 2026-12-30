@@ -404,7 +404,7 @@ class ArrangementRecordRow extends StatelessWidget {
 }
 
 class ArrangementEmptyState extends StatelessWidget {
-  const ArrangementEmptyState({super.key, required this.title, required this.synced});
+  const ArrangementEmptyState({required this.title, required this.synced});
 
   final String title;
   final bool synced;

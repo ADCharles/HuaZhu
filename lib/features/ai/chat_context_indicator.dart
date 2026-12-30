@@ -6,6 +6,7 @@ import '../../theme/ecjtu_theme.dart';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'chat_ui_widgets.dart';
+import 'chat_models.dart';
 
 class AiChatContextIndicator extends StatelessWidget {
   const AiChatContextIndicator({
@@ -13,9 +14,11 @@ class AiChatContextIndicator extends StatelessWidget {
     required this.used,
     required this.limit,
     required this.onConfigure,
+    this.usage,
   });
   final int used, limit;
   final VoidCallback onConfigure;
+  final AiChatUsageSummary? usage;
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
@@ -26,6 +29,15 @@ class AiChatContextIndicator extends StatelessWidget {
     if (phone) {
       final lines = <String>[
         '已用 $used / 上限 $limit tokens',
+        if (usage?.tokensPerSecond case final speed?)
+          '${speed.toStringAsFixed(1)} tok/s',
+        if (usage?.cacheHitRate case final rate?)
+          '缓存 ${(rate * 100).toStringAsFixed(1)}%',
+        if (usage case final t? when t.requestCount > 0) ...[
+          '累计输入 ${t.inputRequests == 0 ? '—' : t.inputTokens} / 输出 ${t.outputRequests == 0 ? '—' : t.outputTokens} tokens',
+          if (t.cacheRequests != t.requestCount)
+            '缓存数据已报告 ${t.cacheRequests}/${t.requestCount} 次请求',
+        ],
       ];
       final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
       Widget trigger(VoidCallback toggle) => AiChatCompactAction(
@@ -49,7 +61,7 @@ class AiChatContextIndicator extends StatelessWidget {
           symbols: const ['slider.horizontal.3'],
           details: lines,
           onSelected: (_) => onConfigure(),
-          child: trigger(onConfigure),
+          child: trigger(() {}),
         );
       }
       return ComposerPopover(
@@ -151,6 +163,29 @@ class AiChatContextIndicator extends StatelessWidget {
                     '已用 $used / 上限 $limit tokens',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
+                  if (usage?.tokensPerSecond case final speed?)
+                    Text(
+                      '${speed.toStringAsFixed(1)} tok/s',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  if (usage?.cacheHitRate case final rate?)
+                    Text(
+                      '缓存 ${(rate * 100).toStringAsFixed(1)}%',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  if (usage case final totals?
+                      when totals.requestCount > 0) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      '累计输入 ${totals.inputRequests == 0 ? '—' : totals.inputTokens} / 输出 ${totals.outputRequests == 0 ? '—' : totals.outputTokens} tokens',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    if (totals.cacheRequests != totals.requestCount)
+                      Text(
+                        '缓存数据已报告 ${totals.cacheRequests}/${totals.requestCount} 次请求',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                  ],
                   const SizedBox(height: 10),
                   AiChatAction(
                     label: '调整上下文',

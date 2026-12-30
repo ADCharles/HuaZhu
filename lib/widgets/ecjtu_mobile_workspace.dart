@@ -60,9 +60,8 @@ class EcjtuMobileWorkspace extends InheritedModel<EcjtuMobileWorkspaceAspect> {
 
   static bool usesSplitNavigation(BuildContext context) {
     if (defaultTargetPlatform != TargetPlatform.iOS &&
-        defaultTargetPlatform != TargetPlatform.android) {
+        defaultTargetPlatform != TargetPlatform.android)
       return false;
-    }
     final policy = layoutOf(context);
     if (policy != null) return policy.splitNavigation;
     final window = MediaQuery.sizeOf(context);

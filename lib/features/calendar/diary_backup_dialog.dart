@@ -13,11 +13,13 @@ Future<T?> requestDiaryBackupPassword<T extends Object>(
   BuildContext context, {
   required bool exporting,
   required Future<T> Function(String password) operation,
+  Future<String?> Function()? defaultPasswordLoader,
 }) => showEcjtuDialog<T>(
   context: context,
   barrierDismissible: false,
   builder: (_) => _DiaryPasswordDialog(
     exporting: exporting,
+    defaultPasswordLoader: defaultPasswordLoader,
     operation: operation,
   ),
 );
@@ -25,11 +27,13 @@ Future<T?> requestDiaryBackupPassword<T extends Object>(
 Future<String> exportDiaryBackup(
   BuildContext context,
   DiaryStorage storage,
-  String account,
-) async {
+  String account, {
+  Future<String?> Function()? defaultPasswordLoader,
+}) async {
   final bytes = await requestDiaryBackupPassword<Uint8List>(
     context,
     exporting: true,
+    defaultPasswordLoader: defaultPasswordLoader,
     operation: (password) => DiaryBackup.export(storage, account, password),
   );
   if (bytes == null) return '';
@@ -115,9 +119,11 @@ class _DiaryPasswordDialog extends StatefulWidget {
   const _DiaryPasswordDialog({
     required this.exporting,
     required this.operation,
+    this.defaultPasswordLoader,
   });
   final bool exporting;
   final Future<Object> Function(String password) operation;
+  final Future<String?> Function()? defaultPasswordLoader;
   @override
   State<_DiaryPasswordDialog> createState() => _DiaryPasswordDialogState();
 }
@@ -126,6 +132,7 @@ class _DiaryPasswordDialogState extends State<_DiaryPasswordDialog> {
   final _password = TextEditingController();
   final _confirmation = TextEditingController();
   bool _busy = false;
+  bool _customPassword = false, _needsDefaultInput = false;
   String? _error;
   @override
   void dispose() {
@@ -136,7 +143,9 @@ class _DiaryPasswordDialogState extends State<_DiaryPasswordDialog> {
 
   Future<void> _submit() async {
     if (_busy) return;
-    if (widget.exporting && _password.text != _confirmation.text) {
+    if (widget.exporting &&
+        _customPassword &&
+        _password.text != _confirmation.text) {
       setState(() => _error = '两次输入的密码不一致');
       return;
     }
@@ -145,19 +154,30 @@ class _DiaryPasswordDialogState extends State<_DiaryPasswordDialog> {
       _error = null;
     });
     try {
-      final password = _password.text;
+      var password = _password.text;
+      if (widget.exporting && !_customPassword && !_needsDefaultInput) {
+        password = await widget.defaultPasswordLoader?.call() ?? '';
+        if (password.trim().isEmpty) {
+          if (mounted)
+            setState(() {
+              _needsDefaultInput = true;
+              _busy = false;
+              _error = '请输入智慧交大密码';
+            });
+          return;
+        }
+      }
       if (password.trim().isEmpty || password.length > 1024) {
         throw const FormatException('请输入有效的备份密码');
       }
       final result = await widget.operation(password);
       if (mounted) Navigator.pop(context, result);
     } catch (error) {
-      if (mounted) {
+      if (mounted)
         setState(() {
           _busy = false;
           _error = error.toString().replaceFirst('FormatException: ', '');
         });
-      }
     }
   }
 
@@ -173,21 +193,41 @@ class _DiaryPasswordDialogState extends State<_DiaryPasswordDialog> {
           if (widget.exporting) ...[
             const Text('备份包含日记和图片。请妥善保存密码，忘记密码将无法恢复。'),
             const SizedBox(height: 16),
+            EcjtuSelectBox<bool>(
+              value: _customPassword,
+              items: const [false, true],
+              labelBuilder: (value) => value ? '自定义密码' : '智慧交大密码',
+              enabled: !_busy,
+              onChanged: (value) => setState(() {
+                _customPassword = value;
+                _password.clear();
+                _confirmation.clear();
+                _error = null;
+              }),
+            ),
+            const SizedBox(height: 16),
+            if (!_customPassword && !_needsDefaultInput)
+              const Text('使用本机保存的智慧交大密码加密。恢复时请输入导出时使用的密码。'),
           ],
-          EcjtuTextField(
-            controller: _password,
-            obscureText: true,
-            enabled: !_busy,
-            autocorrect: false,
-            enableSuggestions: false,
-            decoration: const InputDecoration(labelText: '备份密码'),
-            onSubmitted: (_) {
-              if (!widget.exporting) _submit();
-            },
+          if (!widget.exporting || _customPassword || _needsDefaultInput)
+            EcjtuTextField(
+              controller: _password,
+              obscureText: true,
+              enabled: !_busy,
+              autocorrect: false,
+              enableSuggestions: false,
+              decoration: InputDecoration(
+                labelText: widget.exporting && !_customPassword
+                    ? '智慧交大密码'
+                    : '备份密码',
+              ),
+              onSubmitted: (_) {
+                if (!widget.exporting) _submit();
+              },
 
-            contextMenuBuilder: buildEcjtuPlatformTextContextMenu,
-          ),
-          if (widget.exporting) ...[
+              contextMenuBuilder: buildEcjtuPlatformTextContextMenu,
+            ),
+          if (widget.exporting && _customPassword) ...[
             const SizedBox(height: 14),
             EcjtuTextField(
               controller: _confirmation,

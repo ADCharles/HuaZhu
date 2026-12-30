@@ -136,8 +136,8 @@ class _PhysicsRigidRotationPageState extends State<PhysicsRigidRotationPage> {
       children: [
         OutlinedButton(
           onPressed: _exporting ? null : _exportAllPdf,
-          style: physicsSecondaryButtonStyle(context),
           child: Text(_exporting ? '正在生成' : '下载全部图 PDF'),
+          style: physicsSecondaryButtonStyle(context),
         ),
         physicsSaveButton(
           context,

@@ -1,3 +1,6 @@
 #include? "Pods/Target Support Files/Pods-Runner/Pods-Runner.release.xcconfig"
 #include "Generated.xcconfig"
 #include? "Pods/HuaZhuFlutter.xcconfig"
+HUAZHU_CHANNEL=dev
+HUAZHU_TITLE=华助·开发版
+#include? "PublicChannel.generated.xcconfig"

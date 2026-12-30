@@ -116,6 +116,12 @@ class CalendarReadResult {
 
   bool get isSuccess => error == null;
   bool get hasCourses => courses.isNotEmpty;
+
+  // A partially decoded day remains partial. It can back the current session
+  // without replacing a complete day on disk or implying an empty schedule.
+  bool reusableFor(String day) =>
+      date == day && isSuccess &&
+      (code == null || (code == 'PARTIAL_CALENDAR' && hasCourses));
   bool get sessionExpired => code == 'SESSION_EXPIRED';
   bool get hasSession => code != 'NO_SESSION' && !sessionExpired;
 
@@ -413,8 +419,62 @@ class CalendarContextResolver {
     return _validTerm(ranked.first.key) != null ? ranked.first.key : null;
   }
 
+  static int? _weekFromSnapshot(
+    Iterable<CalendarCourse> courses,
+    ArrangementSnapshot arrangement,
+    String term,
+  ) {
+    if (courses.isEmpty || term.isEmpty) return null;
+    final exactWeeks = <int>{};
+    for (final course in courses) {
+      for (final record in arrangement.schedules.where(
+        (item) => item.term == term && _courseMatches(course, item),
+      )) {
+        if (record.weeks.length == 1) exactWeeks.add(record.weeks.single);
+      }
+    }
+    return exactWeeks.length == 1 ? exactWeeks.single : null;
+  }
+
+  static int? _weekFromStart(String? weekStart, DateTime date) {
+    final start = _parseDate(weekStart);
+    if (start == null) return null;
+    final days = DateUtilsLike.dateOnly(
+      date,
+    ).difference(DateUtilsLike.dateOnly(start)).inDays;
+    final week = (days / 7).floor() + 1;
+    return _validWeek(week);
+  }
+
+  static int? _dateBasedWeek(DateTime date, String term) {
+    final match = RegExp(r'^(20\d{2})\.([12])$').firstMatch(term);
+    if (match == null) return null;
+    final year = int.parse(match.group(1)!);
+    final start = match.group(2) == '1'
+        ? DateTime(year, 9, 1)
+        : DateTime(year + 1, 2, 1);
+    final days = DateUtilsLike.dateOnly(date).difference(start).inDays;
+    if (days < 0) return null;
+    return _validWeek(days ~/ 7 + 1);
+  }
+
   static int? _validWeek(int? value) {
     return value != null && value >= 1 && value <= 30 ? value : null;
+  }
+
+  static DateTime? _parseDate(String? value) {
+    final text = value?.trim() ?? '';
+    final match = RegExp(
+      r'^(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})$',
+    ).firstMatch(text);
+    if (match == null) return null;
+    final year = int.parse(match.group(1)!);
+    final month = int.parse(match.group(2)!);
+    final day = int.parse(match.group(3)!);
+    final result = DateTime(year, month, day);
+    return result.year == year && result.month == month && result.day == day
+        ? result
+        : null;
   }
 
   static bool _courseMatches(CalendarCourse course, ScheduleRecord record) {

@@ -75,7 +75,7 @@ class _SearchState extends State<EcjtuDesktopWorkbenchSearch> {
         final current = {for (final e in entries) e.deduplicationKey: e};
         final recent = [
           for (final e in _recent)
-            ?current[e.deduplicationKey],
+            if (current[e.deduplicationKey] case final updated?) updated,
         ];
         _recent
           ..clear()

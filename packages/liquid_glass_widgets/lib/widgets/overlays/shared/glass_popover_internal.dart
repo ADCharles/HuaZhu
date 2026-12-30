@@ -66,44 +66,12 @@ class _GlassPopoverState extends State<GlassPopover>
           .transform(progress);
     }
     final t = _morphController.phaseElapsedSeconds;
-    return 1 - const Interval(.14, .267, curve: Curves.easeOut)
+    return 1 - const Interval(.132, .284, curve: Curves.easeOut)
         .transform(t.clamp(0.0, 1.0));
   }
-
-  Offset _closingTravel = Offset.zero;
 
   bool get _glyphSource => widget.sourceForeground != null && _liquidMenu;
   bool get _bareSource => widget.sourceForeground == null && _liquidMenu;
-
-  ({Offset offset, double zoom}) get _sourceCatch {
-    final visible = _visibleSource;
-    if (!_morphController.carryTrigger || visible == null ||
-        !_morphController.animation.isAnimating) {
-      return (offset: Offset.zero, zoom: 1.0);
-    }
-    final t = _morphController.phaseElapsedSeconds;
-    final amount = _morphController.closeStartProgress;
-    final diameter = visible.shortestSide;
-    final reach = 1 - LiquidMorphPhysics.closeTriggerWidthForElapsed(
-      math.max(0.0, t - .012),
-      startWidthProgress: 1 - amount,
-    );
-    // The platter is still wide at release. Ease the catch into its path
-    // before the tip becomes visible so an interrupted open keeps its pivot.
-    final join = const Interval(.045, .134, curve: Curves.easeInOut)
-        .transform(t.clamp(0.0, 1.0));
-    final recoil = LiquidMorphPhysics.recoilOffsetForElapsed(
-      travel: Offset(0, _closingTravel.dy.sign * diameter),
-      elapsedSeconds: math.max(0.0, t - .055),
-      closeStartProgress: amount,
-      recoilHalfTravelPx: math.max(1.0, 17.5 / .096 - diameter),
-    );
-    final horizontal = (_closingTravel.dx / diameter).clamp(-1.0, 1.0);
-    return (
-      offset: Offset(horizontal * diameter * .43 * reach, recoil.dy) * join,
-      zoom: 1 - .40 * reach,
-    );
-  }
 
   Rect get _menuSource =>
       (_visibleSource ?? (Offset.zero & _triggerSize!)).shift(_triggerOverlayPosition);
@@ -276,10 +244,7 @@ class _GlassPopoverState extends State<GlassPopover>
       return;
     }
     _hideOverlay();
-    // Once the source takes over, only its transform needs the remaining ticks.
-    if (!_morphController.carryTrigger || !_morphController.hasHandedOff) {
-      _morphController.reset();
-    }
+    _morphController.reset();
     _blurRamp.value = 0.0;
     _resetInterruptState();
     setState(() {
@@ -717,24 +682,13 @@ class _GlassPopoverState extends State<GlassPopover>
 
         if (widget.sourceBoundsKey != null) {
           final travelling = _overlayController.isShowing && _contentMeasured &&
-              _visibleSource != null && rawValue > 0;
+              _visibleSource != null && rawValue > 0 && !_morphController.hasHandedOff;
           _sharedTrigger = child;
-          final rebound = _sourceCatch;
           return Stack(clipBehavior: Clip.none, children: [
             if (widget.sourceForeground != null)
-              Transform.translate(
-                offset: rebound.offset,
-                transformHitTests: false,
-                child: Transform.scale(
-                  scale: rebound.zoom,
-                  alignment: Alignment.topLeft,
-                  origin: _visibleSource?.center,
-                  transformHitTests: false,
-                  child: IgnorePointer(
-                    ignoring: travelling,
-                    child: Opacity(opacity: travelling ? 0 : 1, child: child),
-                  ),
-                ),
+              IgnorePointer(
+                ignoring: travelling,
+                child: Opacity(opacity: travelling ? 0 : 1, child: child),
               )
             else if (travelling)
               SizedBox.fromSize(size: _triggerSize)
@@ -1054,10 +1008,6 @@ class _GlassPopoverState extends State<GlassPopover>
         reversing: hasPrev && _morphController.animation.isAnimating,
       );
     }
-    _morphController.carryTrigger = _glyphSource;
-    if (_morphController.carryTrigger) {
-      _closingTravel = _restingMenu.center - _menuSource.center;
-    }
     _morphController.close();
     if (_liquidMenu) {
       if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
@@ -1101,8 +1051,7 @@ class _GlassPopoverState extends State<GlassPopover>
 
     if (renderBox == null || !renderBox.hasSize) return;
 
-    if (!_overlayController.isShowing &&
-        !(_morphController.carryTrigger && _morphController.animation.isAnimating)) {
+    if (!_overlayController.isShowing) {
       final source = widget.sourceBoundsKey?.currentContext?.findRenderObject();
       _visibleSource = source is RenderBox && source.hasSize
           ? source.localToGlobal(Offset.zero, ancestor: renderBox) & source.size
@@ -1459,8 +1408,8 @@ class _GlassPopoverState extends State<GlassPopover>
         triggerSize: Size(tw, th),
         restingRect: restingRect,
         targetRadius: widget.popoverBorderRadius,
-        effectivePush: _morphController.carryTrigger
-            ? _sourceCatch.offset
+        effectivePush: _glyphSource && _morphController.isClosing
+            ? Offset.zero
             : Offset(state.triggerPushDx, state.triggerPushDy) * _recoilWeight,
         elapsedSeconds: _morphController.phaseElapsedSeconds,
         closeStartProgress: _morphController.closeStartProgress,
@@ -1709,12 +1658,16 @@ class _GlassPopoverState extends State<GlassPopover>
         final clampedValue = rawValue.clamp(0.0, 1.0);
 
         final blurFactor = _blurFactor;
-        final rampedSettings = blurFactor >= 1.0
+        final blurredSettings = blurFactor >= 1.0
             ? effectiveSettings
             : effectiveSettings.copyWith(
                 blur: effectiveSettings.blur * blurFactor,
                 frost: effectiveSettings.frost * blurFactor,
               );
+        final rampedSettings = widget.sourceShadow == null || clampedValue >= 1
+            ? blurredSettings
+            : blurredSettings.copyWith(shadow: BoxShadow.lerpList(
+                widget.sourceShadow, effectiveSettings.effectiveShadow, clampedValue));
 
         final state = _morphController.computeState(
           finalDx: travelDx,
@@ -1777,10 +1730,9 @@ class _GlassPopoverState extends State<GlassPopover>
 
         final bool isWideTrigger = tw > th * 1.15;
         final weight = _recoilWeight;
-        final catching = _morphController.carryTrigger;
-        final rebound = _sourceCatch;
-        final push = catching
-            ? rebound.offset
+        final anchored = _glyphSource && _morphController.isClosing;
+        final push = anchored
+            ? Offset.zero
             : Offset(state.triggerPushDx, state.triggerPushDy) * weight;
         final widthProgress = lerpDouble(1.0, state.triggerWidthProgress, weight)!;
         final impactScale = lerpDouble(1.0, state.triggerImpactScale, weight)!;
@@ -1803,12 +1755,11 @@ class _GlassPopoverState extends State<GlassPopover>
 
         final bool showBlobA;
         final double blobAScale;
-        double sourceEmergence = 1.0;
         if (_bareSource) {
           showBlobA = false;
           blobAScale = impactScale;
         } else if (_morphController.isClosing) {
-          if ((!isPremium && !_liquidMenu) || (!state.isPlatterActive && !catching)) {
+          if ((!isPremium && !_liquidMenu) || (!state.isPlatterActive && !anchored)) {
             showBlobA = false;
             blobAScale = 0.0;
           } else if (isWideTrigger && !_liquidMenu) {
@@ -1823,8 +1774,7 @@ class _GlassPopoverState extends State<GlassPopover>
               rawValue: rawValue,
             );
             showBlobA = closeBlobAGrow > 0.001;
-            sourceEmergence = closeBlobAGrow;
-            blobAScale = closeBlobAGrow * (catching ? rebound.zoom : impactScale);
+            blobAScale = closeBlobAGrow * (anchored ? 1.0 : impactScale);
           }
         } else {
           final double openAnchorScale = isWideTrigger
@@ -1838,33 +1788,12 @@ class _GlassPopoverState extends State<GlassPopover>
             ? LiquidMorphPhysics.computeCloseBlend(rawValue: rawValue)
             : state.blend;
 
-        var sourceCenter = _bareSource
+        final sourceCenter = anchored ? trigger.center : _bareSource
             ? effectiveCenter
             : Offset(
                 triggerCenterX + blobADriftX + push.dx,
                 triggerCenterY + blobADriftY + push.dy,
               );
-        if (catching && showBlobA && _morphController.isClosing) {
-          // At the first nonzero emergence the two SDFs may still be disjoint.
-          // Unfold from the nearest tangent, keeping the moving lens connected.
-          final core = _lastPlatterRect!.deflate(currentRadius);
-          final nearest = Offset(
-            sourceCenter.dx.clamp(core.left, math.max(core.left, core.right)),
-            sourceCenter.dy.clamp(core.top, math.max(core.top, core.bottom)),
-          );
-          final delta = sourceCenter - nearest;
-          final distance = delta.distance;
-          if (distance > 0.001) {
-            final r = blobARadius * blobAScale;
-            final inside = math.max(0.0, currentRadius - r - layerBlend * .5);
-            final reach = math.min(distance, currentRadius + r * .65);
-            final t = const Interval(.45, 1.0, curve: Curves.easeOut)
-                .transform(sourceEmergence.clamp(0.0, 1.0));
-            sourceCenter = nearest + delta * (lerpDouble(
-              math.min(inside, distance), reach, t,
-            )! / distance);
-          }
-        }
         final sourceLens = showBlobA || _bareSource
             ? Rect.fromCenter(
                 center: sourceCenter,
@@ -2148,7 +2077,7 @@ class _GlassPopoverState extends State<GlassPopover>
         final phase = _sourcePhase(shown, sourceLens.isEmpty);
         final glyph = widget.sourceForeground;
         final zoom = _glyphSource && closing
-            ? _sourceCatch.zoom
+            ? 1.0
             : _liquidMenu && !sourceLens.isEmpty
                 ? math.min(sourceLens.width / visible.width,
                     sourceLens.height / visible.height)
@@ -2189,7 +2118,7 @@ class _GlassPopoverState extends State<GlassPopover>
       if (widget.inScene && NativeBackdrop.enabled) {
         // Keep the sampled scene in screen coordinates while its lens deforms.
         final destination = _restingMenu;
-        final capture = destination.expandToInclude(_menuSource).inflate(32);
+        final capture = destination.expandToInclude(_menuSource).inflate(widget.sourceShadow == null ? 32 : 40);
         final sampleOffset = restingOffset + (capture.topLeft - destination.topLeft);
         if (_sourceMenu && NativeBackdrop.menuReady) {
           return withSource(SizedBox(

@@ -2,17 +2,35 @@
 cmake_minimum_required(VERSION 3.14)
 project(huazhu LANGUAGES CXX)
 
-# The name of the executable created for the application. Change this to change
-# the on-disk name of your application.
-set(BINARY_NAME "huazhu")
+function(read_native_edition)
+  include("${CMAKE_CURRENT_SOURCE_DIR}/flutter/ephemeral/generated_config.cmake")
+  set(edition "dev")
+  foreach(entry IN LISTS FLUTTER_TOOL_ENVIRONMENT)
+    if(entry MATCHES "^DART_DEFINES=")
+      string(REPLACE "DART_DEFINES=" "" defines "${entry}")
+      string(REPLACE "," ";" defines "${defines}")
+      if("RUNKVFVfRURJVElPTj10ZXN0" IN_LIST defines)
+        set(edition "test")
+      elseif("RUNKVFVfRURJVElPTj1wcm8=" IN_LIST defines)
+        set(edition "pro")
+      endif()
+    endif()
+  endforeach()
+  set(ECJTU_NATIVE_EDITION "${edition}" PARENT_SCOPE)
+endfunction()
+# Bind native identity to the same Flutter defines, rather than a stale shell environment.
+read_native_edition()
+if(ECJTU_NATIVE_EDITION STREQUAL "test")
+  add_compile_definitions(ECJTU_TEST_EDITION)
+elseif(ECJTU_NATIVE_EDITION STREQUAL "dev")
+  add_compile_definitions(ECJTU_DEV_EDITION)
+endif()
+
+set(BINARY_NAME "HuaZhu.Community.${ECJTU_NATIVE_EDITION}")
 
 # Explicitly opt in to modern CMake behaviors to avoid warnings with recent
 # versions of CMake.
 cmake_policy(VERSION 3.14...3.25)
-
-if(MSVC)
-  add_compile_options(/utf-8)
-endif()
 
 # Define build configuration option.
 get_property(IS_MULTICONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
@@ -35,6 +53,9 @@ set(CMAKE_CXX_FLAGS_PROFILE "${CMAKE_CXX_FLAGS_RELEASE}")
 
 # Use Unicode for all projects.
 add_definitions(-DUNICODE -D_UNICODE)
+if(MSVC)
+  add_compile_options(/utf-8)
+endif()
 
 # Compilation settings that should be applied to most targets.
 #
@@ -53,12 +74,24 @@ endfunction()
 set(FLUTTER_MANAGED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/flutter")
 add_subdirectory(${FLUTTER_MANAGED_DIR})
 
+set(BUILD_BUNDLE_DIR "$<TARGET_FILE_DIR:${BINARY_NAME}>")
+# Make the "install" step default, as it's required to run.
+set(CMAKE_VS_INCLUDE_INSTALL_TO_DEFAULT_BUILD 1)
+file(TO_CMAKE_PATH "$ENV{ProgramFiles}/${PROJECT_NAME}" ECJTU_SYSTEM_DEFAULT_PREFIX)
+if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT OR
+   CMAKE_INSTALL_PREFIX MATCHES "TARGET_FILE_DIR:" OR
+   CMAKE_INSTALL_PREFIX STREQUAL ECJTU_SYSTEM_DEFAULT_PREFIX)
+  set(CMAKE_INSTALL_PREFIX "${BUILD_BUNDLE_DIR}" CACHE PATH "In-place application bundle" FORCE)
+endif()
+
+
 # Application build; see runner/CMakeLists.txt.
 add_subdirectory("runner")
 
 
 # Generated plugin build rules, which manage building the plugins and adding
 # them to the application.
+set(PDFIUM_VERSION "7811" CACHE STRING "Shared PDFium ABI for printing and document reading" FORCE)
 include(flutter/generated_plugins.cmake)
 
 
@@ -66,12 +99,6 @@ include(flutter/generated_plugins.cmake)
 # Support files are copied into place next to the executable, so that it can
 # run in place. This is done instead of making a separate bundle (as on Linux)
 # so that building and running from within Visual Studio will work.
-set(BUILD_BUNDLE_DIR "$<TARGET_FILE_DIR:${BINARY_NAME}>")
-# Make the "install" step default, as it's required to run.
-set(CMAKE_VS_INCLUDE_INSTALL_TO_DEFAULT_BUILD 1)
-if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
-  set(CMAKE_INSTALL_PREFIX "${BUILD_BUNDLE_DIR}" CACHE PATH "..." FORCE)
-endif()
 
 set(INSTALL_BUNDLE_DATA_DIR "${CMAKE_INSTALL_PREFIX}/data")
 set(INSTALL_BUNDLE_LIB_DIR "${CMAKE_INSTALL_PREFIX}")

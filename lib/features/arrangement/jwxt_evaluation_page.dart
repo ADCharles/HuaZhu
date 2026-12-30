@@ -674,7 +674,7 @@ class JwxtEvaluationPageState extends State<JwxtEvaluationPage> with WidgetsBind
         SizedBox(height: EcjtuMetrics.pageHeaderGapFor(context)),
         if (!_available)
           SmartWorkPersonalNote(
-            message: '暂无可评教课程',
+            message: widget.offline ? '离线模式下无法评教' : '请先登录教务系统',
           )
         else ...[
           if (_error != null) ...[
@@ -960,6 +960,11 @@ class JwxtEvaluationPageState extends State<JwxtEvaluationPage> with WidgetsBind
             if (draft.complete && !draft.canSubmit)
               const SmartWorkPersonalNote(message: '请至少选择两种等级，总体印象分须达到 60 分'),
             const SizedBox(height: 8),
+            const SmartWorkInlineMessage(
+              message:
+                  '注：如教师在教学中存在意识形态方面问题，请立即报教务处质量科（0791-87046537），经核实后实施一票否决，评教结果为“不合格”。',
+            ),
+            const SizedBox(height: 8),
             _EvaluationComment(
               key: ValueKey(_key(task)),
               label: '评语',
@@ -1099,9 +1104,8 @@ class JwxtEvaluationPageState extends State<JwxtEvaluationPage> with WidgetsBind
                                 side: WidgetStateBorderSide.resolveWith((
                                   states,
                                 ) {
-                                  if (!states.contains(WidgetState.focused)) {
+                                  if (!states.contains(WidgetState.focused))
                                     return null;
-                                  }
                                   return BorderSide(
                                     color: theme.colorScheme.primary,
                                     width: 2.5,

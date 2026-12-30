@@ -16,7 +16,7 @@ extension DesktopColorStyleDetails on DesktopColorStyle {
 
   String get displayName => switch (this) {
     DesktopColorStyle.blue => '蓝色',
-    DesktopColorStyle.green => '绿色',
+    DesktopColorStyle.green => '交大绿',
     DesktopColorStyle.neutral => '灰白',
   };
 
@@ -70,7 +70,7 @@ extension AppFontFamilyDetails on AppFontFamily {
   };
 
   static bool get usesSystemBodyFont =>
-      !bundleSourceHan || defaultTargetPlatform == TargetPlatform.iOS;
+      !bundleSourceHan || defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.android;
 
   String? get fontFamily => usesSystemBodyFont
       ? null
@@ -85,12 +85,12 @@ extension AppFontFamilyDetails on AppFontFamily {
   DisplayFont get preset => DisplayFont(
     family: fontFamily,
     label: usesSystemBodyFont ? '系统黑体' : displayName,
-    storageValue: storageValue,
+    storageValue: usesSystemBodyFont ? AppFontFamily.system.storageValue : storageValue,
   );
 
   static List<DisplayFont> get presets => [
-    AppFontFamily.sourceHan.preset,
-    if (!usesSystemBodyFont) AppFontFamily.system.preset,
+    if (!usesSystemBodyFont) AppFontFamily.sourceHan.preset,
+    AppFontFamily.system.preset,
   ];
 
   static AppFontFamily fromStorage(String? value) => switch (value) {
@@ -141,12 +141,37 @@ extension NoticePageModeDetails on NoticePageMode {
       value == 'pages' ? NoticePageMode.pages : NoticePageMode.scroll;
 }
 
+enum NetworkRouteMode { direct, system, httpProxy }
+
+extension NetworkRouteModeDetails on NetworkRouteMode {
+  String get storageValue => switch (this) {
+    NetworkRouteMode.direct => 'direct',
+    NetworkRouteMode.system => 'system',
+    NetworkRouteMode.httpProxy => 'http-proxy',
+  };
+
+  String get displayName => switch (this) {
+    NetworkRouteMode.direct => '直连',
+    NetworkRouteMode.system => '跟随系统',
+    NetworkRouteMode.httpProxy => 'HTTP 代理',
+  };
+
+  static NetworkRouteMode fromStorage(String? value) => switch (value) {
+    'system' => NetworkRouteMode.system,
+    'http-proxy' => NetworkRouteMode.httpProxy,
+    'direct' => NetworkRouteMode.direct,
+    _ => NetworkRouteMode.system,
+  };
+}
+
 class AppSettings {
   const AppSettings({
     this.messagesEnabled = false,
     this.messagesIntroSeen = false,
     this.hideMessagesEntry = false,
     this.autoConnectMessages = false,
+    this.mobileDeviceRecovery = true,
+    this.browserAutoSignIn = true,
     this.themeMode = AppThemeMode.system,
     this.desktopColorStyle = DesktopColorStyle.blue,
     this.fontFamily = AppFontFamily.sourceHan,
@@ -171,6 +196,7 @@ class AppSettings {
     this.showBackToTop = false,
     this.showMobileHeaderAccount = false,
     this.showDesktopHeaderAccount = true,
+    this.autoRelogin = true,
     this.offlineModeAutoRefreshMigrated = false,
     this.autoSmartWorkRefresh = false,
     this.calendarCacheMinutes = 5,
@@ -190,8 +216,14 @@ class AppSettings {
     this.offlineMode = false,
     this.experimentalMultiAccount = false,
     this.experimentalDemoMode = false,
+    this.networkRouteMode = NetworkRouteMode.system,
+    this.httpProxy = '',
+    this.dataControlsUnlocked = false,
+    this.originalLoginSystem = false,
+    this.fullDeveloperMode = false,
     this.customCalendarMode = CustomCalendarMode.overlay,
     this.customCalendarEnabled = false,
+    this.customCalendarUrl = '',
     this.customCalendarFormat = CustomCalendarFormat.eventsJson,
     this.manualCalendarFallback = false,
     this.localExamFallback = false,
@@ -206,6 +238,8 @@ class AppSettings {
   final bool messagesIntroSeen;
   final bool hideMessagesEntry;
   final bool autoConnectMessages;
+  final bool mobileDeviceRecovery;
+  final bool browserAutoSignIn;
   final AppThemeMode themeMode;
   final DesktopColorStyle desktopColorStyle;
   final AppFontFamily fontFamily;
@@ -250,6 +284,7 @@ class AppSettings {
   final bool showDataSyncControls;
   final bool showBackToTop;
   final bool showMobileHeaderAccount, showDesktopHeaderAccount;
+  final bool autoRelogin;
   final int mobileAppsCacheMinutes;
   final int academicCacheMinutes;
   final Map<String, int> academicFeatureCacheMinutes;
@@ -289,8 +324,17 @@ class AppSettings {
   final bool offlineMode;
   final bool experimentalMultiAccount;
   final bool experimentalDemoMode;
+  final NetworkRouteMode networkRouteMode;
+  final String httpProxy;
+  final bool dataControlsUnlocked;
+  final bool originalLoginSystem;
+  final bool fullDeveloperMode;
   final CustomCalendarMode customCalendarMode;
   final bool customCalendarEnabled;
+  bool get usesCustomCalendar => customCalendarEnabled &&
+      (customCalendarMode == CustomCalendarMode.replace ||
+          customCalendarUrl.trim().isNotEmpty);
+  final String customCalendarUrl;
   final CustomCalendarFormat customCalendarFormat;
   final bool manualCalendarFallback;
   final bool localExamFallback;
@@ -305,6 +349,8 @@ class AppSettings {
     bool? messagesIntroSeen,
     bool? hideMessagesEntry,
     bool? autoConnectMessages,
+    bool? mobileDeviceRecovery,
+    bool? browserAutoSignIn,
     AppThemeMode? themeMode,
     DesktopColorStyle? desktopColorStyle,
     AppFontFamily? fontFamily,
@@ -337,6 +383,7 @@ class AppSettings {
     bool? showBackToTop,
     bool? showMobileHeaderAccount,
     bool? showDesktopHeaderAccount,
+    bool? autoRelogin,
     bool? offlineModeAutoRefreshMigrated,
     bool? autoSmartWorkRefresh,
     int? calendarCacheMinutes,
@@ -348,8 +395,14 @@ class AppSettings {
     bool? offlineMode,
     bool? experimentalMultiAccount,
     bool? experimentalDemoMode,
+    NetworkRouteMode? networkRouteMode,
+    String? httpProxy,
+    bool? dataControlsUnlocked,
+    bool? originalLoginSystem,
+    bool? fullDeveloperMode,
     CustomCalendarMode? customCalendarMode,
     bool? customCalendarEnabled,
+    String? customCalendarUrl,
     CustomCalendarFormat? customCalendarFormat,
     bool? manualCalendarFallback,
     bool? localExamFallback,
@@ -366,6 +419,8 @@ class AppSettings {
           ? false
           : (hideMessagesEntry ?? this.hideMessagesEntry),
       autoConnectMessages: autoConnectMessages ?? this.autoConnectMessages,
+      mobileDeviceRecovery: mobileDeviceRecovery ?? this.mobileDeviceRecovery,
+      browserAutoSignIn: browserAutoSignIn ?? this.browserAutoSignIn,
       themeMode: themeMode ?? this.themeMode,
       desktopColorStyle: desktopColorStyle ?? this.desktopColorStyle,
       fontFamily: displayFont != null
@@ -426,6 +481,7 @@ class AppSettings {
           showMobileHeaderAccount ?? this.showMobileHeaderAccount,
       showDesktopHeaderAccount:
           showDesktopHeaderAccount ?? this.showDesktopHeaderAccount,
+      autoRelogin: autoRelogin ?? this.autoRelogin,
       offlineModeAutoRefreshMigrated:
           offlineModeAutoRefreshMigrated ?? this.offlineModeAutoRefreshMigrated,
       autoSmartWorkRefresh: autoSmartWorkRefresh ?? this.autoSmartWorkRefresh,
@@ -447,9 +503,15 @@ class AppSettings {
       experimentalMultiAccount:
           experimentalMultiAccount ?? this.experimentalMultiAccount,
       experimentalDemoMode: experimentalDemoMode ?? this.experimentalDemoMode,
+      networkRouteMode: networkRouteMode ?? this.networkRouteMode,
+      httpProxy: httpProxy ?? this.httpProxy,
+      dataControlsUnlocked: dataControlsUnlocked ?? this.dataControlsUnlocked,
+      originalLoginSystem: originalLoginSystem ?? this.originalLoginSystem,
+      fullDeveloperMode: fullDeveloperMode ?? this.fullDeveloperMode,
       customCalendarMode: customCalendarMode ?? this.customCalendarMode,
       customCalendarEnabled:
           customCalendarEnabled ?? this.customCalendarEnabled,
+      customCalendarUrl: customCalendarUrl ?? this.customCalendarUrl,
       customCalendarFormat: customCalendarFormat ?? this.customCalendarFormat,
       manualCalendarFallback:
           manualCalendarFallback ?? this.manualCalendarFallback,
@@ -473,6 +535,8 @@ class AppSettings {
         other.messagesIntroSeen == messagesIntroSeen &&
         other.hideMessagesEntry == hideMessagesEntry &&
         other.autoConnectMessages == autoConnectMessages &&
+        other.mobileDeviceRecovery == mobileDeviceRecovery &&
+        other.browserAutoSignIn == browserAutoSignIn &&
         other.academicCacheMinutes == academicCacheMinutes &&
         mapEquals(
           other.academicFeatureCacheMinutes,
@@ -511,6 +575,7 @@ class AppSettings {
         other.showBackToTop == showBackToTop &&
         other.showMobileHeaderAccount == showMobileHeaderAccount &&
         other.showDesktopHeaderAccount == showDesktopHeaderAccount &&
+        other.autoRelogin == autoRelogin &&
         other.offlineModeAutoRefreshMigrated ==
             offlineModeAutoRefreshMigrated &&
         other.autoSmartWorkRefresh == autoSmartWorkRefresh &&
@@ -523,8 +588,14 @@ class AppSettings {
         other.offlineMode == offlineMode &&
         other.experimentalMultiAccount == experimentalMultiAccount &&
         other.experimentalDemoMode == experimentalDemoMode &&
+        other.networkRouteMode == networkRouteMode &&
+        other.httpProxy == httpProxy &&
+        other.dataControlsUnlocked == dataControlsUnlocked &&
+        other.originalLoginSystem == originalLoginSystem &&
+        other.fullDeveloperMode == fullDeveloperMode &&
         other.customCalendarMode == customCalendarMode &&
         other.customCalendarEnabled == customCalendarEnabled &&
+        other.customCalendarUrl == customCalendarUrl &&
         other.customCalendarFormat == customCalendarFormat &&
         other.manualCalendarFallback == manualCalendarFallback &&
         other.localExamFallback == localExamFallback &&
@@ -541,6 +612,8 @@ class AppSettings {
     messagesIntroSeen,
     hideMessagesEntry,
     autoConnectMessages,
+    mobileDeviceRecovery,
+    browserAutoSignIn,
 
     themeMode,
     desktopColorStyle,
@@ -568,6 +641,7 @@ class AppSettings {
     showBackToTop,
     showMobileHeaderAccount,
     showDesktopHeaderAccount,
+    autoRelogin,
     offlineModeAutoRefreshMigrated,
     autoSmartWorkRefresh,
     calendarCacheMinutes,
@@ -579,8 +653,14 @@ class AppSettings {
     offlineMode,
     experimentalMultiAccount,
     experimentalDemoMode,
+    networkRouteMode,
+    httpProxy,
+    dataControlsUnlocked,
+    originalLoginSystem,
+    fullDeveloperMode,
     customCalendarMode,
     customCalendarEnabled,
+    customCalendarUrl,
     customCalendarFormat,
     manualCalendarFallback,
     localExamFallback,
