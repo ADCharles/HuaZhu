@@ -2,40 +2,43 @@
 
 本仓库提供 Flutter 界面、数据模型、网络传输层和 Android、Windows、iOS 宿主工程。
 
+[English](BUILD.en.md)
+
 ## 试用
 
-安装 Flutter 稳定版及对应平台的构建工具，在项目根目录运行
+使用包含 Dart 3.12 或更高 3.x 版本的 Flutter 稳定版。在工程根目录运行以下命令。首次启动会直接进入首页。退出后可使用本地示例账号 `209900000001` 或 `209900000002` 登录，密码均为 `ECJTU-Demo`。
 
 ```sh
 flutter pub get
 flutter run
 ```
 
-在日历里切换日期，打开「今日笺」写一篇日记。回到工作台可以查找服务、浏览通知和收藏入口。在「教务」里试试课表、成绩和绩点规划。手机使用底部导航，Windows 版可以从侧栏切换页面。
+## 构建
 
-| 构建目标 | 开发环境 | 命令 |
-| --- | --- | --- |
-| Windows | Windows、Visual Studio 的 C++ 桌面工作负载 | `flutter build windows` |
-| Android | Android SDK、JDK 17 | `flutter build apk --debug` |
-| iOS | macOS、Xcode | `flutter build ios --simulator` |
+安装 PowerShell 7 和目标平台的构建工具。Android 使用 Android SDK 37.2 和 JDK 17，Windows 使用 Visual Studio 的 C++ 桌面开发工作负载，iOS 使用 macOS、Xcode 和 CocoaPods。
 
-项目使用 Dart 3.12 或更高的 3.x 版本。自行分发构建产物时，请配置自己的应用标识和签名。
+```powershell
+./tools/releases/build-public.ps1 -Edition dev -Platform android
+./tools/releases/build-public.ps1 -Edition test -TestRevision 2 -Platform windows
+./tools/releases/build-public.ps1 -Edition stable -Platform ios
+```
+
+三个平台都支持开发版（`dev`）、测试版（`test`）和正式版（`stable`）。使用 `-Plan` 查看构建参数与产物路径。Android x64 模拟器请加 `-AndroidX64`。各渠道有独立的应用标识和数据目录，构建产物保存在 `build/public` 下。iOS 应用需要签名后才能安装。
 
 ## 数据如何流动
 
-公开工程使用虚构的课程、成绩、通知和联系人。聊天和助手的示例回复在设备上生成。日记和偏好写入本机。校园身份认证、业务地址、私有请求参数和生产会话由配套发行环境管理，公开工程可以在断网时运行。
+公开工程使用虚构的课程、成绩、通知和联系人。日记和偏好写入本机。可以从 [数据入口](lib/app/runtime_services.dart) 跟踪页面如何读取[本地数据](lib/data/demo_accounts.dart)。校园业务接口和真实账号会话不在本仓库中。
 
 [请求传输层](lib/data/request_transport.dart) 保留调用方传入的目标地址。直连时请求发往相应服务，用户也可以选择系统或自定义代理。华助没有为校园业务请求设置统一的中转地址。自动重定向默认关闭，业务层可以逐次检查跳转目标。可以在 [传输测试](test/request_transport_test.dart) 中检查地址、请求体和代理选择。
 
 | 模块 | 代码入口 |
 | --- | --- |
 | 主题和导航 | [启动与主题](lib/main.dart) · [应用导航](lib/app/app_shell.dart) · [共用控件](lib/widgets/) |
-| 日历和日记 | [本地日历](lib/features/calendar/local_calendar.dart) · [日记存储](lib/features/calendar/diary_storage.dart) |
-| 工作台与通知 | [工作台](lib/features/workbench/local_workbench.dart) · [物理实验](lib/features/physics/local_physics.dart) |
-| 课程与教务 | [教务入口](lib/features/arrangement/local_arrangement.dart) · [教务页面](lib/features/arrangement/) |
-| 通讯与助手 | [消息与联系人](lib/features/workbench/local_communication.dart) · [助手](lib/features/ai/local_chat.dart) |
-| 设置 | [设置入口](lib/features/settings/local_settings.dart) · [界面字体](lib/theme/display_font.dart) |
-| 示例数据 | [本地账号与数据](lib/data/demo_accounts.dart) |
+| 日历和日记 | [日历](lib/features/calendar/calendar_page.dart) · [日记存储](lib/features/calendar/diary_storage.dart) |
+| 工作台与通知 | [工作台](lib/features/workbench/) · [附件预览](lib/features/workbench/notice_attachment_preview.dart) · [物理实验](lib/features/physics/) |
+| 课程与教务 | [教务页面](lib/features/arrangement/) |
+| 通讯与助手 | [通讯](lib/features/workbench/) · [助手](lib/features/ai/) |
+| 设置 | [设置入口](lib/features/settings/settings_page.dart) · [界面字体](lib/theme/display_font.dart) |
 
 ## 华助浏览器
 
