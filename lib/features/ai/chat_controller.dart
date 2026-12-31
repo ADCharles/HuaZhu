@@ -24,6 +24,7 @@ import 'chat_system_prompt.dart';
 import 'chat_commands.dart';
 import 'chat_session_store.dart';
 import 'chat_tools.dart';
+import 'chat_web_search.dart';
 import 'bundled_skills.dart';
 import 'tool_names.dart';
 import 'agent_workflow.dart';
@@ -42,6 +43,8 @@ import 'provider_model_profile.dart';
 import 'provider_model_registry.dart';
 import 'provider_storage.dart';
 import 'provider_services.dart';
+import 'web_search_client.dart';
+import 'web_search_settings.dart';
 
 export 'chat_commands.dart';
 export 'attachment_models.dart';
@@ -60,6 +63,8 @@ class AiChatController extends ChangeNotifier {
     required this.bridge,
     AiProviderClient? provider,
     AiProviderStore? store,
+    this.webSearchStore = const WebSearchStore(),
+    this.webSearchClient,
     AiChatSessionStore? sessionStore,
     AiAgentInstructionsStore? agentInstructionsStore,
     AiProviderModelCatalog? modelCatalog,
@@ -164,6 +169,8 @@ class AiChatController extends ChangeNotifier {
 
   final AiProviderClient _provider;
   final AiProviderStore _store;
+  final WebSearchStore webSearchStore;
+  final WebSearchClient? webSearchClient;
   List<AiProviderService> _services = const [];
   bool _servicesLoaded = false;
   final AiChatSessionStore _sessionStore;
@@ -408,6 +415,7 @@ class AiChatController extends ChangeNotifier {
   final _turnIds = <String>[];
   List<AiProviderMessage>? _inflightTurn;
   String? _inflightTurnId, _inflightTurnOrigin;
+  String? _inflightSystem;
   final _messageVersions = <String, AiChatMessageVersions>{};
   bool _editingVersion = false;
   AiChatCancellation? _versionCancellation;
@@ -933,6 +941,7 @@ class AiChatController extends ChangeNotifier {
       await _agentLoad;
       await _agentStore.save(value);
       if (!_disposed) {
+        _agentLoad = Future.value(value);
         _agentInstructions = value;
         _agentInstructionsError = null;
         for (final runner in _runners.values) {
@@ -1370,7 +1379,9 @@ class AiChatController extends ChangeNotifier {
     ].join(' ');
   }
 
-  String _system() => [
+  String _system({String? modelIdentity, String search = ''}) => [
+    modelIdentity ?? aiModelIdentity(_configuration.model),
+    if (search.isNotEmpty) search,
     aiChatSystemPrompt(
       mode: mode,
       task: '',
@@ -1443,6 +1454,7 @@ class AiChatController extends ChangeNotifier {
     List<AiProviderMessage>? seedTurn,
     List<AiChatEntry>? seedEntries,
     String? replacementReplyId,
+    String? replacementOrigin,
     bool resumeTools = false,
   }) async {
     if (_shuttingDown || !_canRun) return false;
@@ -1518,6 +1530,11 @@ class AiChatController extends ChangeNotifier {
     }
     if (!_canRun) return false;
     final config = _configuration;
+    final previousOrigin = replacementOrigin ?? _previousModelOrigin();
+    final modelIdentity = aiModelIdentity(
+      config.redact(config.model),
+      previousOrigin: config.redact(previousOrigin),
+    );
     _workflow.begin(_entries);
     final attachments =
         replacementAttachments ??
@@ -1712,6 +1729,12 @@ class AiChatController extends ChangeNotifier {
           ? await AiAgentBoundaryTest.readPrompt()
           : '';
       _developerSystemPrompt = await AiDeveloperSystemPrompt.read(mode);
+      final webSearch = await ChatWebSearch.open(
+        webSearchStore,
+        config,
+        enabled: RemoteFeatures.tools && config.modelCapabilities.toolsEnabled &&
+            haltReason == null,
+      );
       _globalAgentInstructions = mode == AiChatMode.agent
           ? await cancellation.race(
               AiAgentResourceLibrary().globalInstructions(),
@@ -1869,6 +1892,12 @@ class AiChatController extends ChangeNotifier {
                 skillTopics: skillTopics!,
               ),
             );
+        final searchEnabled = toolsEnabled && haltReason == null &&
+            webSearch.enabled &&
+            await canUseDeveloperTools?.call() != false;
+        if (searchEnabled && webSearch.routed) {
+          tools.insert(0, ChatWebSearch.tool);
+        }
         if (toolsEnabled &&
             mode == AiChatMode.chat &&
             supportsAgentMode &&
@@ -1876,6 +1905,7 @@ class AiChatController extends ChangeNotifier {
             _startAgentHandoff != null) {
           tools.add(_agentHandoffTool);
         }
+        if (searchEnabled && webSearch.dedicated) tools.clear();
         final grants = _privacyGrants.join('、');
         if (grants != contextPrivacyGrants ||
             toolFormatHint != contextToolHint ||
@@ -1899,7 +1929,17 @@ class AiChatController extends ChangeNotifier {
           contextToolHint = toolFormatHint;
           contextHaltReason = haltReason;
         }
+        final nativeSearch = searchEnabled ? webSearch.directConfig : null;
+        var system = _system(
+          modelIdentity: modelIdentity,
+          search: searchEnabled ? webSearch.guidance : '',
+        );
+        _inflightSystem = system;
         final requestTurn = _fitActiveRequest(turn, tools, unlocked);
+        if (searchEnabled && webSearch.routed && !tools.contains(ChatWebSearch.tool)) {
+          system = _system(modelIdentity: modelIdentity);
+          _inflightSystem = system;
+        }
         if (await _compressOversizedHistory(
           requestTurn,
           tools,
@@ -1930,7 +1970,6 @@ class AiChatController extends ChangeNotifier {
           {...AiBridge.toolNames, ...tools.map((t) => t['name'] as String)},
           {for (final a in bridge.actions) a.id: a.title},
         );
-        final system = _system();
         final validatingBrowserReply = !browserBlocked && haltReason == null &&
             (browserRecovery != null || (webTask && bridge.hasPlaywrightBrowser)) &&
             browserRecoveryTurns < 1;
@@ -1966,7 +2005,7 @@ class AiChatController extends ChangeNotifier {
 
         try {
           reply = await _provider.complete(
-            config: config,
+            config: nativeSearch ?? config,
             system: _privacy.sanitizeText(system),
             maxOutputTokens: config.contextTokenLimit <= 4096 ? contextReserveTokens : null,
             stableContext: true,
@@ -2509,6 +2548,26 @@ class AiChatController extends ChangeNotifier {
                             if (await canUseDeveloperTools?.call() == false) {
                               return _developerToolFailure();
                             }
+                            if (call.name == ChatWebSearch.toolName) {
+                              return webSearch.run(
+                                query: args['query'] as String,
+                                cancellation: cancellation,
+                                privacy: _privacy,
+                                config: config,
+                                client: webSearchClient,
+                                provider: _provider,
+                                stopped: () => cancelled() || !RemoteFeatures.tools,
+                                onUsage: (usage,elapsed) {
+                                  if (cancelled()) return;
+                                  _usageRequests.add(AiChatGenerationStats(
+                                    inputTokens: usage.inputTokens,
+                                    outputTokens: usage.outputTokens,
+                                    cachedInputTokens: usage.cachedInputTokens,
+                                    modelMilliseconds: elapsed,
+                                  ));
+                                },
+                              );
+                            }
                             if (call.name == 'tool_search') {
                               return _tools.search(
                                 args['query'] as String,
@@ -2558,8 +2617,10 @@ class AiChatController extends ChangeNotifier {
                         ),
                       ),
                     ),
-                    timeout:
-                        const {
+                    timeout: call.name == ChatWebSearch.toolName &&
+                            toolTimeout == const Duration(seconds: 45)
+                        ? webSearch.toolTimeout
+                        : const {
                           'install_powershell',
                           'run_powershell',
                           'save_document',
@@ -3116,6 +3177,7 @@ class AiChatController extends ChangeNotifier {
       );
     } finally {
       turnTimer.stop();
+      if (identical(_cancellation, cancellation)) _inflightSystem = null;
       await browserTask.finish();
       if (!_disposed) {
         if (session == _conversationGeneration) {
@@ -3278,6 +3340,7 @@ class AiChatController extends ChangeNotifier {
           '获取成绩完成${data['total'] == null ? '' : ' · ${data['total']} 条'}',
         'huazhu_get_settings' => '已读取当前应用设置',
         'huazhu_list_actions' => '已发现相关功能 · ${data['total'] ?? 0} 项',
+        ChatWebSearch.toolName => '已搜索网页 · ${data['source']}${data['total'] == null ? '' : ' · ${data['total']} 条'}',
         _ => data['message']?.toString() ?? '已读取工具结果',
       };
 

@@ -58,6 +58,8 @@ extension _AiChatRunners on AiChatController {
         bridge: bridge,
         provider: _provider,
         store: _store,
+        webSearchStore: webSearchStore,
+        webSearchClient: webSearchClient,
         sessionStore: _AiConversationStore(this, id, _namespace),
         agentInstructionsStore: _agentStore,
         modelCatalog: _modelCatalog,

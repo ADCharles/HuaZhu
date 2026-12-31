@@ -33,7 +33,15 @@ class AiSseAccumulator {
   AiSseAccumulator(this.protocol);
   final AiProviderProtocol protocol;
   final _calls = <int, Map<String, Object?>>{};
-  final _thinking = <int, Map<String, Object?>>{};
+  final _blocks = <int, Map<String, Object?>>{};
+  final _blockText = <int, StringBuffer>{};
+  final _blockInput = <int, StringBuffer>{};
+  final _chatAnnotations = <Object?>[];
+  final _chatSources = <Object?>[];
+  final _chatResults = <Object?>[];
+  final _serverCalls = <Object?>[];
+  final _hostedIndices = <int>{};
+  int _lastStep = 0;
   final _text = StringBuffer();
   final _reasoning = StringBuffer();
   final _reasoningSummary = StringBuffer();
@@ -79,10 +87,43 @@ class AiSseAccumulator {
 
   String? _finish;
   bool done = false;
+  bool webSearchCompleted = false;
+  bool webSearchFailed = false;
   Map<String, Object?>? _response;
   Map<String, Object?> _usage = {};
   final _responseItems = <int, Map<String, Object?>>{};
   final _responseItemIds = <String, int>{};
+  final _responseParts = <int, Map<int, _ResponseTextPart>>{};
+  final _responseThoughts = <int, Map<String, StringBuffer>>{};
+
+  int _eventIndex(Map<String, Object?> event) {
+    final id = event['item_id'];
+    if (event['output_index'] == null) return _responseItemIds[id] ?? -1;
+    final index = _index(event['output_index']);
+    if (id is String && id.isNotEmpty) {
+      _responseItemIds[id] = index;
+      (_responseItems[index] ??= {})['id'] ??= id;
+    }
+    return index;
+  }
+
+  void _thought(Map<String, Object?> event, String key, String delta) {
+    final index = _eventIndex(event);
+    if (index < 0 || delta.isEmpty) return;
+    (_responseItems[index] ??= {})['type'] ??= 'reasoning';
+    ((_responseThoughts[index] ??= {})[key] ??= StringBuffer()).write(delta);
+  }
+
+  _ResponseTextPart _part(Map<String, Object?> event) {
+    final item = _eventIndex(event);
+    if (item >= 0) {
+      final message = _responseItems[item] ??= {};
+      message['type'] ??= 'message';
+      message['role'] ??= 'assistant';
+    }
+    final index = _index(event['content_index'] ?? 0);
+    return (_responseParts[item] ??= {})[index] ??= _ResponseTextPart();
+  }
 
   void add(String event) {
     if (done) return;
@@ -101,6 +142,13 @@ class AiSseAccumulator {
     }
     switch (protocol) {
       case AiProviderProtocol.chatCompletions:
+        if (value['citations'] case final List urls) {
+          _chatSources.addAll(urls);
+        }
+        if (value['web_search'] case final List sources) {
+          _chatSources.addAll(sources);
+          if (value['choices'] == null) return;
+        }
         final choices = value['choices'];
         if (choices is! List) throw const FormatException();
         if (choices.isEmpty) return;
@@ -113,8 +161,37 @@ class AiSseAccumulator {
           delta['content'] as String? ?? delta['refusal'] as String? ?? '',
         );
         _appendReasoning(aiCompatibleReasoningText(delta));
+        switch (choice['server_tool_event']) {
+          case {'type': 'step_reasoning_done'}:
+            _lastStep = _reasoning.length;
+          case {'type': 'call_completed', 'call': final Map call}
+              when call['type'] == 'deepseek_web_search':
+            if (call['status'] == 'completed' && call['error'] == null) {
+              webSearchCompleted = true;
+              if (call['sources'] case final List sources) {
+                _chatSources.addAll(sources);
+              }
+              if (call['page'] case final Map page) _chatSources.add(page);
+            } else if (call['status'] == 'failed' || call['error'] != null) {
+              webSearchFailed = true;
+            }
+        }
+        if (delta['search_results'] case final List results) {
+          _chatResults.addAll(results);
+        }
+        if (delta['annotations'] case final List annotations) {
+          _chatAnnotations.addAll(annotations);
+        }
+        if (delta['server_tool_calls'] case final List calls) {
+          _serverCalls.addAll(calls);
+        }
         for (final call in delta['tool_calls'] as List? ?? const []) {
+          if (call['type'] != null && call['type'] != 'function') {
+            if (call['index'] case final int index) _hostedIndices.add(index);
+            continue;
+          }
           final index = _index(call['index']);
+          if (_hostedIndices.contains(index)) continue;
           final accumulated = _calls.putIfAbsent(
             index,
             () => {'id': '', 'name': '', 'arguments': ''},
@@ -128,16 +205,46 @@ class AiSseAccumulator {
         }
       case AiProviderProtocol.responses:
         switch (value['type']) {
+          case 'response.web_search_call.completed':
+            webSearchCompleted = true;
+          case 'response.web_search_call.failed':
+            webSearchFailed = true;
           case 'response.output_text.delta':
+            final delta = value['delta'] as String? ?? '';
+            _appendText(delta);
+            _part(value).text.write(delta);
+          case 'response.output_text.done':
+            if (value['text'] case final String text) {
+              _part(value).completed = text;
+            }
+          case 'response.output_text.annotation.added':
+            if (value['annotation'] case final Map annotation) {
+              _part(value).annotations.add(annotation);
+            }
+          case 'response.content_part.done':
+            if (value['part'] case {'type': 'output_text', 'text': final String text}) {
+              final part = _part(value)..completed = text;
+              final annotations = (value['part'] as Map)['annotations'];
+              if (annotations is List && annotations.isNotEmpty) {
+                part.annotations
+                  ..clear()
+                  ..addAll(annotations.whereType<Map>());
+              }
+            }
           case 'response.refusal.delta':
             _appendText(value['delta'] as String? ?? '');
           case 'response.reasoning_summary_text.delta':
-            if (value['delta'] case final String text when _reasoning.isEmpty) {
-              _reasoningSummary.write(text);
-              _reasoningSnapshot = null;
+            if (value['delta'] case final String text) {
+              _thought(value, 'summary', text);
+              if (_reasoning.isEmpty) {
+                _reasoningSummary.write(text);
+                _reasoningSnapshot = null;
+              }
             }
           case 'response.reasoning_text.delta':
-            _appendReasoning(value['delta'] as String? ?? '');
+            final text = value['delta'] as String? ?? '';
+            _thought(value, 'content', text);
+            _appendReasoning(text);
           case 'response.output_item.added':
             final index = _index(value['output_index']);
             final item = value['item'];
@@ -174,54 +281,22 @@ class AiSseAccumulator {
               _responseItems[index],
               normalized,
             );
+            if (normalized['type'] == 'web_search_call') {
+              if (normalized['status'] == 'failed' ||
+                  normalized['error'] != null) {
+                webSearchFailed = true;
+              } else if (normalized['status'] == 'completed') {
+                webSearchCompleted = true;
+              }
+            }
           case 'response.completed':
-            final response = value['response'];
-            if (response is! Map<String, Object?>) {
-              throw const FormatException();
-            }
-            _response = Map<String, Object?>.from(response);
-            final responseOutput = _response!['output'];
-            if (responseOutput is List && responseOutput.isNotEmpty) {
-              _response!['output'] = [
-                for (var index = 0; index < responseOutput.length; index++)
-                  responseOutput[index] is Map
-                      ? _mergeOutputItem(
-                          _responseItems[index],
-                          Map<String, Object?>.from(
-                            responseOutput[index] as Map,
-                          ),
-                        )
-                      : responseOutput[index],
-              ];
-            } else if (_responseItems.isNotEmpty) {
-              _response!['output'] = [
-                for (final index in _responseItems.keys.toList()..sort())
-                  _responseItems[index],
-              ];
-            }
-            done = true;
           case 'response.failed':
           case 'response.incomplete':
             final response = value['response'];
-            if (response is Map) {
-              _response = Map<String, Object?>.from(response);
-              final output = _response!['output'];
-              if (output is List && output.isNotEmpty) {
-                _response!['output'] = [
-                  for (var index = 0; index < output.length; index++)
-                    output[index] is Map
-                        ? _mergeOutputItem(
-                            _responseItems[index],
-                            Map<String, Object?>.from(output[index] as Map),
-                          )
-                        : output[index],
-                ];
-              } else if (_responseItems.isNotEmpty) {
-                _response!['output'] = [
-                  for (final index in _responseItems.keys.toList()..sort())
-                    _responseItems[index],
-                ];
-              }
+            if (response is Map<String, Object?>) {
+              _response = value['type'] == 'response.completed'
+                  ? _completedResponse(response)
+                  : response;
             }
             // A provider can mark a response incomplete after emitting a
             // usable message or a complete function call. Let the normal
@@ -236,44 +311,49 @@ class AiSseAccumulator {
             );
           case 'content_block_start':
             final block = value['content_block'] as Map;
-            if (block['type'] == 'text')
-              _appendText(block['text'] as String? ?? '');
-            if (block['type'] == 'thinking' ||
-                block['type'] == 'redacted_thinking') {
-              _thinking[_index(value['index'])] = Map<String, Object?>.from(
-                block,
-              );
-              _appendReasoning(block['thinking'] as String? ?? '');
-            }
-            if (block['type'] == 'tool_use') {
-              _calls[_index(value['index'])] = {
-                'id': block['id'],
-                'name': block['name'],
-                'arguments': '',
-                'input': block['input'] ?? <String, Object?>{},
-              };
+            final index = _index(value['index'] ?? _blocks.length);
+            _blocks[index] = Map<String, Object?>.from(block);
+            switch (block['type']) {
+              case 'text':
+                final fragment = block['text'] as String? ?? '';
+                _appendText(fragment);
+                _blockText[index] = StringBuffer(fragment);
+              case 'thinking':
+                _appendReasoning(block['thinking'] as String? ?? '');
+              case 'tool_use':
+                _calls[index] = _blocks[index]!;
             }
           case 'content_block_delta':
             final delta = value['delta'] as Map;
-            if (delta['type'] == 'text_delta') {
-              _appendText(delta['text'] as String? ?? '');
-            }
-            if (delta['type'] == 'thinking_delta' ||
-                delta['type'] == 'signature_delta') {
-              final block = _thinking[_index(value['index'])];
-              if (block == null) throw const FormatException();
-              final key = delta['type'] == 'thinking_delta'
-                  ? 'thinking'
-                  : 'signature';
-              final fragment = delta[key] as String? ?? '';
-              block[key] = '${block[key] ?? ''}$fragment';
-              if (key == 'thinking') _appendReasoning(fragment);
-            }
-            if (delta['type'] == 'input_json_delta') {
-              final call = _calls[_index(value['index'])];
-              if (call == null) throw const FormatException();
-              call['arguments'] =
-                  '${call['arguments']}${delta['partial_json'] ?? ''}';
+            final index = _index(value['index'] ?? 0);
+            final block = _blocks[index];
+            switch (delta['type']) {
+              case 'text_delta':
+                final fragment = delta['text'] as String? ?? '';
+                _appendText(fragment);
+                _blocks.putIfAbsent(index, () => {'type': 'text'});
+                (_blockText[index] ??= StringBuffer()).write(fragment);
+              case 'citations_delta':
+                if (block?['type'] == 'text' && delta['citation'] is Map) {
+                  final citations = block!['citations'] ??= <Object?>[];
+                  if (citations is List) citations.add(delta['citation']);
+                }
+              case 'thinking_delta':
+              case 'signature_delta':
+                if (block == null) throw const FormatException();
+                final key = delta['type'] == 'thinking_delta'
+                    ? 'thinking'
+                    : 'signature';
+                final fragment = delta[key] as String? ?? '';
+                block[key] = '${block[key] ?? ''}$fragment';
+                if (key == 'thinking') _appendReasoning(fragment);
+              case 'input_json_delta':
+                if (block?['type'] != 'tool_use' &&
+                    block?['type'] != 'server_tool_use') {
+                  throw const FormatException();
+                }
+                (_blockInput[index] ??= StringBuffer())
+                    .write(delta['partial_json'] ?? '');
             }
           case 'message_delta':
             if (value['usage'] is Map) {
@@ -289,6 +369,158 @@ class AiSseAccumulator {
     }
   }
 
+  Map<String, Object?> _completedResponse(Map<String, Object?> response) {
+    final output = response['output'];
+    final streamed = {..._responseItems};
+    for (final entry in _responseThoughts.entries) {
+      final item = streamed[entry.key];
+      if (item?['type'] != 'reasoning') continue;
+      for (final thought in entry.value.entries) {
+        final key = thought.key;
+        if (_hasItems(item![key])) continue;
+        item[key] = [
+          {
+            'type': key == 'summary' ? 'summary_text' : 'reasoning_text',
+            'text': thought.value.toString(),
+          },
+        ];
+      }
+    }
+    for (final entry in _responseParts.entries) {
+      if (entry.key < 0) continue;
+      final item = streamed[entry.key]!;
+      if (item['type'] == 'message') {
+        streamed[entry.key] = _withTextParts(item, entry.value);
+      }
+    }
+    final indices = streamed.keys.toList()..sort();
+    final items = <Map<String, Object?>>[];
+    if (output is List && output.isNotEmpty) {
+      // output_index addresses the event stream, not the final array. A gateway
+      // can prepend reasoning or omit intermediate search items in that array.
+      final byCall = <String, int>{
+        for (final index in indices)
+          if (streamed[index]?['call_id'] case final String id when id.isNotEmpty)
+            id: index,
+      };
+      final matched = <int, int>{};
+      for (var index = 0; index < output.length; index++) {
+        final item = output[index];
+        if (item is! Map<String, Object?>) throw const FormatException();
+        var original = _responseItemIds[item['id']] ??
+            byCall[item['call_id']] ?? index;
+        if (item['type'] == 'message' && streamed[original]?['type'] != 'message') {
+          // Some relays send only indexed text deltas, with the ID supplied
+          // in the terminal event after an additional reasoning item.
+          original = indices.where((i) {
+            final candidate = streamed[i]!;
+            return !matched.containsKey(i) && candidate['type'] == 'message' &&
+                candidate['id'] == null &&
+                _sameText(candidate['content'], item['content']);
+          }).firstOrNull ?? original;
+        }
+        final previous = streamed[original];
+        if (previous != null &&
+            !matched.containsKey(original) &&
+            _sameItem(previous, item)) {
+          matched[original] = index;
+          items.add(_mergeOutputItem(previous, item));
+        } else {
+          items.add(item);
+        }
+      }
+      // Restore omitted text, opaque reasoning and successful searches at
+      // their next known anchor. Never resurrect an omitted client function.
+      var pending = <Map<String, Object?>>[];
+      final before = <int, List<Map<String, Object?>>>{};
+      for (final index in indices) {
+        final anchor = matched[index];
+        if (anchor != null) {
+          if (pending.isNotEmpty) before[anchor] = pending;
+          pending = [];
+          continue;
+        }
+        final item = streamed[index]!;
+        final keep = switch (item['type']) {
+          'web_search_call' => item['status'] == 'completed',
+          'reasoning' => item['encrypted_content'] != null ||
+              _hasItems(item['summary']) || _hasItems(item['content']),
+          'message' => _hasItems(item['content']),
+          _ => false,
+        };
+        if (keep) pending.add(item);
+      }
+      if (matched.isEmpty && pending.isNotEmpty) {
+        before[0] = pending;
+      } else if (pending.isNotEmpty) {
+        before[items.length] = pending;
+      }
+      for (final i in before.keys.toList()..sort((a, b) => b.compareTo(a))) {
+        items.insertAll(i, before[i]!);
+      }
+    } else {
+      for (final index in indices) {
+        items.add(streamed[index]!);
+      }
+    }
+    final unindexed = _responseParts[-1];
+    if (unindexed != null) {
+      if (items.isEmpty) items.add({'type': 'message', 'role': 'assistant'});
+      final index = items.indexWhere((item) => item['type'] == 'message');
+      if (index >= 0) items[index] = _withTextParts(items[index], unindexed);
+    }
+    return {...response, if (items.isNotEmpty) 'output': items};
+  }
+
+  bool _hasItems(Object? value) => value is List && value.isNotEmpty;
+
+  bool _sameText(Object? left, Object? right) {
+    if (left is! List || right is! List || left.isEmpty) return false;
+    String text(List blocks) =>
+        blocks.whereType<Map>().map((block) => block['text'] ?? '').join();
+    final first = text(left);
+    return first.isNotEmpty && first == text(right);
+  }
+
+  bool _sameItem(Map previous, Map current) {
+    for (final key in const ['id', 'call_id', 'type']) {
+      final a = previous[key], b = current[key];
+      if (a != null && a != '' && b != null && b != '' && a != b) return false;
+    }
+    return true;
+  }
+
+  Map<String, Object?> _withTextParts(
+    Map<String, Object?> item,
+    Map<int, _ResponseTextPart> parts,
+  ) {
+    final content = List<Object?>.of(item['content'] as List? ?? const []);
+    for (final partIndex in parts.keys.toList()..sort()) {
+      final part = parts[partIndex]!;
+      if (partIndex > content.length) continue;
+      if (partIndex == content.length) {
+        if (part.completed == null &&
+            part.text.isEmpty &&
+            part.annotations.isEmpty) {
+          continue;
+        }
+        content.add({'type': 'output_text'});
+      }
+      final block = content[partIndex];
+      if (block is! Map || block['type'] != 'output_text') continue;
+      final annotations = block['annotations'];
+      content[partIndex] = {
+        ...Map<String, Object?>.from(block),
+        if (block['text'] == null || block['text'] == '')
+          'text': part.completed ?? part.text.toString(),
+        if (part.annotations.isNotEmpty &&
+            (annotations is! List || annotations.isEmpty))
+          'annotations': part.annotations,
+      };
+    }
+    return {...item, 'content': content};
+  }
+
   Map<String, Object?> _mergeUsage(Map previous, Map next) => {
     for (final entry in previous.entries) entry.key.toString(): entry.value,
     for (final entry in next.entries)
@@ -302,11 +534,51 @@ class AiSseAccumulator {
     Map<String, Object?>? previous,
     Map<String, Object?> current,
   ) {
+    if (previous != null && !_sameItem(previous, current)) return current;
     final merged = <String, Object?>{...?previous, ...current};
-    for (final key in ['id', 'call_id', 'name', 'type']) {
+    for (final key in const [
+      'id',
+      'call_id',
+      'name',
+      'type',
+      'encrypted_content',
+    ]) {
       if ((merged[key] == null || merged[key] == '') &&
           previous?[key] != null) {
         merged[key] = previous![key];
+      }
+    }
+    final previousContent = previous?['content'];
+    final content = current['content'];
+    if (merged['type'] == 'reasoning') {
+      for (final key in const ['content', 'summary']) {
+        if (!_hasItems(current[key]) && _hasItems(previous?[key])) {
+          merged[key] = previous![key];
+        }
+      }
+    }
+    if (merged['type'] == 'message' && previousContent is List) {
+      if (content == null || content is List && content.isEmpty) {
+        merged['content'] = previousContent;
+      } else if (content is List) {
+        for (var i = 0; i < content.length && i < previousContent.length; i++) {
+          final before = previousContent[i];
+          final after = content[i];
+          if (before is! Map ||
+              after is! Map ||
+              before['type'] != 'output_text' ||
+              after['type'] != 'output_text') {
+            continue;
+          }
+          if ((after['text'] == null || after['text'] == '') &&
+              before['text'] is String) {
+            after['text'] = before['text'];
+          }
+          if (_hasItems(before['annotations']) &&
+              !_hasItems(after['annotations'])) {
+            after['annotations'] = before['annotations'];
+          }
+        }
       }
     }
     final previousArguments = previous?['arguments'];
@@ -328,7 +600,8 @@ class AiSseAccumulator {
   }
 
   int _index(Object? value) {
-    if (value is! int || value < 0 || value > 63 || _calls.length > 16) {
+    final limit = protocol == AiProviderProtocol.chatCompletions ? 63 : 4095;
+    if (value is! int || value < 0 || value > limit || _calls.length > 16) {
       throw const FormatException();
     }
     return value;
@@ -343,12 +616,17 @@ class AiSseAccumulator {
       case AiProviderProtocol.chatCompletions:
         return {
           'usage': _usage,
+          if (_chatSources.isNotEmpty) 'web_search': _chatSources,
           'choices': [
             {
               'finish_reason': _finish,
               'message': {
                 'content': text,
-                if (reasoning.isNotEmpty) 'reasoning_content': reasoning,
+                if (reasoning.isNotEmpty)
+                  'reasoning_content': reasoning.substring(_lastStep),
+                if (_chatResults.isNotEmpty) 'search_results': _chatResults,
+                if (_chatAnnotations.isNotEmpty) 'annotations': _chatAnnotations,
+                if (_serverCalls.isNotEmpty) 'server_tool_calls': _serverCalls,
                 'tool_calls': [
                   for (final call in _calls.values)
                     {
@@ -373,19 +651,25 @@ class AiSseAccumulator {
           'type': 'message',
           'stop_reason': _finish,
           'content': [
-            ..._thinking.values,
-            if (text.isNotEmpty) {'type': 'text', 'text': text},
-            for (final call in _calls.values)
+            for (final index in _blocks.keys.toList()..sort())
               {
-                'type': 'tool_use',
-                'id': call['id'],
-                'name': call['name'],
-                'input': (call['arguments'] as String).isEmpty
-                    ? call['input']
-                    : jsonDecode(call['arguments'] as String),
+                ..._blocks[index]!,
+                if (_blockText[index] case final buffer?)
+                  'text': buffer.toString(),
+                if (_blockInput[index] case final buffer? when buffer.isNotEmpty)
+                  'input': jsonDecode(buffer.toString()),
+                if (_blocks[index]!['type'] == 'tool_use' &&
+                    _blocks[index]!['input'] == null && !_blockInput.containsKey(index))
+                  'input': <String, Object?>{},
               },
           ],
         };
     }
   }
+}
+
+class _ResponseTextPart {
+  final text = StringBuffer();
+  String? completed;
+  final annotations = <Map>[];
 }

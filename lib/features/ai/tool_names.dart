@@ -68,6 +68,7 @@ const _toolLabels = {
   'list_actions': '查找应用功能',
   'invoke_action': '执行应用操作',
   'tool_search': '查找工具',
+  'search_web': '联网搜索',
   'get_app_images': '获取图片',
   'list_accounts': '查看账户',
   'get_account_data': '获取账户数据',

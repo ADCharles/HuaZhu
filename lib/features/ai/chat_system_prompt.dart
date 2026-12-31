@@ -11,6 +11,24 @@ bool get _mobile =>
     defaultTargetPlatform == TargetPlatform.android ||
     defaultTargetPlatform == TargetPlatform.iOS;
 
+String aiModelIdentity(String model, {String previousOrigin = ''}) {
+  String label(String value) => value
+      .replaceAll(RegExp(r'[\x00-\x1f\x7f<>「」]'), ' ')
+      .trim()
+      .split(RegExp(r'\s+'))
+      .join(' ');
+  final current = label(model);
+  if (current.isEmpty) return '';
+  // 历史来源存的是协议、地址和模型三段，给模型的上下文只需最后一段。
+  final origin = previousOrigin.split('|');
+  final previous = origin.length == 3 ? label(origin.last) : '';
+  return [
+    '你的底层模型使用的是「$current」。',
+    if (previous.isNotEmpty && previous != current)
+      '模型从「$previous」更换到「$current」。这是用户的选择，直接延续任务，无需主动告知或确认切换。',
+  ].join();
+}
+
 String aiRuntimeIdentity(AiChatMode mode) {
   final channel = AppEdition.isDevelopment
       ? '开发版'

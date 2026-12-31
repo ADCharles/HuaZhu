@@ -69,6 +69,8 @@ class AiProviderConfig {
     this.planAndExecute = false,
     this.reflection = false,
     this.longTermMemory = false,
+    this.nativeWebSearch = false,
+    this.nativeSearchAdapter,
     this.modelCapabilities = const AiModelCapabilities(),
   });
 
@@ -87,6 +89,9 @@ class AiProviderConfig {
   final bool privacyProtection;
   final bool multiAccountInteraction;
   final bool planAndExecute, reflection, longTermMemory;
+  // 根据本轮选中的服务计算，不写入模型配置或窗口快照。
+  final bool nativeWebSearch;
+  final String? nativeSearchAdapter;
   final AiModelCapabilities modelCapabilities;
 
   Uri get endpoint {
@@ -182,6 +187,8 @@ class AiProviderConfig {
     bool? planAndExecute,
     bool? reflection,
     bool? longTermMemory,
+    bool? nativeWebSearch,
+    String? nativeSearchAdapter,
     AiModelCapabilities? modelCapabilities,
   }) => AiProviderConfig(
     serviceId: serviceId ?? this.serviceId,
@@ -203,6 +210,8 @@ class AiProviderConfig {
     planAndExecute: planAndExecute ?? this.planAndExecute,
     reflection: reflection ?? this.reflection,
     longTermMemory: longTermMemory ?? this.longTermMemory,
+    nativeWebSearch: nativeWebSearch ?? this.nativeWebSearch,
+    nativeSearchAdapter: nativeSearchAdapter ?? this.nativeSearchAdapter,
     modelCapabilities: modelCapabilities ?? this.modelCapabilities,
   );
 
@@ -463,6 +472,8 @@ class AiProviderReply {
     this.toolCalls = const [],
     this.responsesOutput = const [],
     this.usage = const AiProviderUsage(),
+    this.webSearchVerified = false,
+    this.webSearchSources = const [],
     this.reasoning = '',
     this.anthropicThinking = const [],
   });
@@ -470,6 +481,8 @@ class AiProviderReply {
   final List<AiProviderToolCall> toolCalls;
   final List<Map<String, Object?>> responsesOutput;
   final AiProviderUsage usage;
+  final bool webSearchVerified;
+  final List<String> webSearchSources;
   final String reasoning;
   final List<Map<String, Object?>> anthropicThinking;
 

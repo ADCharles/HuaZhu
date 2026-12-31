@@ -415,6 +415,7 @@ extension AiChatMessageVersionApi on AiChatController {
         seedTurn: seed,
         seedEntries: seedEntries,
         replacementReplyId: replyId,
+        replacementOrigin: original.origin,
         resumeTools: text == null && original.entries.last.isError,
       );
       if (_disposed || generation != _conversationGeneration) return false;

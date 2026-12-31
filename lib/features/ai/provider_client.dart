@@ -16,6 +16,7 @@ import 'provider_reasoning.dart';
 import 'tool_names.dart';
 import 'provider_sse.dart';
 import 'provider_tool_format.dart';
+import 'provider_web_search.dart';
 
 class AiProviderClient {
   AiProviderClient({
@@ -68,8 +69,9 @@ class AiProviderClient {
               'server',
               'network',
               'timeout',
-            }.contains(error.code))
+            }.contains(error.code)) {
           rethrow;
+        }
         cancellation.check();
         final delay =
             error.retryAfter ?? Duration(seconds: 1 << attempt.clamp(0, 5));
@@ -196,6 +198,7 @@ class AiProviderClient {
     final reply = await complete(
       config: config.copyWith(
         reasoningEffort: AiReasoningEffort.off,
+        nativeWebSearch: false,
         modelCapabilities: isImage
             ? config.modelCapabilities.copyWith(visionEnabled: true)
             : null,
@@ -306,6 +309,8 @@ class AiProviderClient {
         responsesOutput: reply.responsesOutput,
         usage: reply.usage,
         anthropicThinking: reply.anthropicThinking,
+        webSearchVerified: reply.webSearchVerified,
+        webSearchSources: reply.webSearchSources,
       );
     });
   }
@@ -341,32 +346,29 @@ class AiProviderClient {
     );
     final client = _clientFactory();
     try {
-      final request = http.AbortableRequest(
-        'POST',
-        config.endpoint,
-        abortTrigger: abort.future,
-      );
-      request.headers.addAll({
-        'Content-Type': 'application/json',
-        'Accept': config.streaming ? 'text/event-stream' : 'application/json',
-        if (config.protocol == AiProviderProtocol.anthropicMessages) ...{
-          'x-api-key': config.apiKey,
-          'anthropic-version': '2023-06-01',
-        } else
-          'Authorization': 'Bearer ${config.apiKey}',
-      });
-      request.followRedirects = false;
-      final body = _body(
+      var search = ProviderWebSearch.forRequest(
         config,
-        stableContext
-            ? _shortToolReferences(system)
-            : _providerSystem(system, messages, tools),
-        messages,
         tools,
-        maxOutputTokens,
-        stableContext,
-        allowToolCalls,
+        allowToolCalls: allowToolCalls,
       );
+      Map<String, Object?> buildBody() {
+        final body = _body(
+          config,
+          stableContext
+              ? _shortToolReferences(system)
+              : _providerSystem(system, messages, tools),
+          messages,
+          tools,
+          maxOutputTokens,
+          stableContext,
+          allowToolCalls,
+          search != null,
+        );
+        search?.configure(config, body);
+        return body;
+      }
+
+      var body = buildBody();
       final textSize =
           system.length +
           messages.fold<int>(
@@ -381,31 +383,58 @@ class AiProviderClient {
                       size + a.encodedData.length + a.extractedText.length,
                 ),
           );
-      request.body = textSize < 65536
-          ? _encodeProviderBody((body: body, config: config))
-          : await cancellation.race(
-              compute(_encodeProviderBody, (
-                body: body,
-                config: config,
-              ), debugLabel: 'ai-request-encode'),
-              timeout: timeout,
-            );
-      cancellation.check();
+      final continuation = _SearchContinuation();
       Future<AiProviderReply> receive() async {
+        cancellation.check();
+        final request = http.AbortableRequest(
+          'POST',
+          config.endpoint,
+          abortTrigger: abort.future,
+        );
+        request.headers.addAll({
+          'Content-Type': 'application/json',
+          'Accept': config.streaming ? 'text/event-stream' : 'application/json',
+          if (config.protocol == AiProviderProtocol.anthropicMessages) ...{
+            'x-api-key': config.apiKey,
+            'anthropic-version': '2023-06-01',
+          } else
+            'Authorization': 'Bearer ${config.apiKey}',
+        });
+        request.followRedirects = false;
+        request.body = textSize < 65536 && continuation.isEmpty
+            ? _encodeProviderBody((body: body, config: config))
+            : await cancellation.race(
+                compute(_encodeProviderBody, (
+                  body: body,
+                  config: config,
+                ), debugLabel: 'ai-request-encode'),
+                timeout: timeout,
+              );
+        cancellation.check();
         final response = await cancellation.race(
           client.send(request),
           timeout: timeout,
         );
         if (response.statusCode < 200 || response.statusCode >= 300) {
-          throw await _httpFailure(response, config, cancellation);
+          final error = await _httpFailure(response, config, cancellation);
+          if (search != null &&
+              tools.isNotEmpty &&
+              continuation.isEmpty &&
+              isWebSearchToolConflict(error)) {
+            search = null;
+            body = buildBody();
+            return receive();
+          }
+          throw error;
         }
         Object? data;
+        final citations = search == null ? null : ProviderWebCitations();
+        var visible = continuation.text;
         var streamedReasoning = '';
         if (config.streaming && !(response.headers['content-type'] ?? '')
             .toLowerCase().startsWith('application/json')) {
           final accumulated = AiSseAccumulator(config.protocol);
-          var visible = '';
-          var visibleReasoning = '';
+          var visibleReasoning = continuation.reasoning;
           final visibleTools = <String, String>{};
           Timer? updateTimer;
           var firstUpdate = true;
@@ -413,20 +442,24 @@ class AiProviderClient {
             updateTimer?.cancel();
             updateTimer = null;
             if (cancellation.isCancelled && !retainReceived) return;
-            final text = visibleAiReplyText(config.redact(accumulated.text));
+            final text = visibleAiReplyText(
+              continuation.text + config.redact(accumulated.text),
+            );
             if (text != visible) {
               visible = text;
               onText?.call(text);
             }
-            final reasoning = config.redact(accumulated.reasoning);
+            final reasoning =
+                continuation.reasoning + config.redact(accumulated.reasoning);
             if (reasoning != visibleReasoning) {
               visibleReasoning = reasoning;
               onReasoning?.call(reasoning);
             }
             for (final tool in accumulated.toolProgress) {
               if (cancellation.isCancelled) break;
-              if (tool.id.isEmpty || visibleTools[tool.id] == tool.name)
+              if (tool.id.isEmpty || visibleTools[tool.id] == tool.name) {
                 continue;
+              }
               // A streaming delta may only contain a prefix. Resolve the final name after assembly.
               final internal = toolNames._internalNames[tool.name];
               if (internal == null) continue;
@@ -458,8 +491,11 @@ class AiProviderClient {
             }
           } finally {
             publish();
+            flushStream = null;
           }
           data = _redact(accumulated.finish(), config);
+          citations?.observed = accumulated.webSearchCompleted;
+          citations?.failed = accumulated.webSearchFailed;
           streamedReasoning = config.redact(accumulated.reasoning);
         } else {
           final body = await cancellation.race(
@@ -471,12 +507,31 @@ class AiProviderClient {
         cancellation.check();
         if (data is! Map<String, Object?>) throw const FormatException();
         try {
-          final reply = _reply(config.protocol, data, streamedReasoning);
+          if (search != null &&
+              config.protocol == AiProviderProtocol.anthropicMessages &&
+              data['stop_reason'] == 'pause_turn') {
+            continuation.resume(body, data);
+            return receive();
+          }
+          final reply = _reply(
+            config,
+            continuation.finish(data),
+            streamedReasoning,
+            search,
+            citations,
+          );
           // A probe must see native calls before text-based DSML recovery.
           if (identical(tools, _probeTools)) return reply;
-          return toolNames.toInternalReply(
+          final result = toolNames.toInternalReply(
             normalizeAiToolReply(reply, toolNames.acceptedTools),
           );
+          if (config.streaming &&
+              search != null &&
+              result.text != visible &&
+              result.text.isNotEmpty) {
+            onText?.call(result.text);
+          }
+          return result;
         } on AiProviderException {
           rethrow;
         } catch (_) {
@@ -524,6 +579,7 @@ class AiProviderClient {
     int? maxOutputTokens,
     bool promptCache,
     bool allowToolCalls,
+    bool searchEnabled,
   ) {
     final common = <String, Object?>{
       'model': config.model.trim(),
@@ -551,8 +607,10 @@ class AiProviderClient {
                 if (message.role == AiProviderRole.tool)
                   'tool_call_id': message.toolCallId,
                 if (message.role == AiProviderRole.assistant &&
-                    message.reasoning.isNotEmpty)
+                    message.reasoning.isNotEmpty &&
+                    !isWebSearchTurn(message))
                   'reasoning_content': message.reasoning,
+                if (searchEnabled) ...chatWebSearchHistory(config, message),
                 if (message.toolCalls.isNotEmpty)
                   'tool_calls': [
                     for (final call in message.toolCalls)
@@ -598,8 +656,12 @@ class AiProviderClient {
                   'call_id': message.toolCallId,
                   'output': message.text,
                 }
-              else if (message.responsesOutput.isNotEmpty)
-                for (final item in message.responsesOutput)
+              else if (message.responsesOutput.isNotEmpty &&
+                  !isWebSearchTurn(message))
+                for (final item in responseWebSearchHistory(
+                  message,
+                  searchEnabled,
+                ))
                   _projectResponseToolName(item, _shortToolName)
               else ...[
                 if (message.text.isNotEmpty || message.attachments.isNotEmpty)
@@ -636,13 +698,19 @@ class AiProviderClient {
         final systemText = system;
         final turns = <Map<String, Object?>>[];
         for (final message in messages) {
-          if (message.role == AiProviderRole.context && message.text.isEmpty)
+          if (message.role == AiProviderRole.context && message.text.isEmpty) {
             continue;
+          }
           final role = message.role == AiProviderRole.assistant
               ? 'assistant'
               : 'user';
+          final history = searchEnabled
+              ? messagesWebSearchHistory(config, message)
+              : null;
           final content = <Map<String, Object?>>[
-            if (message.role == AiProviderRole.tool)
+            if (history != null)
+              ...history
+            else if (message.role == AiProviderRole.tool)
               {
                 'type': 'tool_result',
                 'tool_use_id': message.toolCallId,
@@ -723,13 +791,17 @@ class AiProviderClient {
   }
 
   AiProviderReply _reply(
-    AiProviderProtocol protocol,
+    AiProviderConfig config,
     Map<String, Object?> data,
     String streamedReasoning,
+    ProviderWebSearch? search,
+    ProviderWebCitations? citations,
   ) {
+    final protocol = config.protocol;
     if (data['error'] != null || data['type'] == 'error') {
       throw aiProviderFailure(jsonEncode(data));
     }
+    if (search != null) citations?.usage(search, data);
     final calls = <AiProviderToolCall>[];
     final texts = <String>[];
     final output = <Map<String, Object?>>[];
@@ -766,11 +838,38 @@ class AiProviderClient {
         final choice = choices.first as Map;
         final message = choice['message'];
         if (message is! Map) throw const FormatException();
-        if (message['content'] case final String text) texts.add(text);
+        if (message['content'] case final String text) {
+          texts.add(citations?.annotate(text, message['annotations']) ?? text);
+        }
+        if (citations != null) {
+          citations.sources(data['web_search']);
+          citations.sources(data['citations']);
+          citations.sources(
+            message['search_results'],
+            numbered: search == ProviderWebSearch.tokenHub,
+          );
+          if (search == ProviderWebSearch.deepSeekFlash &&
+              message['server_tool_calls'] is List) {
+            output.add(webSearchTurn(config, message));
+            final steps = message['server_tool_calls'] as List;
+            for (final step in steps.whereType<Map>()) {
+              final thought = aiCompatibleReasoningText(step);
+              if (thought.isNotEmpty) reasoning.add(thought);
+              if (step['calls'] case final List calls) {
+                for (final call in calls.whereType<Map>()) {
+                  if (call['type'] == 'deepseek_web_search') {
+                    citations.call(call);
+                  }
+                }
+              }
+            }
+          }
+        }
         if (message['refusal'] case final String text) texts.add(text);
         final thought = aiCompatibleReasoningText(message);
         if (thought.isNotEmpty) reasoning.add(thought);
         for (final call in message['tool_calls'] as List? ?? const []) {
+          if (call['type'] != null && call['type'] != 'function') continue;
           addCall(
             call['id'],
             call['function']['name'],
@@ -778,12 +877,13 @@ class AiProviderClient {
           );
         }
       case AiProviderProtocol.responses:
-        if (data['error'] != null) {
+        if (data['status'] == 'failed' && search != null) {
           throw const AiProviderException(
             'incomplete',
             'AI 回答未完整生成，请调整问题或模型后继续',
           );
         }
+        citations?.sources(data['citations']);
         final items = data['output'];
         if (items is! List) throw const FormatException();
         for (final item in items) {
@@ -795,10 +895,15 @@ class AiProviderClient {
               item['name'],
               item['arguments'],
             );
+          } else if (item['type'] == 'web_search_call') {
+            citations?.call(item);
           } else if (item['type'] == 'message') {
             for (final block in item['content'] as List? ?? const []) {
               if (block['type'] == 'output_text' && block['text'] is String) {
-                texts.add(block['text']);
+                final text = block['text'] as String;
+                texts.add(
+                  citations?.annotate(text, block['annotations']) ?? text,
+                );
               }
               if (block['type'] == 'refusal' && block['refusal'] is String) {
                 texts.add(block['refusal']);
@@ -834,6 +939,9 @@ class AiProviderClient {
         }
         final content = data['content'];
         if (content is! List) throw const FormatException();
+        if (search != null && hasWebSearchBlocks(content)) {
+          output.add(webSearchTurn(config, data));
+        }
         for (final block in content) {
           if (block['type'] == 'thinking' ||
               block['type'] == 'redacted_thinking') {
@@ -841,7 +949,15 @@ class AiProviderClient {
             if (block['thinking'] case final String text) reasoning.add(text);
           }
           if (block['type'] == 'text' && block['text'] is String) {
-            texts.add(block['text']);
+            final text = block['text'] as String;
+            texts.add(citations?.annotate(text, block['citations']) ?? text);
+          }
+          if (block['type'] == 'web_search_tool_result') {
+            if (block['content'] is! List) citations?.failed = true;
+            citations?.sources(
+              block['content'],
+              numbered: search == ProviderWebSearch.tokenHub,
+            );
           }
           if (block['type'] == 'tool_use') {
             if (block['input'] is! Map) throw const FormatException();
@@ -863,8 +979,15 @@ class AiProviderClient {
       }
       throw const AiProviderException('empty_response', '模型未返回可用答复');
     }
+    final text = texts.join(
+      protocol == AiProviderProtocol.anthropicMessages && output.isNotEmpty
+          ? ''
+          : '\n',
+    );
     return AiProviderReply(
-      text: texts.join('\n'),
+      text: citations?.finish(text) ?? text,
+      webSearchVerified: citations?.verified ?? false,
+      webSearchSources: citations?.urls ?? const [],
       toolCalls: List.unmodifiable(calls),
       responsesOutput: output,
       reasoning: reasoning.join('\n'),
@@ -981,6 +1104,60 @@ class AiProviderClient {
       abortRequest();
       client.close();
     }
+  }
+}
+
+class _SearchContinuation {
+  final _content = <Map<String, Object?>>[];
+  final _usage = <String, int>{};
+  var _count = 0;
+  var text = '';
+  var reasoning = '';
+  bool get isEmpty => _count == 0;
+
+  void _addUsage(Object? usage) {
+    if (usage is! Map) return;
+    for (final key in const [
+      'input_tokens',
+      'output_tokens',
+      'cache_read_input_tokens',
+      'cache_creation_input_tokens',
+    ]) {
+      if (usage[key] case final int value) {
+        _usage[key] = (_usage[key] ?? 0) + value;
+      }
+    }
+  }
+
+  void resume(Map<String, Object?> body, Map<String, Object?> data) {
+    final blocks = data['content'];
+    if (_count >= 3 || blocks is! List || blocks.isEmpty ||
+        blocks.any((block) => block is! Map || block['type'] == 'tool_use')) {
+      throw const AiProviderException('incomplete', 'AI 回答未完整生成，请稍后继续');
+    }
+    _addUsage(data['usage']);
+    for (final block in blocks.cast<Map<String, Object?>>()) {
+      _content.add(block);
+      if (block['type'] == 'text') text += block['text'] as String? ?? '';
+      if (block['type'] == 'thinking') {
+        reasoning += block['thinking'] as String? ?? '';
+      }
+    }
+    // A paused server turn is one assistant message across all continuations.
+    final messages = body['messages'] as List;
+    if (_count++ == 0) {
+      messages.add(<String, Object?>{'role': 'assistant', 'content': _content});
+    }
+  }
+
+  Map<String, Object?> finish(Map<String, Object?> data) {
+    if (isEmpty || data['content'] is! List) return data;
+    _addUsage(data['usage']);
+    return {
+      ...data,
+      'content': [..._content, ...data['content'] as List],
+      'usage': _usage,
+    };
   }
 }
 
@@ -1156,6 +1333,8 @@ class _ProviderToolNames {
           _projectResponseToolName(item, _internalName),
       ],
       usage: reply.usage,
+      webSearchVerified: reply.webSearchVerified,
+      webSearchSources: reply.webSearchSources,
       reasoning: reply.reasoning,
       anthropicThinking: reply.anthropicThinking,
     );
@@ -1216,8 +1395,9 @@ void _validateAttachments(
                   : a.summary.mimeType != 'application/pdf'))) {
         throw const AiProviderException('attachment_type', '附件内容无法使用，请重新选择');
       }
-      if (a.extractedText.isEmpty || a.usesNativePdf(config.modelCapabilities))
+      if (a.extractedText.isEmpty || a.usesNativePdf(config.modelCapabilities)) {
         totalBytes += a.summary.byteLength;
+      }
     }
   }
   if (totalBytes > AiAttachmentReader.maxTotalBytes) {

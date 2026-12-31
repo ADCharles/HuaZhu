@@ -41,6 +41,10 @@ import 'chat_inline_page.dart';
 import 'chat_settings_local_adapter.dart';
 import 'chat_ui_widgets.dart';
 import 'provider_models.dart';
+import 'provider_web_search.dart';
+import 'web_search_settings.dart';
+
+part 'web_search_settings_page.dart';
 
 enum AiChatSettingsSection {
   configuration('连接与模型'),
@@ -50,7 +54,8 @@ enum AiChatSettingsSection {
   advanced('高级'),
   permissions('隐私与通用'),
   instructions('长期指令'),
-  skills('技能');
+  skills('技能'),
+  webSearch('联网搜索');
 
   const AiChatSettingsSection(this.label);
   final String label;
@@ -70,6 +75,7 @@ class AiChatSettingsDialog extends StatefulWidget {
     super.key,
     this.controller,
     this.port,
+    this.webSearchStore = const WebSearchStore(),
     this.initialSection = AiChatSettingsSection.configuration,
     this.onBack,
     this.running = false,
@@ -77,6 +83,7 @@ class AiChatSettingsDialog extends StatefulWidget {
   }) : assert(controller != null || port != null);
   final AiChatController? controller;
   final AiChatSettingsPort? port;
+  final WebSearchStore webSearchStore;
   final AiChatSettingsSection initialSection;
   final VoidCallback? onBack;
   final bool running;
@@ -143,6 +150,7 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
   final _form = GlobalKey<FormState>();
   final _contextAnchor = GlobalKey();
   final _customModelAnchor = GlobalKey();
+  final _addedModelAnchor = GlobalKey();
   ScrollController? _ownedScroll;
   ScrollController get _scroll =>
       _ownedScroll ??= createMobileSheetScrollController(context);
@@ -187,6 +195,7 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
   late final AiChatSettingsPort _port =
       widget.port ?? AiChatLocalSettingsAdapter(widget.controller!);
   AiChatSettingsSnapshot? _snapshot;
+  _WebSearchDraft? _webSearch;
   AiProviderProtocol _protocol = AiProviderProtocol.chatCompletions;
   AiReasoningEffort _reasoningEffort = AiReasoningEffort.off;
   List<AiReasoningEffort> _supportedEfforts = AiReasoningEffort.values;
@@ -230,7 +239,11 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
       _testingConnection ||
       _testingConversation;
   bool get _committing =>
-      _loading || _saving || _loadingModelProfile || _testingConversation;
+      _loading ||
+      _saving ||
+      _loadingModelProfile ||
+      _testingConversation ||
+      (_section == AiChatSettingsSection.webSearch && _webSearch?.value == null);
   String? get _draftKey => _clearKey
       ? ''
       : _key.text.trim().isEmpty
@@ -238,6 +251,7 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
       : _key.text.trim();
   static const _mobileSections = [
     AiChatSettingsSection.configuration,
+    AiChatSettingsSection.webSearch,
     AiChatSettingsSection.permissions,
     AiChatSettingsSection.instructions,
   ];
@@ -253,6 +267,7 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
   void initState() {
     super.initState();
     _editorEntry = _initialEditor;
+    if (_section == AiChatSettingsSection.webSearch) _loadWebSearch();
     final port = _port;
     if (port is AiChatLocalSettingsAdapter) {
       final snapshot = port.snapshot;
@@ -317,6 +332,7 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
     if (_draftBase == null &&
         _port is AiChatLocalSettingsAdapter &&
         (_section == AiChatSettingsSection.instructions ||
+            _section == AiChatSettingsSection.webSearch ||
             _section == AiChatSettingsSection.permissions)) {
       return;
     }
@@ -367,14 +383,18 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
 
   GlobalKey? _pendingModelAnchor;
 
-  void _revealModel({bool contextSection = false}) {
+  void _revealModel({bool contextSection = false, bool added = false}) {
     final model = _model.text;
     if (contextSection && _expandedModel != model &&
         _choices.indices.containsKey(model)) {
       setState(() => _expandedModel = model);
     }
     final scheduled = _pendingModelAnchor != null;
-    _pendingModelAnchor = contextSection ? _contextAnchor : _customModelAnchor;
+    _pendingModelAnchor = contextSection
+        ? _contextAnchor
+        : added
+        ? _addedModelAnchor
+        : _customModelAnchor;
     if (scheduled) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final key = _pendingModelAnchor;
@@ -434,6 +454,9 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
 
   void _setSection(AiChatSettingsSection value) {
     _section = _canonical(value);
+    if (_section == AiChatSettingsSection.webSearch && _webSearch == null) {
+      _loadWebSearch();
+    }
     final snapshot = _snapshot;
     if (_section == AiChatSettingsSection.configuration &&
         _draftBase == null &&
@@ -527,8 +550,74 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
     }
   }
 
+  Future<void> _loadWebSearch() async {
+    if (_webSearch != null && _webSearch!.error == null) return;
+    final draft = _webSearch ??= _WebSearchDraft();
+    if (draft.error != null) setState(() => draft.error = null);
+    try {
+      final value = await widget.webSearchStore.load();
+      if (mounted) setState(() => draft.reset(value));
+    } catch (_) {
+      if (mounted) setState(() => draft.error = '无法读取本机的联网搜索设置');
+    }
+  }
+
+  void _editWebSearch(VoidCallback edit) {
+    if (_saving) return;
+    _unfocus();
+    setState(() {
+      _webSearch!.clearError();
+      edit();
+    });
+  }
+
+  void _onWebSearchInput(String _) {
+    if (_webSearch?.error != null) setState(_webSearch!.clearError);
+  }
+
+  Future<void> _saveWebSearch() async {
+    _unfocus();
+    final draft = _webSearch!;
+    final next = draft.buildSettings();
+    if (next == null) {
+      setState(() => draft.expanded = draft.invalid);
+      _revealSearchRow(draft.anchors[draft.invalid]!);
+      return;
+    }
+    setState(() {
+      _savingForm = true;
+      draft.clearError();
+    });
+    try {
+      await widget.webSearchStore.save(next);
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          draft.error = '联网搜索设置保存失败，请重试';
+          _savingForm = false;
+        });
+        _revealSearchRow(draft.status);
+      }
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      draft.reset(next);
+      _savingForm = false;
+    });
+    if (_section != AiChatSettingsSection.webSearch) return;
+    if (CupertinoSheetRoute.hasParentSheet(context) &&
+        _snapshot?.supportsServices == true) {
+      _up();
+    } else {
+      widget.onBack?.call();
+    }
+  }
+
   Future<void> _save() async {
-    if (_committing || !(_form.currentState?.validate() ?? false)) return;
+    if (_committing) return;
+    if (_section == AiChatSettingsSection.webSearch) return _saveWebSearch();
+    if (!(_form.currentState?.validate() ?? false)) return;
     if (_section == AiChatSettingsSection.permissions) {
       setState(() {
         _savingForm = true;
@@ -686,9 +775,8 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
       _protocol = config.protocol;
       _baseUrl.text = config.baseUrl;
       _model.text = config.model;
-      _expandedModel = CupertinoSheetRoute.hasParentSheet(context)
-          ? null
-          : config.model;
+      _expandedModel = null;
+      _addedModel = null;
       _contextLimit.text = '${config.contextTokenLimit}';
       _compactThreshold.text = '${config.autoCompactThreshold}';
       _streaming = config.streaming;
@@ -1150,10 +1238,6 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
         setState(() {
           _modelSearch.value = '';
           _choices = _ModelChoices(_configuredModels, models);
-          if (_choices.indices.containsKey(_model.text) &&
-              models.contains(_model.text)) {
-            _expandedModel = _model.text;
-          }
           if (_registryService != null) {
             _candidateDrafts[_registryService!] = models;
           }
@@ -1328,6 +1412,7 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
     _compactThreshold.dispose();
     _key.clear();
     _key.dispose();
+    _webSearch?.dispose();
     _serviceName.dispose();
     _agentDraft.dispose();
     super.dispose();
@@ -1415,6 +1500,7 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
     } else if (_serviceLevel > 0) {
       setState(() => _serviceLevel--);
     } else {
+      if (_section == AiChatSettingsSection.webSearch) _webSearch?.discard();
       _select(AiChatSettingsSection.configuration);
     }
   }
@@ -1467,7 +1553,11 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
         : nested
         ? _section.label
         : 'AI 设置';
-    final save = nested && _editingService;
+    final save =
+        nested &&
+        (_editingService ||
+            _section == AiChatSettingsSection.webSearch &&
+                _webSearch?.value != null);
     final inputs = (
       title,
       nested,
@@ -1748,6 +1838,7 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
               row(
                 'ai-settings-nav-${section.name}',
                 switch (section) {
+                  AiChatSettingsSection.webSearch => CupertinoIcons.globe,
                   AiChatSettingsSection.permissions =>
                     CupertinoIcons.lock_shield,
                   AiChatSettingsSection.instructions =>
@@ -1915,6 +2006,10 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
                 if (_editingService && _snapshot?.supportsServices == true) {
                   _cancelServiceEdit();
                 } else {
+                  if (_section == AiChatSettingsSection.webSearch &&
+                      _webSearch?.value != null) {
+                    setState(_webSearch!.discard);
+                  }
                   widget.onBack?.call();
                 }
               },
@@ -2014,6 +2109,12 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
           ],
         ),
       );
+    }
+    if (_section == AiChatSettingsSection.webSearch) {
+      final page = _webSearchPage(context, nested: nested);
+      return nested
+          ? Theme(data: _sheetFormTheme(Theme.of(context)), child: page)
+          : page;
     }
     if (_section == AiChatSettingsSection.configuration &&
         !_editingService &&
@@ -2195,19 +2296,17 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
         (_serviceLevel > 0 || directEntry)) {
       assert(children.isEmpty);
       final expanded = _expandedModel;
-      final addedIndex = expanded != null && expanded == _addedModel
-          ? choices.indices[expanded]
-          : null;
+      final addedIndex = choices.indices[_addedModel];
       // Keep the original order through the scroll target without mounting
       // the remaining cards for direct model and context entry.
       final contextEntry =
           directEntry && _editorEntry == AiChatSettingsSection.context;
-      final anchor =
-          addedIndex ??
-          (contextEntry ? choices.indices[_snapshot!.configuration.model] : null);
+      final anchor = contextEntry && addedIndex == null
+          ? choices.indices[_snapshot!.configuration.model]
+          : null;
       final prefix = directEntry && anchor != null ? anchor + 1 : 0;
-      final promoted = directEntry ? null : addedIndex;
-      final split = contextEntry ? null : addedIndex;
+      final promoted = addedIndex;
+      final split = expanded == _addedModel ? addedIndex : null;
       final leading = [
         if (directEntry)
           Column(
@@ -2217,22 +2316,22 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
               ...beforeModels,
               if (models.isNotEmpty) modelGap,
               for (var i = 0; i < prefix; i++)
-                buildModel(models[i], split: i == split),
+                buildModel(models[i]),
             ],
           )
-        else ...[
+        else
           ...beforeModels,
-          // The gap and card occupy two slots both open and closed, so
-          // collapsing the editor leaves the following form rows in place.
-          if (promoted != null)
-            Padding(
-              key: _ModelCardKey(models[promoted]),
-              padding: const EdgeInsets.only(top: gapHeight),
-              child: buildModel(models[promoted], split: true),
-            )
-          else if (models.isNotEmpty)
-            modelGap,
-        ],
+        if (promoted != null)
+          Padding(
+            key: _ModelCardKey(models[promoted]),
+            padding: EdgeInsets.only(top: directEntry ? 0 : gapHeight),
+            child: KeyedSubtree(
+              key: _addedModelAnchor,
+              child: buildModel(models[promoted], split: split != null),
+            ),
+          )
+        else if (!directEntry && models.isNotEmpty)
+          modelGap,
         if (split != null) _modelOptionRow(models[split]),
       ];
       final firstModel = leading.length;
@@ -2245,7 +2344,7 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
           if (index == null || index < prefix) {
             return null;
           }
-          if (index == promoted) return beforeModels.length;
+          if (index == promoted) return directEntry ? 1 : beforeModels.length;
           final skip = promoted != null && index > promoted ? 1 : 0;
           return firstModel + index - prefix - skip;
         }
@@ -2276,7 +2375,7 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
           return KeepAlive(
             key: child.key,
             keepAlive: switch (child.key) {
-              _ModelCardKey(:final value) => value == expanded,
+              _ModelCardKey(:final value) => value == expanded || value == _addedModel,
               _ => child.key != null,
             },
             child: fits
@@ -3094,6 +3193,11 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
       _expandedModel = expand ? model : null;
     });
     _modelChanged();
+    if (expand &&
+        _addedModel == model &&
+        CupertinoSheetRoute.hasParentSheet(context)) {
+      _revealModel(contextSection: true);
+    }
   }
 
   void _submitCustomModel() {
@@ -3103,11 +3207,11 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
   void _addConfiguredModel(String input, {bool manual = false}) {
     final model = input.trim();
     if (model.isEmpty) return;
-    _chooseModel(model, add: true);
+    _chooseModel(model, add: true, expand: false);
     final sheet = CupertinoSheetRoute.hasParentSheet(context);
     if (manual || sheet) _unfocus();
     if (manual) _customModel.clear();
-    if (sheet) _revealModel(contextSection: true);
+    _revealModel(added: true);
   }
 
   void _removeConfiguredModel(String model) {
@@ -3341,7 +3445,10 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
                               _removeConfiguredModel(model);
                             });
                             if (_model.text == model)
-                              _chooseModel(_configuredModels.firstOrNull ?? '');
+                              _chooseModel(
+                                _configuredModels.firstOrNull ?? '',
+                                expand: false,
+                              );
                           },
                   ),
                 ],
@@ -3393,7 +3500,11 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
         children: [
           Text('已添加模型', style: Theme.of(context).textTheme.titleSmall),
           const SizedBox(height: 8),
-          for (final model in _configuredModels) card(context, model),
+          for (final model in _configuredModels)
+            if (model == _addedModel)
+              KeyedSubtree(key: _addedModelAnchor, child: card(context, model))
+            else
+              card(context, model),
         ],
       );
       Widget panel(Widget child) =>

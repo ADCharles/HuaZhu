@@ -33,8 +33,9 @@ AiProviderReply normalizeAiToolReply(
   if (reply.toolCalls.isNotEmpty) throw _formatError;
   final prefix = text.substring(0, opening.start);
   if ((prefix.split('```').length - 1).isOdd ||
-      (prefix.split('`').length - 1).isOdd)
+      (prefix.split('`').length - 1).isOdd) {
     throw _formatError;
+  }
   final closing = RegExp(
     r'</\|DSML\|(?:function_calls|calls)>',
     caseSensitive: false,
@@ -51,8 +52,9 @@ AiProviderReply normalizeAiToolReply(
   );
   for (final invocation in invocations.allMatches(block)) {
     if (block.substring(consumed, invocation.start).trim().isNotEmpty ||
-        calls.length >= 16)
+        calls.length >= 16) {
       throw _formatError;
+    }
     consumed = invocation.end;
     final name = _attribute(invocation[1]!, 'name');
     if (name == null) throw _formatError;
@@ -71,15 +73,17 @@ AiProviderReply normalizeAiToolReply(
       dotAll: true,
       caseSensitive: false,
     ).allMatches(content)) {
-      if (content.substring(parameterEnd, parameter.start).trim().isNotEmpty)
+      if (content.substring(parameterEnd, parameter.start).trim().isNotEmpty) {
         throw _formatError;
+      }
       parameterEnd = parameter.end;
       final key = _attribute(parameter[1]!, 'name');
       final string = _attribute(parameter[1]!, 'string');
       if (key == null ||
           args.containsKey(key) ||
-          (string != 'true' && string != 'false'))
+          (string != 'true' && string != 'false')) {
         throw _formatError;
+      }
       final value = _entities(parameter[2]!);
       try {
         args[key] = string == 'true' ? value : jsonDecode(value);
@@ -98,8 +102,9 @@ AiProviderReply normalizeAiToolReply(
   }
   if (calls.isEmpty ||
       block.substring(consumed).trim().isNotEmpty ||
-      text.substring(end).contains('<|DSML|'))
+      text.substring(end).contains('<|DSML|')) {
     throw _formatError;
+  }
   return AiProviderReply(
     text:
         '${prefix.trimRight()}${text.substring(end).isEmpty ? '' : '\n${text.substring(end).trimLeft()}'}'
@@ -107,6 +112,8 @@ AiProviderReply normalizeAiToolReply(
     toolCalls: calls,
     responsesOutput: reply.responsesOutput,
     usage: reply.usage,
+    webSearchVerified: reply.webSearchVerified,
+    webSearchSources: reply.webSearchSources,
     reasoning: reply.reasoning,
     anthropicThinking: reply.anthropicThinking,
   );

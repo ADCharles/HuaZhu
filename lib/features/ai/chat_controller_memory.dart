@@ -35,6 +35,20 @@ extension AiChatConversationApi on AiChatController {
   String _modelOrigin(AiProviderConfig config) =>
       '${config.protocol.name}|${config.endpointIdentity}|${config.model}';
 
+  String _previousModelOrigin() {
+    if (_turnOrigins.length > _modelHistoryStart) return _turnOrigins.last;
+    // 手动压缩可归档最后一轮，跨账号时旧归档不参与新上下文。
+    if (_modelSummary.isEmpty || _modelHistoryStart != 0) return '';
+    for (final entry in _entries.reversed) {
+      final archive = entry.result?['contextArchive'];
+      if (archive is Map && archive['turnOrigins'] is List) {
+        final origin = (archive['turnOrigins'] as List).lastOrNull;
+        if (origin is String && origin.isNotEmpty) return origin;
+      }
+    }
+    return '';
+  }
+
   String _legacyScope(AiProviderConfig config) =>
       '${_accountId ?? 'guest'}|${_modelOrigin(config)}';
 
@@ -1525,7 +1539,7 @@ extension AiChatConversationApi on AiChatController {
           message.role == AiProviderRole.context && message.text == memory,
     );
     return 12 +
-        estimateAiTokens('${_system()}${embeddedMemory ? '' : memory}') +
+        estimateAiTokens('${_inflightSystem ?? _system()}${embeddedMemory ? '' : memory}') +
         _estimateMessages(messages) +
         tools.fold<int>(
           0,
