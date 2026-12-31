@@ -20,6 +20,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
+import 'package:http/http.dart' as http;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/scheduler.dart' show SchedulerBinding, Priority;
@@ -63,6 +64,62 @@ Future<T> runMobileChatMediaRequest<T>(
   () => dispatch('window.ecjtuChat.media(${jsonEncode(mediaId)})'),
 );
 
+// The reversed timeline mounts newest rows first. Keep the displayed bytes
+// alive until the row leaves the viewport, even if the shared cache evicts it.
+class _ChatPicture extends StatefulWidget {
+  const _ChatPicture({
+    required super.key,
+    required this.bytes,
+    required this.error,
+    required this.request,
+    required this.render,
+  });
+
+  final Uint8List? bytes;
+  final String? error;
+  final Future<void> Function()? request;
+  final Widget Function(Uint8List) render;
+
+  @override
+  State<_ChatPicture> createState() => _ChatPictureState();
+}
+
+class _ChatPictureState extends State<_ChatPicture> {
+  Uint8List? _bytes;
+
+  @override
+  void initState() {
+    super.initState();
+    _update();
+  }
+
+  @override
+  void didUpdateWidget(_ChatPicture oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.bytes != null || oldWidget.request == null) _update();
+  }
+
+  void _update() {
+    _bytes = widget.bytes ?? _bytes;
+    if (_bytes != null || widget.request == null || widget.error != null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _bytes == null && widget.error == null) {
+        unawaited(widget.request?.call());
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bytes = _bytes;
+    if (bytes != null) return widget.render(bytes);
+    return SmartWorkHeaderAction(
+      label: widget.error ?? '正在读取图片',
+      onPressed: widget.request,
+    );
+  }
+}
+
 class MobileChatPage extends StatefulWidget {
   const MobileChatPage({
     super.key,
@@ -73,7 +130,7 @@ class MobileChatPage extends StatefulWidget {
     this.enabled = true,
     this.onUnreadChanged,
     this.onConversationChanged,
-    this.onConversationDismissed,
+    this.conversationProgress,
     this.navigationHeader,
     required this.searchContacts,
     required this.loadDirectory,
@@ -90,7 +147,7 @@ class MobileChatPage extends StatefulWidget {
   final bool enabled;
   final ValueChanged<int>? onUnreadChanged;
   final ValueChanged<MobileConversationHeader?>? onConversationChanged;
-  final VoidCallback? onConversationDismissed;
+  final ValueNotifier<double>? conversationProgress;
   final Widget? navigationHeader;
   final MobileChatIdentityLoader loadIdentity;
   final Future<List<MobilePortalContact>> Function(String) searchContacts;
@@ -145,6 +202,9 @@ class _MobileChatPageState extends State<MobileChatPage>
     }
     _historyRequests.clear();
     _retiredHistory.clear();
+    _historyFetchedAt.clear();
+    _imageClient?.close();
+    _imageClient = null;
   }
 
   final _scroll = ScrollController(keepScrollOffset: false);
@@ -169,6 +229,7 @@ class _MobileChatPageState extends State<MobileChatPage>
   }
 
   final Map<String, Uint8List> _media = {};
+  http.Client? _imageClient;
   final Map<String, String> _mediaErrors = {};
   String? _pendingDraft;
   String? _pendingPeer;
@@ -291,8 +352,11 @@ class _MobileChatPageState extends State<MobileChatPage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    _foreground = state == AppLifecycleState.resumed;
+    final next = state == AppLifecycleState.resumed;
+    if (next == _foreground) return;
+    _foreground = next;
     _syncVisibility();
+    if (_peer != null) setState(() {});
   }
 
   @override
@@ -586,7 +650,7 @@ class _MobileChatPageState extends State<MobileChatPage>
       final args = jsonEncode({
         'jid': _ownJid,
         'password': identity.password,
-        'nativeMedia': Platform.isWindows,
+        'nativeMedia': Platform.isWindows || Platform.isAndroid,
       });
       await AiNativeNetwork.dispatchChat(
         () => _controller!.evaluateJavascript(
@@ -697,6 +761,9 @@ class _MobileChatPageState extends State<MobileChatPage>
         if (peer == _peer) {
           if (_connected) _error = null;
         }
+        for (final item in items.whereType<Map>()) {
+          if (item['contentType'] == 'img') _mediaErrors.remove(item['id']?.toString());
+        }
         final lines = mergeMobileChatLines(_messages[peer] ?? [], [
           for (final raw in items)
             if (raw is Map)
@@ -792,6 +859,7 @@ class _MobileChatPageState extends State<MobileChatPage>
       final id = data['serverId']?.toString() ?? '';
       setState(() {
         _media.remove(id);
+        _mediaErrors.remove(id);
         for (final peer in _messages.keys.toList()) {
           _messages[peer] = [
             for (final line in _messages[peer]!)
@@ -811,13 +879,11 @@ class _MobileChatPageState extends State<MobileChatPage>
     }
     if (type == 'media' || type == 'mediaError') {
       final id = data['id']?.toString() ?? '';
-      if (_cacheRevision != 0 && !_messages.values.any(
-          (lines) => lines.any((line) => line.id == id || line.serverId == id))) return;
+      if (!_hasImage(id) || _media.containsKey(id)) return;
       setState(() {
         if (type == 'media') {
           try {
             _cacheMedia(id, base64Decode(data['base64']?.toString() ?? ''));
-            _mediaErrors.remove(id);
           } catch (_) {
             _mediaErrors[id] = '图片读取失败';
           }
@@ -907,7 +973,13 @@ class _MobileChatPageState extends State<MobileChatPage>
     });
   }
 
+  bool _hasImage(String id) => id.isNotEmpty && _messages.values.any(
+    (lines) => lines.any((line) => line.type == 'img' &&
+        (line.id == id || line.serverId == id)),
+  );
+
   void _cacheMedia(String id, Uint8List bytes) {
+    _mediaErrors.remove(id);
     _media[id] = bytes;
     while (_media.length > 60 ||
         _media.values.fold<int>(0, (sum, item) => sum + item.length) >
@@ -1348,12 +1420,17 @@ class _MobileChatPageState extends State<MobileChatPage>
 
   Widget _lineContent(_ChatLine line) {
     if (line.type != 'img') return MobileChatText(line.text);
-    final bytes =
-        line.imageBytes ??
-        _media[line.serverId.isEmpty ? line.id : line.serverId] ??
-        _media[line.id];
-    if (bytes != null) {
-      return ConstrainedBox(
+    final mediaId = line.serverId.isEmpty ? line.id : line.serverId;
+    final bytes = line.imageBytes ?? _media[mediaId] ?? _media[line.id];
+    final size = (240 * MediaQuery.devicePixelRatioOf(context)).ceil();
+    return _ChatPicture(
+      key: ValueKey((_cacheRevision, mediaId)),
+      bytes: bytes,
+      error: _mediaErrors[mediaId],
+      request: _connected && _visible && !_historyRequests.containsKey(_peer)
+          ? () => _requestImage(mediaId)
+          : null,
+      render: (bytes) => ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 240, maxHeight: 240),
         child: InkWell(
           onTap: () {
@@ -1375,31 +1452,39 @@ class _MobileChatPageState extends State<MobileChatPage>
             if (items.isEmpty) items.add(GalleryImage(bytes: bytes));
             openImageGallery(context, items, initialIndex: initial);
           },
-          child: Image.memory(
-            bytes,
-            cacheWidth: (240 * MediaQuery.devicePixelRatioOf(context)).ceil(),
+          child: Image(
+            image: ResizeImage(
+              MemoryImage(bytes),
+              width: size,
+              height: size,
+              policy: ResizeImagePolicy.fit,
+            ),
             fit: BoxFit.contain,
             errorBuilder: (_, _, _) => const Text('图片无法显示'),
           ),
         ),
-      );
-    }
-    final mediaId = line.serverId.isEmpty ? line.id : line.serverId;
-    return SmartWorkHeaderAction(
-      label: _mediaErrors[mediaId] ?? '正在读取图片',
-      onPressed: () async {
-        final controller = _controller;
-        if (controller == null) return;
-        try {
-          await runMobileChatMediaRequest(
-            mediaId,
-            (source) => controller.evaluateJavascript(source: source),
-          );
-        } catch (_) {
-          if (mounted) setState(() => _mediaErrors[mediaId] = '图片读取失败，点击重试');
-        }
-      },
+      ),
     );
+  }
+
+  Future<void> _requestImage(String id) async {
+    final controller = _controller;
+    if (controller == null || !_visible || _media.containsKey(id) ||
+        !_lines.any((line) => line.type == 'img' &&
+            (line.serverId == id || line.id == id))) return;
+    final revision = _cacheRevision;
+    if (_mediaErrors.containsKey(id)) setState(() => _mediaErrors.remove(id));
+    try {
+      await runMobileChatMediaRequest(
+        id,
+        (source) => controller.evaluateJavascript(source: source),
+      );
+    } catch (_) {
+      if (mounted && controller == _controller && revision == _cacheRevision &&
+          _hasImage(id)) {
+        setState(() => _mediaErrors[id] = '图片读取失败，点击重试');
+      }
+    }
   }
 
   Future<void> _closeTransport(
@@ -1487,7 +1572,7 @@ class _MobileChatPageState extends State<MobileChatPage>
           if (!mounted || generation != _webViewGeneration) return;
           _controller = controller;
           if (mounted) setState(() => _connectionPhase = '正在启动聊天组件');
-          if (Platform.isWindows)
+          if (Platform.isWindows || Platform.isAndroid) {
             controller.addJavaScriptHandler(
               handlerName: 'ecjtuChatDownload',
               callback: (args) async {
@@ -1496,21 +1581,34 @@ class _MobileChatPageState extends State<MobileChatPage>
                     args.first is! Map)
                   return null;
                 final request = Map<String, dynamic>.from(args.first as Map);
+                final id = request['id']?.toString() ?? '';
                 final url = Uri.tryParse(request['url']?.toString() ?? '');
-                if (url == null) return null;
+                if (url == null || !_hasImage(id)) return null;
+                if (_media.containsKey(id)) return {'ok': true};
+                final revision = _cacheRevision;
+                final client = _imageClient ??= http.Client();
                 try {
                   final bytes = await downloadChatImage(
+                    client: client,
                     url: url,
                     token: request['token']?.toString() ?? '',
                     secret: request['secret']?.toString() ?? '',
                   );
-                  if (!mounted || generation != _webViewGeneration) return null;
-                  return {'base64': base64Encode(bytes)};
+                  if (!mounted || generation != _webViewGeneration ||
+                      revision != _cacheRevision || _imageClient != client ||
+                      !_hasImage(id)) return null;
+                  setState(() => _cacheMedia(id, bytes));
+                  return {'ok': true};
                 } catch (_) {
+                  if (Platform.isAndroid && mounted && _imageClient == client &&
+                      revision == _cacheRevision && _hasImage(id)) {
+                    return {'retryWithSdk': true};
+                  }
                   return null;
                 }
               },
             );
+          }
           controller.addJavaScriptHandler(
             handlerName: 'ecjtuChatEvent',
             callback: (args) {
@@ -1646,7 +1744,7 @@ class _MobileChatPageState extends State<MobileChatPage>
               if (mobile)
                 return EcjtuMobileDirectoryDetail(
                   directory: navigation,
-                  onDismissed: widget.onConversationDismissed,
+                  progress: widget.conversationProgress,
                   business: conversation,
                   showBusiness: _peer != null,
                   retainBusiness: false,

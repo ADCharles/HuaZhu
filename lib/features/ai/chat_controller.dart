@@ -165,6 +165,7 @@ class AiChatController extends ChangeNotifier {
   final AiProviderClient _provider;
   final AiProviderStore _store;
   List<AiProviderService> _services = const [];
+  bool _servicesLoaded = false;
   final AiChatSessionStore _sessionStore;
   final AiAgentInstructionsStore _agentStore;
   final AiProviderModelCatalog _modelCatalog;
@@ -789,6 +790,22 @@ class AiChatController extends ChangeNotifier {
       a.protocol == b.protocol &&
       a.endpointIdentity == b.endpointIdentity;
 
+  void _reloadModelLists() {
+    final config = _configuration;
+    if (_servicesLoaded && config.serviceId.isEmpty && _services.isEmpty) {
+      return;
+    }
+    unawaited(
+      (_loadModelCatalog(config), _loadConfiguredModels(config)).wait
+          .then<void>((_) {
+            if (!_disposed && _sameModelService(config, _configuration)) {
+              _notify();
+            }
+          })
+          .catchError((_) {}),
+    );
+  }
+
   Future<void> _loadModelCatalog(AiProviderConfig config) async {
     final generation = ++_catalogGeneration;
     final models = await _modelCatalog.load(config);
@@ -796,6 +813,11 @@ class AiChatController extends ChangeNotifier {
         generation == _catalogGeneration &&
         _sameModelService(config, _configuration)) {
       _availableModels = models;
+      for (final runner in _runners.values) {
+        if (_sameModelService(config, runner._configuration)) {
+          runner._availableModels = models;
+        }
+      }
     }
   }
 
@@ -1003,15 +1025,12 @@ class AiChatController extends ChangeNotifier {
           ? Future.sync(() => _sessionStore.load(namespace))
               .then<List<AiChatSession>?>((value) => value, onError: (_) => null)
           : null;
-      final (_, config) = await (_refreshServices(), _store.load()).wait;
+      final (_, stored) = await (_refreshServices(), _store.load()).wait;
       if (_disposed || generation != _configGeneration) return;
+      final config = _storedSelection(stored) ?? const AiProviderConfig();
       final sameAccountHistory =
           _namespace == _scope() && _activeSessionId != null;
       final selectedSessionId = _activeSessionId;
-      final selectedModel = _sessions
-          .where((session) => session.id == selectedSessionId)
-          .firstOrNull
-          ?.modelConfiguration;
       // A failed credential restoration must not be persisted as the fallback
       // service before the user has had a chance to read the original again.
       if (sameAccountHistory && _configurationError == null) {
@@ -1033,18 +1052,23 @@ class AiChatController extends ChangeNotifier {
         } catch (_) {}
       }
       if (_disposed || generation != _configGeneration) return;
-      _configuration = profile.applyTo(config);
+      _setModelConfiguration(profile.applyTo(config));
       _configurationError = null;
+      final repaired =
+          sameAccountHistory && _repairServiceSelections(_configuration);
+      final selectedModel = _sessions
+          .where((session) => session.id == selectedSessionId)
+          .firstOrNull
+          ?.modelConfiguration;
       if (sameAccountHistory && selectedModel != null) {
         try {
-          final restored = await resolveServiceDraft(
-            AiProviderConfig.fromPreferences(selectedModel),
-          );
+          final restored = await _resolveSessionModel(selectedModel);
           if (_disposed ||
               generation != _configGeneration ||
               _activeSessionId != selectedSessionId)
             return;
-          _configuration = restored;
+          _setModelConfiguration(restored);
+          _activeRunner?._setModelConfiguration(restored);
           _sessionConfigurations[selectedSessionId!] = restored;
         } catch (error) {
           if (_disposed || generation != _configGeneration) return;
@@ -1061,6 +1085,7 @@ class AiChatController extends ChangeNotifier {
       }
       if (sameAccountHistory) {
         if (_configurationError == null) {
+          if (repaired) await _persistCurrentSession(touch: false);
           unawaited(_mergeCurrentLegacy(_configuration));
         }
         refreshContextEstimate();
@@ -1070,8 +1095,7 @@ class AiChatController extends ChangeNotifier {
       if (_disposed || generation != _configGeneration) return;
       _loading = false;
       _notify();
-      unawaited(_loadModelCatalog(_configuration).catchError((_) {}));
-      unawaited(_loadConfiguredModels(_configuration).catchError((_) {}));
+      _reloadModelLists();
       onPermissionModeChanged?.call(permissionMode);
     } catch (_) {
       if (_disposed || generation != _configGeneration) return;
@@ -1108,14 +1132,22 @@ class AiChatController extends ChangeNotifier {
     AiModelProfile? modelProfile,
     List<String>? configuredModels,
     String? serviceName,
+    bool creatingService = false,
     Map<String, AiModelProfile>? modelProfiles,
   }) async {
     if (busy || _saving || _disposed) {
       throw const AiProviderException('busy', '请等待当前操作结束后保存设置');
     }
     config.validate(requireKey: false, requireModel: false);
+    final session = _activeSessionId;
     final resolved = await resolveServiceDraft(config, apiKey: apiKey);
-    if (busy || _saving || _disposed) {
+    if (supportsServices &&
+        !creatingService &&
+        config.serviceId.isNotEmpty &&
+        !_services.any((service) => service.id == config.serviceId)) {
+      throw const AiProviderException('configuration', '服务已更新，请重新选择');
+    }
+    if (busy || _saving || _disposed || session != _activeSessionId) {
       throw const AiProviderException('busy', '请等待当前操作结束后保存设置');
     }
     final preferences = jsonEncode(config.toPreferences());
@@ -1195,9 +1227,8 @@ class AiChatController extends ChangeNotifier {
             )
           : await _store.save(selectedProfile.applyTo(config), apiKey: apiKey);
       if (_disposed) return;
-      if (serviceChanged) unawaited(_persistCurrentSession());
       if (serviceChanged) _cancelTitle();
-      _configuration = selectedProfile.applyTo(saved);
+      _setModelConfiguration(selectedProfile.applyTo(saved));
       if (saved.serviceId.isNotEmpty) {
         final updated = AiProviderService(
           id: saved.serviceId,
@@ -1211,11 +1242,14 @@ class AiChatController extends ChangeNotifier {
           configuration: saved.withKey(''),
           hasApiKey: saved.apiKey.isNotEmpty,
         );
-        _services = List.unmodifiable([
+        _setServices([
           for (final service in _services)
             service.id == updated.id ? updated : service,
           if (!_services.any((service) => service.id == updated.id)) updated,
         ]);
+        if (serviceName != null && !creatingService) {
+          _repairServiceSelections(_configuration);
+        }
       }
       ++_registryGeneration;
       final registryGeneration = _registryGeneration;
@@ -1226,10 +1260,9 @@ class AiChatController extends ChangeNotifier {
       });
       _configuredModels = registered;
       if (_activeRunner case final runner?) {
-        runner._configuration = _configuration;
+        runner._setModelConfiguration(_configuration);
         runner._configuredModels = registered;
         runner.refreshContextEstimate();
-        runner._scheduleMemorySave();
       }
       if (_activeSessionId case final id?)
         _sessionConfigurations[id] = _configuration;
@@ -1256,9 +1289,13 @@ class AiChatController extends ChangeNotifier {
       unawaited(
         _loadModelCatalog(saved).then((_) => _notify()).catchError((_) {}),
       );
-      if (serviceChanged) unawaited(_mergeCurrentLegacy(saved));
+      if (serviceChanged) {
+        unawaited(_persistCurrentSession());
+        unawaited(_mergeCurrentLegacy(saved));
+      } else {
+        _scheduleMemorySave();
+      }
       refreshContextEstimate();
-      _scheduleMemorySave();
       _configurationError = null;
       onPermissionModeChanged?.call(permissionMode);
     } on AiProviderException {

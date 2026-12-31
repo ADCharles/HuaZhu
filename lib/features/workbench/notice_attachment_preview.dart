@@ -327,10 +327,12 @@ class _AttachmentViewerState extends State<_AttachmentViewer> {
       return InteractiveViewer(
         maxScale: 8,
         child: Padding(
-          padding: insets,
+          padding: widget.mobile ? EdgeInsets.zero : insets,
           child: Center(
             child: Image.memory(
               content,
+              width: widget.mobile ? double.infinity : null,
+              height: widget.mobile ? double.infinity : null,
               fit: BoxFit.contain,
               errorBuilder: (_, _, _) => const Text('图片暂时无法显示'),
             ),

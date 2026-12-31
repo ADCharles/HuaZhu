@@ -240,11 +240,12 @@ class EcjtuChatBubble extends StatelessWidget {
     super.key,
     required this.child,
     this.mine = false,
+    this.media = false,
     this.avatar,
     this.footer,
   });
   final Widget child;
-  final bool mine;
+  final bool mine, media;
   final Widget? avatar;
   final Widget? footer;
 
@@ -264,43 +265,53 @@ class EcjtuChatBubble extends StatelessWidget {
                 ? CrossAxisAlignment.end
                 : CrossAxisAlignment.start,
             children: [
-              Container(
-                constraints: const BoxConstraints(maxWidth: 480),
-                margin: const EdgeInsets.only(bottom: 4),
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: mobile
-                      ? (mine
-                            ? Color.alphaBlend(
-                                colors.primary.withValues(
-                                  alpha: dark ? .22 : .12,
-                                ),
-                                dark ? const Color(0xFF252525) : Colors.white,
-                              )
-                            : dark
-                            ? const Color(0xFF2C2C2C)
-                            : Colors.white)
-                      : mine
-                      ? Color.alphaBlend(
-                          colors.primary.withValues(alpha: dark ? .24 : .12),
-                          colors.surface,
-                        )
-                      : colors.surface,
-                  borderRadius: BorderRadius.circular(6),
-                  border: Border.all(
-                    color: mobile
-                        ? colors.onSurface.withValues(alpha: dark ? .16 : .12)
-                        : colors.outlineVariant,
-                  ),
-                ),
-                child: DefaultTextStyle.merge(
-                  style: const TextStyle(fontSize: 16, height: 1.5),
-                  child: SelectionArea(
-                    contextMenuBuilder: buildEcjtuPlatformSelectionContextMenu,
+              if (mobile && media)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
                     child: child,
                   ),
+                )
+              else
+                Container(
+                  constraints: const BoxConstraints(maxWidth: 480),
+                  margin: const EdgeInsets.only(bottom: 4),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: mobile
+                        ? (mine
+                              ? Color.alphaBlend(
+                                  colors.primary.withValues(
+                                    alpha: dark ? .22 : .12,
+                                  ),
+                                  dark ? const Color(0xFF252525) : Colors.white,
+                                )
+                              : dark
+                              ? const Color(0xFF2C2C2C)
+                              : Colors.white)
+                        : mine
+                        ? Color.alphaBlend(
+                            colors.primary.withValues(alpha: dark ? .24 : .12),
+                            colors.surface,
+                          )
+                        : colors.surface,
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(
+                      color: mobile
+                          ? colors.onSurface.withValues(alpha: dark ? .16 : .12)
+                          : colors.outlineVariant,
+                    ),
+                  ),
+                  child: DefaultTextStyle.merge(
+                    style: const TextStyle(fontSize: 16, height: 1.5),
+                    child: SelectionArea(
+                      contextMenuBuilder:
+                          buildEcjtuPlatformSelectionContextMenu,
+                      child: child,
+                    ),
+                  ),
                 ),
-              ),
               ?footer,
             ],
           ),

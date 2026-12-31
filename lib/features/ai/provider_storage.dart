@@ -106,7 +106,10 @@ class AiProviderStorage implements AiProviderStore, AiProviderServicesStore {
       final service = services
           .where((s) => s.id == config.serviceId)
           .firstOrNull;
-      return saveService(service?.name ?? '服务', config, apiKey: apiKey);
+      if (service == null) {
+        throw const AiProviderException('configuration', '服务已更新，请重新选择');
+      }
+      return saveService(service.name, config, apiKey: apiKey);
     }
     config.validate(requireKey: false, requireModel: false);
     try {
@@ -313,8 +316,20 @@ class AiProviderStorage implements AiProviderStore, AiProviderServicesStore {
             : record['activeId'],
         'services': services.map((s) => s.toJson()).toList(),
       });
-      await _secure.delete(key: _credentialKey(removed.configuration));
-      _credentialCache.remove(_credentialKey(removed.configuration));
+      final credential = _credentialKey(removed.configuration);
+      _credentialCache.remove(credential);
+      await _secure.delete(key: credential);
+      if (record['activeId'] == id) {
+        final next = services.firstOrNull;
+        if (next == null) {
+          await prefs.remove(preferencesKey);
+        } else {
+          await prefs.setString(
+            preferencesKey,
+            jsonEncode(next.configuration.toPreferences()),
+          );
+        }
+      }
     });
   }
 }

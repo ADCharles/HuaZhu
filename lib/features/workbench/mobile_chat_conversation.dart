@@ -213,6 +213,7 @@ class _MobileChatConversationState extends State<MobileChatConversation> {
                                 ),
                               EcjtuChatBubble(
                                 mine: line.mine,
+                                media: line.type == 'img',
                                 avatar: person == null
                                     ? null
                                     : InkWell(

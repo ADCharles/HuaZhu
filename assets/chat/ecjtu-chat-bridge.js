@@ -43,7 +43,7 @@
       terminal ? '聊天登录状态已失效，请重新连接' : reason(error),
       deviceConflict: deviceConflict, authentication: !deviceConflict && (authentication || terminal)});
   }
-  const conn = new websdk.connection({appKey: 'ruijie-weishao#newwhistle', https: true, delivery: true});
+  const conn = new websdk.connection({appKey: 'local#sample', https: true, delivery: true});
   const outgoing = new Map();
   const attachments = new Map();
   const mediaLoading = new Set();
@@ -66,7 +66,7 @@
     try {
       url = new URL(message.originalImageUrl || message.url);
       if (!(url.hostname === 'easemob.com' || url.hostname.endsWith('.easemob.com')) ||
-          !/^\/ruijie-weishao\/newwhistle\/chatfiles\/[^/]+$/.test(url.pathname)) {
+          !/^\/local\/sample\/chatfiles\/[^/]+$/.test(url.pathname)) {
         throw new Error('图片地址无效');
       }
       url.protocol = 'https:';
@@ -76,46 +76,49 @@
     let settled = false;
     const timeout = setTimeout(failed, 25000);
     mediaTimers.add(timeout);
-    function failed() {
+    function finish(event) {
       if (settled) return;
       settled = true;
       clearTimeout(timeout);
       mediaTimers.delete(timeout);
       mediaLoading.delete(id);
+      if (event && !recalledIds.has(id)) emit(event);
       pumpMedia();
-      emit({type: 'mediaError', id: id});
     }
-    function complete(base64) {
-      if (settled || closed || !base64) return;
-      settled = true; clearTimeout(timeout); mediaTimers.delete(timeout);
-      mediaLoading.delete(id); pumpMedia(); emit({type:'media',id:id,base64:base64});
+    function failed() { finish({type: 'mediaError', id: id}); }
+    function sdkDownload() {
+      if (settled || closed) return;
+      try {
+        websdk.utils.download.call(conn, {
+          url: url.href, secret: message.secret || '',
+          onFileDownloadComplete: function (blob) {
+            if (settled || closed) return;
+            if (!(blob instanceof Blob) || !blob.size || blob.size > 20 * 1024 * 1024) { failed(); return; }
+            const reader = new FileReader();
+            reader.onerror = failed;
+            reader.onload = function () {
+              const data = String(reader.result).split(',')[1];
+              if (data) finish({type: 'media', id: id, base64: data});
+              else failed();
+            };
+            reader.readAsDataURL(blob);
+          },
+          onFileDownloadError: failed
+        });
+      } catch (_) { failed(); }
     }
-    if (nativeMedia) {
+    const token = conn.context?.accessToken;
+    if (nativeMedia && token) {
       window.flutter_inappwebview.callHandler('ecjtuChatDownload', {
-        url:url.href,secret:message.secret || '',token:conn.context?.accessToken || ''
-      }).then(function(result) {if (result?.base64) complete(result.base64); else failed();}).catch(failed);
-      return;
+        id: id, url: url.href, secret: message.secret || '', token: token
+      }).then(function (result) {
+        if (result?.ok) finish();
+        else if (result?.retryWithSdk) sdkDownload();
+        else failed();
+      }).catch(failed);
+    } else {
+      sdkDownload();
     }
-    websdk.utils.download.call(conn, {
-      url: url.href, secret: message.secret || '',
-      onFileDownloadComplete: function (blob) {
-        if (settled || closed) return;
-        if (!(blob instanceof Blob) || blob.size > 20 * 1024 * 1024) { failed(); return; }
-        const reader = new FileReader();
-        reader.onerror = failed;
-        reader.onload = function () {
-          if (settled || closed) return;
-          settled = true;
-          clearTimeout(timeout);
-          mediaTimers.delete(timeout);
-          mediaLoading.delete(id);
-          pumpMedia();
-          emit({type: 'media', id: id, base64: String(reader.result).split(',')[1] || ''});
-        };
-        reader.readAsDataURL(blob);
-      },
-      onFileDownloadError: failed
-    });
   }
   function pumpMedia() {
     if (closed || !mediaQueue.size || mediaLoading.size >= 3) return;
@@ -125,9 +128,9 @@
   function retainImage(message) {
     if (message.type !== 'img' || recalledIds.has(exactId(message.id))) return;
     const id = exactId(message.id);
-    attachments.set(id, message);
-    if (attachments.size > 200) attachments.delete(attachments.keys().next().value);
-    if (visible && message.from === activePeer) media(message);
+    if (!id) return;
+    attachments.delete(id);
+    bounded(attachments, id, message, 200);
   }
   function read(message) {
     if (closed || !visible || !message.id || message.from !== activePeer || readIds.has(String(message.id)) || readingIds.has(String(message.id))) return;
@@ -145,8 +148,8 @@
     if (!id) { emit({type: 'operationError', message: '聊天消息编号无效，请重新读取'}); return; }
     if (receivedIds.has(id)) return;
     if (id) { receivedIds.add(id); if (receivedIds.size > 2000) receivedIds.delete(receivedIds.values().next().value); }
-    emit(Object.assign({type: 'received'}, normalized(message)));
     retainImage(message);
+    emit(Object.assign({type: 'received'}, normalized(message)));
   }
   function receipt(message, isRead) {
     if (closed) return;
@@ -271,10 +274,12 @@
       try { await loginPromise; } finally { loginPromise = null; loginPending = false; }
     },
     select: function (peer) {
+      if (activePeer !== peer) mediaQueue.clear();
       activePeer = peer;
       if (deferredHistoryPeer !== peer) deferredHistoryPeer = null;
     },
     history: async function (peer) {
+      if (activePeer !== peer) mediaQueue.clear();
       activePeer = peer;
       // A different selected contact does not invalidate this contact's cache.
       if (closed) return;
@@ -294,11 +299,8 @@
         if (closed || request.generation !== connectionGeneration || historyRequests.get(peer) !== request) return;
         const items = result && result.messages || [];
         items.sort(function (a, b) { return Number(a.time || 0) - Number(b.time || 0); });
+        items.forEach(retainImage);
         emit({type: 'history', peer: peer, messages: items.map(normalized)});
-        items.forEach(function (item) {
-          retainImage(item);
-          if (visible && activePeer === peer && item.type === 'img' && !recalledIds.has(exactId(item.id))) media(item);
-        });
       } catch (error) {
         if (!closed && request.generation === connectionGeneration && historyRequests.get(peer) === request) {
           emit({type: 'historyError', peer: peer, message: reason(error)});
@@ -308,10 +310,15 @@
         if (historyRequests.get(peer) === request) historyRequests.delete(peer);
       }
     },
-    leave: function () { activePeer = ''; },
-    visibility: function (value) { visible = value === true; },
+    leave: function () { activePeer = ''; mediaQueue.clear(); },
+    visibility: function (value) { visible = value === true; if (!visible) mediaQueue.clear(); },
     read: function (peer, id) { read({from: peer, id: String(id)}); },
-    media: function (id) { const message = attachments.get(id); if (message) media(message); },
+    media: function (id) {
+      if (closed || !visible || !activePeer || recalledIds.has(id)) return;
+      const message = attachments.get(id);
+      if (message) media(message);
+      else emit({type: 'mediaError', id: id});
+    },
     send: async function (peer, text, requestId) {
       await send(websdk.message.create({chatType: 'singleChat', type: 'txt', to: peer, msg: text, ext: ext()}), requestId);
     },

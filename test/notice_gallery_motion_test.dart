@@ -111,6 +111,24 @@ void main() {
   });
 
   testWidgets(
+    'letterbox releases immediately and the image fills its long axis',
+    (t) async {
+      await open(t);
+      final photo = find.byType(ext.ExtendedImageGesture).first;
+      final state = t.state<ext.ExtendedImageGestureState>(photo);
+      final rect = state.gestureDetails!.destinationRect!;
+      expect(rect.width, closeTo(390, .1));
+      expect(rect.center, const Offset(195, 422));
+      final route = ModalRoute.of(t.element(photo))!;
+      await t.tapAt(const Offset(185, 125));
+      await t.pump();
+      expect(route.isCurrent, isFalse);
+      await t.pumpAndSettle();
+      expect(find.byType(EcjtuImageGallery), findsNothing);
+    },
+  );
+
+  testWidgets(
     'drag cancellation restores the counter, completed drag restores the article',
     (t) async {
       await open(t);

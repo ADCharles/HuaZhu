@@ -18,13 +18,18 @@ class WindowsClose {
   static bool _busy = false;
   static Future<void> Function()? beforeExit;
   static Future<bool> prepareExit() async {
+    var persisted = true;
     try {
       await beforeExit?.call().timeout(const Duration(seconds: 5));
-    } catch (_) {}
+    } catch (_) {
+      persisted = false;
+    }
     try {
       await SerializedSecureStorage.flush().timeout(const Duration(seconds: 1));
-    } catch (_) {}
-    return true;
+    } catch (_) {
+      persisted = false;
+    }
+    return persisted;
   }
 
   static void initialize() {

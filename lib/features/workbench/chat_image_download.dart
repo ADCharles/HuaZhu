@@ -6,7 +6,7 @@ bool isChatImageUrl(Uri url) =>
     url.userInfo.isEmpty &&
     url.port == 443 &&
     (url.host == 'easemob.com' || url.host.endsWith('.easemob.com')) &&
-    RegExp(r'^/ruijie-weishao/newwhistle/chatfiles/[^/]+$').hasMatch(url.path);
+    RegExp(r'^/local/sample/chatfiles/[^/]+$').hasMatch(url.path);
 Future<Uint8List> downloadChatImage({
   required Uri url,
   required String token,
@@ -32,8 +32,10 @@ Future<Uint8List> downloadChatImage({
         .send(request)
         .timeout(const Duration(seconds: 25));
     const maximum = 20 * 1024 * 1024;
-    if (response.statusCode != 200 || (response.contentLength ?? 0) > maximum)
+    if (response.statusCode != 200 || (response.contentLength ?? 0) > maximum) {
+      await response.stream.listen(null).cancel();
       throw StateError('Chat image HTTP ${response.statusCode}');
+    }
     final bytes = BytesBuilder(copy: false);
     await for (final chunk in response.stream.timeout(
       const Duration(seconds: 25),

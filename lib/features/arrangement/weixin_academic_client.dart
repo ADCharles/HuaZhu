@@ -7,6 +7,7 @@ import '../../data/school_http_client.dart';
 import 'arrangement_models.dart';
 import 'arrangement_rules.dart';
 import 'jwxt_arrangement_client.dart';
+import 'jwxt_score_parser.dart';
 import 'score_models.dart';
 import 'weixin_credit_client.dart';
 
@@ -54,19 +55,26 @@ class WxTerm {
     ArrangementRules? rules,
   }) {
     final active = rules ?? BusinessUpdates.arrangements;
+    if (page == WxPage.scores && JwxtScoreParser.isLoginPage(source)) {
+      throw const FormatException();
+    }
     final doc = html.parse(source);
     final out = WxTerm(term);
     final rows = doc.querySelectorAll('.row');
-    if (rows.isEmpty) {
+    final emptyRows = rows.isEmpty ||
+        page == WxPage.scores &&
+            rows.length == 1 &&
+            JwxtScoreParser.noScores(rows.single.text, term: term);
+    if (emptyRows) {
       final message = (doc.body?.text ?? '').replaceAll(RegExp(r'\s+'), '');
       final empty = switch (page) {
-        WxPage.scores => RegExp(r'该学期(?:你|您)?暂无成绩'),
-        WxPage.exams => RegExp(r'该学期(?:你|您)?暂无考试(?:安排)?'),
+        WxPage.scores => _emptyScores(doc, term),
+        WxPage.exams => RegExp(r'该学期(?:你|您)?暂无考试(?:安排)?').hasMatch(message),
         WxPage.courses => RegExp(
           r'(?:该学期|本学期)?(?:你|您)?(?:暂无(?:已选课程|选课(?:记录|信息)?|所选课程)|(?:尚未|还未|还没有|没有)(?:选课|选择课程|已选课程|所选课程)|(?:该学期|本学期)(?:你|您)?暂无课程)',
-        ),
+        ).hasMatch(message),
       };
-      if (!empty.hasMatch(message)) throw const FormatException();
+      if (!empty) throw const FormatException();
       if (doc.querySelector('.right span') == null) {
         out.terms.addAll(doc.querySelectorAll('.dropdown a')
             .map((e) => e.text.trim()).where(valid.hasMatch));
@@ -87,12 +95,14 @@ class WxTerm {
           .where(valid.hasMatch),
     );
     if (!out.terms.contains(term)) throw const FormatException();
-    if (rows.isEmpty) return out;
+    if (emptyRows) return out;
     if (page != WxPage.courses) {
-      final count = RegExp(
-        r'共有\s*(\d+)\s*门',
-      ).firstMatch(doc.querySelector('.words')?.text ?? '');
-      if (count?[1] != rows.length.toString()) throw const FormatException();
+      final count = page == WxPage.scores
+          ? _scoreCount(doc)
+          : RegExp(r'共有\s*(\d+)\s*门')
+              .firstMatch(doc.querySelector('.words')?.text ?? '')
+              ?.group(1);
+      if (count != rows.length.toString()) throw const FormatException();
     }
     for (final row in rows) {
       switch (page) {
@@ -107,6 +117,24 @@ class WxTerm {
     return out;
   }
 
+  static String? _scoreCount(Document doc) => RegExp(r'共(?:有)?\s*(\d+)\s*门')
+      .firstMatch(doc.querySelector('.words')?.text ?? '')
+      ?.group(1);
+
+  static bool _emptyScores(Document doc, String term) {
+    final count = _scoreCount(doc);
+    if (count != null && count != '0') return false;
+    if (doc.querySelector('.course, .grade, .score, .type .require') != null) {
+      return false;
+    }
+    return JwxtScoreParser.isEmptyScorePage(
+      doc,
+      term: term,
+      emptyTable: count == '0' && doc.querySelector('.right span') != null,
+      requireScoreLabel: true,
+    );
+  }
+
   List<String> _three(Element row, String selector) {
     final cells = row.querySelectorAll(selector);
     if (cells.length != 3) throw const FormatException();
@@ -116,7 +144,9 @@ class WxTerm {
   void _score(Element row) {
     final m = RegExp(
       r'^【[^】]+】\s*【([^】]+)】\s*(.+?)\s*[(（]学分[:：]\s*([\d.]+)[)）]$',
-    ).firstMatch(row.querySelector('.course')!.text.trim())!;
+    ).firstMatch(row.querySelector('.course')?.text.trim() ?? '');
+    final type = row.querySelector('.type .require mark')?.text.trim();
+    if (m == null || type == null) throw const FormatException();
     final v = _three(row, '.grade .score');
     final best = ScoreCalculations.bestScore([
       for (var i = 0; i < 3; i++)
@@ -129,7 +159,7 @@ class WxTerm {
         courseCode: m[1]!,
         courseName: m[2]!,
         credit: double.parse(m[3]!),
-        courseType: row.querySelector('.type .require mark')!.text.trim(),
+        courseType: type,
         examScore: v[0],
         retestScore: v[1],
         retakeScore: v[2],

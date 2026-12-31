@@ -962,7 +962,11 @@ class AppRuntimeServices {
               id,
               arrangement: schedule.applyTo(previous.arrangement),
               scores: grades.complete
-                  ? mergeScoreSnapshots(previous.scores, grades.snapshot, replaceRecords: true)
+                  ? mergeScoreSnapshots(
+                      previous.scores,
+                      grades.snapshot,
+                      replaceRecords: grades.snapshot.records.isNotEmpty,
+                    )
                   : previous.scores,
               curriculum: previous.curriculum,
             );
@@ -1922,18 +1926,23 @@ class AppRuntimeServices {
         ),
       );
     final account = activeAccount;
+    final cached = previous.studentId.isEmpty ||
+            previous.studentId == account?.studentId
+        ? previous
+        : const ScoreSnapshot();
     if (account != null) {
       final fast = await _wechatRead(
         account.studentId,
         WxPage.scores,
         currentTerm,
         availableTerms,
-        previous.records.isEmpty,
+        cached.records.isEmpty,
         (pages) {
           final records = <ScoreRecord>[];
           for (final p in pages) {
+            if (p.scores.isEmpty) continue;
             final old = {
-              for (final r in previous.records.where((r) => r.term == p.term))
+              for (final r in cached.records.where((r) => r.term == p.term))
                 r.courseCode: r,
             };
             final codes = p.scores.map((r) => r.courseCode).toSet();
@@ -1963,7 +1972,7 @@ class AppRuntimeServices {
             scoreAvailable: true,
             currentTermAvailable: true,
             snapshot: mergeScoreSnapshots(
-              previous,
+              cached,
               ScoreSnapshot(records: records),
             ),
           );
@@ -2056,7 +2065,11 @@ class AppRuntimeServices {
     return ScoreLoadResult(
       snapshot: mergeScoreSnapshots(
         result.snapshot,
-        ScoreSnapshot(records: additions.toList(growable: false)),
+        ScoreSnapshot(records: [
+          if (result.scoreAvailable && main.isEmpty)
+            ...cached.records.where((r) => r.term.compareTo(currentTerm) < 0),
+          ...additions,
+        ]),
       ),
       failures: [
         ...result.failures,

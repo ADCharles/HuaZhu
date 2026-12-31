@@ -31,7 +31,7 @@ extension AiChatModelProfileApi on AiChatController {
     if (!_disposed &&
         generation == _registryGeneration &&
         _sameModelService(config, _configuration)) {
-      _configuredModels = models;
+      _applyRegisteredModels(config, models);
     }
   }
 
@@ -116,7 +116,15 @@ extension AiChatModelProfileApi on AiChatController {
   Future<AiModelProfile> loadModelProfile(AiProviderConfig draft) async {
     if (_disposed) throw const AiProviderException('cancelled', '已停止操作');
     if (_sameProfileTarget(draft, configuration)) return modelProfile;
-    return _modelCapabilityStore.loadProfile(draft);
+    final stored = _services
+        .where((service) => _sameProfileTarget(service.configuration, draft))
+        .firstOrNull;
+    return _modelCapabilityStore.loadProfile(
+      draft,
+      fallback: stored == null
+          ? const AiModelProfile()
+          : AiModelProfile.fromConfiguration(stored.configuration),
+    );
   }
 
   Future<void> saveModelProfile(AiModelProfile profile) async {
@@ -130,8 +138,15 @@ extension AiChatModelProfileApi on AiChatController {
   }
 
   Future<void> changeModel(String model) async {
+    final session = _activeSessionId;
+    final generation = _configGeneration;
     final target = configuration.copyWith(model: model.trim());
     final profile = await loadModelProfile(target);
+    if (_activeSessionId != session ||
+        _configGeneration != generation ||
+        !_sameModelService(target, configuration)) {
+      throw const AiProviderException('configuration', '服务已更新，请重新选择');
+    }
     await saveConfiguration(profile.applyTo(target), modelProfile: profile);
   }
 }

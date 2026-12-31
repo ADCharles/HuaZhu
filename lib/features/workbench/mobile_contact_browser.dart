@@ -1,5 +1,8 @@
 import 'package:huazhu/widgets/ecjtu_text_context_menu.dart';
 import 'message_scroll_boundary.dart';
+import '../../theme/ecjtu_glass.dart';
+import '../../widgets/mobile_sheet.dart';
+import '../../widgets/mobile_sheet_header.dart';
 import '../../widgets/ecjtu_mobile_insets.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
@@ -12,21 +15,15 @@ import 'mobile_message_controls.dart';
 import 'workbench_search_page.dart';
 
 class MobileContactAvatar extends StatelessWidget {
-  const MobileContactAvatar({
-    super.key,
-    required this.contact,
-    this.size = 40,
-    this.stretch = false,
-  });
+  const MobileContactAvatar({super.key, required this.contact, this.size = 40});
   final MobilePortalContact contact;
   final double size;
-  final bool stretch;
   @override
   Widget build(BuildContext context) => ClipRRect(
-    borderRadius: BorderRadius.circular(6),
+    borderRadius: BorderRadius.circular(size >= 64 ? 16 : 6),
     child: Container(
       width: size,
-      height: stretch ? null : size,
+      height: size,
       color: Theme.of(context).colorScheme.primary.withValues(alpha: .12),
       alignment: Alignment.center,
       child:
@@ -35,7 +32,7 @@ class MobileContactAvatar extends StatelessWidget {
           ? Image.network(
               contact.avatarUrl,
               width: size,
-              height: stretch ? null : size,
+              height: size,
               fit: BoxFit.cover,
               errorBuilder: (_, _, _) => _initial(context),
             )
@@ -60,6 +57,15 @@ Future<MobilePortalContact?> showMobileContact(
   Future<MobilePortalContact> Function(String) load, {
   bool canChat = false,
 }) {
+  if (EcjtuMetrics.phoneLayout(context)) {
+    return showMobileSheet<MobilePortalContact>(
+      context: context,
+      heightFactor: (550 / MediaQuery.sizeOf(context).height).clamp(.56, .92),
+      handOffAfterDismissal: canChat,
+      builder: (_) =>
+          _ContactSheet(contact: contact, load: load, canChat: canChat),
+    );
+  }
   final future = load(contact.userId);
   return showDialog<MobilePortalContact>(
     context: context,
@@ -102,6 +108,164 @@ Future<MobilePortalContact?> showMobileContact(
   );
 }
 
+class _ContactSheet extends StatefulWidget {
+  const _ContactSheet({
+    required this.contact,
+    required this.load,
+    required this.canChat,
+  });
+
+  final MobilePortalContact contact;
+  final Future<MobilePortalContact> Function(String) load;
+  final bool canChat;
+
+  @override
+  State<_ContactSheet> createState() => _ContactSheetState();
+}
+
+class _ContactSheetState extends State<_ContactSheet> {
+  late Future<MobilePortalContact> _profile = _fetch();
+
+  Future<MobilePortalContact> _fetch() =>
+      Future.sync(() => widget.load(widget.contact.userId));
+
+  @override
+  Widget build(BuildContext context) => Material(
+    type: MaterialType.transparency,
+    child: MobileSheetViewport(
+      header: MobileSheetHeader(
+        title: '个人名片',
+        close: true,
+        backLabel: '关闭',
+        onBack: () => Navigator.pop(context),
+      ),
+      content: FutureBuilder<MobilePortalContact>(
+        future: _profile,
+        builder: (context, snapshot) {
+          final person = snapshot.data ?? widget.contact;
+          final muted = EcjtuColors.mutedFor(context);
+          final fields =
+              <String, String>{
+                ...person.details,
+                if (person.phone.isNotEmpty &&
+                    !person.details.containsValue(person.phone))
+                  '手机': person.phone,
+              }..removeWhere(
+                (_, value) =>
+                    value.trim().isEmpty ||
+                    value == person.name ||
+                    value == person.organization,
+              );
+          return ListView(
+            primary: true,
+            padding: const EdgeInsets.fromLTRB(
+              22,
+              MobileSheetViewport.inset,
+              22,
+              26,
+            ),
+            children: [
+              Center(child: MobileContactAvatar(contact: person, size: 76)),
+              const SizedBox(height: 12),
+              Text(
+                person.name,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              if (person.organization.isNotEmpty) ...[
+                const SizedBox(height: 5),
+                SelectableText(
+                  person.organization.replaceAll(' / ', '  ›  '),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: muted, fontSize: 15, height: 1.45),
+                  contextMenuBuilder: buildEcjtuPlatformTextContextMenu,
+                ),
+              ],
+              if (fields.isNotEmpty) ...[
+                const SizedBox(height: 22),
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: EcjtuGlass.of(context).card,
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                  child: Column(
+                    children: [
+                      for (final field in fields.entries) ...[
+                        if (field.key != fields.keys.first)
+                          Divider(
+                            height: 1,
+                            indent: 16,
+                            color: EcjtuColors.borderFor(context),
+                          ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 14,
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                flex: 2,
+                                child: Text(
+                                  field.key,
+                                  style: TextStyle(color: muted),
+                                ),
+                              ),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                flex: 5,
+                                child: SelectableText(
+                                  field.value,
+                                  textAlign: TextAlign.end,
+                                  style: const TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                  contextMenuBuilder:
+                                      buildEcjtuPlatformTextContextMenu,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+              const SizedBox(height: 20),
+              if (snapshot.connectionState != ConnectionState.done)
+                const Center(child: SheetActivityIndicator())
+              else if (snapshot.hasError)
+                Center(
+                  child: MessageAction(
+                    label: '重新读取名片',
+                    onPressed: () => setState(() {
+                      _profile = _fetch();
+                    }),
+                  ),
+                )
+              else if (widget.canChat)
+                Center(
+                  child: MessageAction(
+                    icon: Icons.chat_bubble_outline,
+                    kind: MessageActionStyle.primary,
+                    label: '聊天',
+                    onPressed: () => Navigator.pop(context, person),
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
+    ),
+  );
+}
+
 class MobileContactDetails extends StatelessWidget {
   const MobileContactDetails({
     super.key,
@@ -125,43 +289,36 @@ class MobileContactDetails extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              MobileContactAvatar(contact: person, size: 64, stretch: true),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      person.name,
-                      style: TextStyle(
-                        color: ink,
-                        fontSize: 20,
-                        fontWeight: FontWeight.w700,
-                        height: 1.4,
-                      ),
+        Row(
+          children: [
+            MobileContactAvatar(contact: person, size: 64),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    person.name,
+                    style: TextStyle(
+                      color: ink,
+                      fontSize: 20,
+                      fontWeight: FontWeight.w700,
+                      height: 1.4,
                     ),
-                    if (person.organization.isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                      SelectableText(
-                        person.organization.replaceAll(' / ', '  ›  '),
-                        style: TextStyle(
-                          fontSize: 14,
-                          color: muted,
-                          height: 1.6,
-                        ),
+                  ),
+                  if (person.organization.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    SelectableText(
+                      person.organization.replaceAll(' / ', '  ›  '),
+                      style: TextStyle(fontSize: 14, color: muted, height: 1.6),
 
-                        contextMenuBuilder: buildEcjtuPlatformTextContextMenu,
-                      ),
-                    ],
+                      contextMenuBuilder: buildEcjtuPlatformTextContextMenu,
+                    ),
                   ],
-                ),
+                ],
               ),
-            ],
-          ),
+            ),
+          ],
         ),
         if (failed)
           Padding(

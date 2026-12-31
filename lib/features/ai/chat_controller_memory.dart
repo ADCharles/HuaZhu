@@ -82,6 +82,9 @@ extension AiChatConversationApi on AiChatController {
         ),
       );
       _migratedNamespaces.addAll(migrations);
+      if (sessions.length > existingIds.length) {
+        _repairServiceSelections(_configuration);
+      }
       await _persistCurrentSession(touch: false);
     } catch (_) {
       if (!_disposed && generation == _memoryGeneration) {
@@ -126,7 +129,10 @@ extension AiChatConversationApi on AiChatController {
         ..addAll(restored);
       _memoryWritable = true;
       _memoryError = null;
-      if (restored.isNotEmpty && !keepCurrent) _restore(restored.first);
+      _repairServiceSelections(_configuration);
+      if (restored.isNotEmpty && !keepCurrent) {
+        await _activateConversation(_sessions.first);
+      }
       for (final runner in _runners.values) {
         runner._memoryWritable = true;
       }
@@ -182,6 +188,8 @@ extension AiChatConversationApi on AiChatController {
       if (_disposed || generation != _memoryGeneration) return;
       _namespace = namespace;
       _sessions.addAll(sessions);
+      final repaired =
+          _configurationError == null && _repairServiceSelections(_configuration);
       _migratedNamespaces.addAll(migrations);
       _memoryError =
           _sessionStore is AiEncryptedChatSessionStore &&
@@ -198,14 +206,12 @@ extension AiChatConversationApi on AiChatController {
         _restore(selected);
         if (selected.modelConfiguration case final saved?) {
           try {
-            final restored = await resolveServiceDraft(
-              AiProviderConfig.fromPreferences(saved),
-            );
+            final restored = await _resolveSessionModel(saved);
             if (_disposed ||
                 generation != _memoryGeneration ||
                 _activeSessionId != selected.id)
               return;
-            _configuration = restored;
+            _setModelConfiguration(restored);
             _sessionConfigurations[selected.id] = restored;
             _configurationError = null;
           } catch (error) {
@@ -225,7 +231,9 @@ extension AiChatConversationApi on AiChatController {
           }
         }
       }
-      if (migrations.isNotEmpty) await _persistCurrentSession();
+      if (_configurationError == null && (repaired || migrations.isNotEmpty)) {
+        await _persistCurrentSession(touch: !repaired);
+      }
     } catch (_) {
       if (_disposed || generation != _memoryGeneration) return;
       _namespace = namespace;
@@ -816,26 +824,38 @@ extension AiChatConversationApi on AiChatController {
     if (_disposed || generation != _conversationGeneration) return;
     ++_conversationGeneration;
     _cancelTitle();
+    if (!await _activateConversation(session)) return;
+    unawaited(_persistCurrentSession());
+    _notify();
+  }
+
+  Future<bool> _activateConversation(AiChatSession session) async {
+    final id = session.id;
     if (_runners[id] case final runner?) {
       runner._copyConversationTo(this);
-      _configuration = runner._configuration;
+      _setModelConfiguration(runner._configuration);
       _configuredModels = runner._configuredModels;
       _availableModels = runner._availableModels;
     } else {
-      _restore(session);
-      if (_sessionConfigurations[id] case final config?) {
-        _configuration = config;
-      } else if (session.modelConfiguration case final saved?) {
-        final restored = AiProviderConfig.fromPreferences(saved);
-        final resolved = await resolveServiceDraft(restored);
-        if (_disposed || _activeSessionId != id) return;
-        _configuration = resolved;
+      var config = _sessionConfigurations[id];
+      final saved = session.modelConfiguration;
+      if (config == null && saved != null) {
+        final generation = _conversationGeneration;
+        config = await _resolveSessionModel(saved);
+        if (_disposed ||
+            generation != _conversationGeneration ||
+            !_sessions.any((s) => s.id == id)) {
+          return false;
+        }
       }
-      unawaited(_loadConfiguredModels(_configuration).then((_) => _notify()));
-      unawaited(_loadModelCatalog(_configuration).then((_) => _notify()));
+      if (config != null) {
+        _setModelConfiguration(_storedSelection(config) ?? _configuration);
+        _sessionConfigurations[id] = _configuration;
+      }
+      _restore(session);
     }
-    unawaited(_persistCurrentSession());
-    _notify();
+    _reloadModelLists();
+    return true;
   }
 
   Future<void> togglePinned(String id) async {
@@ -906,13 +926,7 @@ extension AiChatConversationApi on AiChatController {
       if (next == null) {
         _newSession(mode: selectedMode, workspace: selectedWorkspace);
       } else {
-        final first = next;
-        if (_runners[first.id] case final runner?) {
-          runner._copyConversationTo(this);
-          _configuration = runner._configuration;
-        } else {
-          _restore(first);
-        }
+        await _activateConversation(next);
       }
     }
     _notify();

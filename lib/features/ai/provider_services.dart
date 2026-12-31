@@ -39,6 +39,25 @@ class AiProviderService {
   }
 }
 
+typedef AiModelChoice = ({String serviceId, String serviceName, String model});
+
+Future<List<AiModelChoice>> loadServiceModelChoices(
+  List<AiProviderService> services,
+  Future<List<String>> Function(AiProviderConfig) loadModels,
+) async {
+  final models = await Future.wait([
+    for (final service in services) loadModels(service.configuration),
+  ]);
+  return [
+    for (final (index, service) in services.indexed)
+      for (final model in {
+        ...models[index],
+        if (service.configuration.model.isNotEmpty) service.configuration.model,
+      })
+        (serviceId: service.id, serviceName: service.name, model: model),
+  ];
+}
+
 abstract interface class AiProviderServicesStore {
   Future<List<AiProviderService>> listServices();
   Future<AiProviderConfig> loadService(String id);

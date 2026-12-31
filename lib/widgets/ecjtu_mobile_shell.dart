@@ -9,6 +9,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as liquid;
 import 'dart:async';
 import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/scheduler.dart' show SchedulerPhase;
 import 'ecjtu_search_reveal.dart';
 import 'ecjtu_native_controls.dart';
 import 'mobile_glass_search.dart';
@@ -117,14 +118,15 @@ class EcjtuMobileDirectoryDetail extends StatefulWidget {
     this.animateBusiness = false,
     this.navigationManagedByParent = false,
     this.onBusinessBack,
-    this.onDismissed,
+    this.progress,
     this.onDirectoryBack,
     this.directoryIdentity,
   });
   final Widget directory, business;
   final bool showBusiness, retainBusiness, animateBusiness;
   final bool navigationManagedByParent;
-  final VoidCallback? onBusinessBack, onDirectoryBack, onDismissed;
+  final VoidCallback? onBusinessBack, onDirectoryBack;
+  final ValueNotifier<double>? progress;
   final Object? directoryIdentity;
   final Color? directoryBackground;
   @override
@@ -147,11 +149,7 @@ class _EcjtuMobileDirectoryDetailState extends State<EcjtuMobileDirectoryDetail>
         ? EcjtuNavigationTiming.pop
         : const Duration(milliseconds: 300),
     value: widget.showBusiness ? 1 : 0,
-  )
-    ..addListener(() => _slideEdges.value = _edges)
-    ..addStatusListener((status) {
-      if (status == AnimationStatus.dismissed) _notifyDismissed();
-    });
+  )..addListener(_slideChanged);
 
   // Gesture updates can jump straight between endpoints. Only entering or
   // leaving an endpoint changes visibility, input or backdrop sampling.
@@ -160,12 +158,25 @@ class _EcjtuMobileDirectoryDetailState extends State<EcjtuMobileDirectoryDetail>
   late final _slideEdges = ValueNotifier(_edges);
   double get _progress => _backGesture ? _slide.value : _directoryCurve.value;
 
-  void _notifyDismissed() {
-    if (widget.onDismissed == null) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && !widget.showBusiness && _slide.isDismissed) widget.onDismissed?.call();
-    });
+  void _slideChanged() {
+    _slideEdges.value = _edges;
+    final progress = widget.progress;
+    if (progress == null || progress.value == _progress) return;
+    if (WidgetsBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && progress == widget.progress) progress.value = _progress;
+      });
+    } else {
+      progress.value = _progress;
+    }
   }
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.progress != null) _slideChanged();
+  }
+
   late final CurvedAnimation _directoryCurve = CurvedAnimation(
     parent: _slide,
     curve: _usesMobileMotion ? EcjtuNavigationTiming.curve : Curves.easeOutQuart,
@@ -185,8 +196,8 @@ class _EcjtuMobileDirectoryDetailState extends State<EcjtuMobileDirectoryDetail>
   @override
   void didUpdateWidget(EcjtuMobileDirectoryDetail oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.progress != widget.progress) _slideChanged();
     if (oldWidget.showBusiness != widget.showBusiness) {
-      if (!widget.showBusiness && _slide.isDismissed) _notifyDismissed();
       if (_backGesture) return;
       if (_usesMobileMotion && !EcjtuNativeControls.pageSlideAnimation.value) {
         _slide.value = widget.showBusiness ? 1 : 0;
@@ -1124,6 +1135,7 @@ class EcjtuMobileShell extends StatelessWidget {
     this.onBack,
     this.masterTitle = '',
     this.showNavigation = true,
+    this.navigationCover,
     this.showHeader = true,
     this.headerOwner,
     this.backTargets,
@@ -1132,6 +1144,7 @@ class EcjtuMobileShell extends StatelessWidget {
   final Map<Object, VoidCallback>? backTargets;
   final bool showHeader;
   final bool showNavigation;
+  final ValueListenable<double>? navigationCover;
   final Widget header, content;
   final Widget? master;
   final bool detailOpen;
@@ -1245,7 +1258,11 @@ class EcjtuMobileShell extends StatelessWidget {
                     final navigationHeight = IosPlatform.usesNativeTabs
                         ? EcjtuIosNavigationBar.heightFor(context)
                         : 66.0 + _tabBottomGap(context);
-                    final inset = !showNavigation
+                    final cover = !MediaQuery.disableAnimationsOf(context) &&
+                            EcjtuNativeControls.pageSlideAnimation.value
+                        ? navigationCover
+                        : null;
+                    final inset = !showNavigation && cover == null
                         ? 0.0
                         : (navigationHeight -
                                   MediaQuery.viewInsetsOf(context).bottom)
@@ -1387,13 +1404,28 @@ class EcjtuMobileShell extends StatelessWidget {
                             left: 0,
                             bottom: 0,
                             width: navigationWidth,
-                            child: Offstage(
-                              offstage: !showNavigation || (hideNavigationForKeyboard && defaultTargetPlatform == TargetPlatform.android),
-                              child: TickerMode(
-                                enabled: showNavigation && !(hideNavigationForKeyboard && defaultTargetPlatform == TargetPlatform.android),
-                                child: IgnorePointer(
-                                ignoring: hideNavigationForKeyboard,
-                                child: AnimatedSlide(
+                            child: ValueListenableBuilder<double>(
+                              valueListenable: cover ?? (showNavigation
+                                  ? kAlwaysDismissedAnimation
+                                  : kAlwaysCompleteAnimation),
+                              builder: (context, progress, child) {
+                                final hidden = progress >= 1 ||
+                                    (hideNavigationForKeyboard && defaultTargetPlatform == TargetPlatform.android);
+                                return Offstage(
+                                  offstage: hidden,
+                                  child: TickerMode(
+                                    enabled: !hidden,
+                                    child: IgnorePointer(
+                                      ignoring: !showNavigation || progress > 0 || hideNavigationForKeyboard,
+                                      child: FractionalTranslation(
+                                        translation: Offset(-progress, 0),
+                                        child: child,
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              },
+                              child: AnimatedSlide(
                                   offset:
                                       hideNavigationForKeyboard &&
                                           defaultTargetPlatform != TargetPlatform.android &&
@@ -1415,10 +1447,9 @@ class EcjtuMobileShell extends StatelessWidget {
                                       ),
                                     ),
                                   ),
-                                ),
                               ),
                             ),
-                          )),
+                          ),
                       if (backTargets != null && header is EcjtuMobileHeader &&
                           ((header as EcjtuMobileHeader).messageSection != null ||
                            (header as EcjtuMobileHeader).retainedMessageSection != null))
@@ -1429,8 +1460,12 @@ class EcjtuMobileShell extends StatelessWidget {
                           child: Center(
                             child: _ProfileMovingItem(
                               progress: (header as EcjtuMobileHeader).drawerProgress,
-                              child: Builder(builder: (ctx) => (header as EcjtuMobileHeader)._messageSelector(ctx,
-                                math.min(166.0, math.max(0.0, constraints.maxWidth - 2 * (EcjtuMobileHeader.sideInset + 52))))),
+                              child: Builder(builder: (ctx) {
+                                final bar = header as EcjtuMobileHeader;
+                                final width = math.min(166.0, math.max(0.0,
+                                    constraints.maxWidth - 2 * (EcjtuMobileHeader.sideInset + 52)));
+                                return bar._messageSelector(ctx, width, cover: cover);
+                              }),
                             ),
                           ),
                         ),
@@ -1900,6 +1935,76 @@ class _ProfileSourceAction extends StatelessWidget {
         builder: (_, value, content) => value > 0 ? const SizedBox.shrink() : content!);
 }
 
+class _ConversationHeading extends StatefulWidget {
+  const _ConversationHeading({
+    required this.progress,
+    required this.title,
+    required this.child,
+  });
+
+  final ValueListenable<double> progress;
+  final String? title;
+  final Widget child;
+
+  @override
+  State<_ConversationHeading> createState() => _ConversationHeadingState();
+}
+
+class _ConversationHeadingState extends State<_ConversationHeading> {
+  late String? _lastTitle = widget.title;
+
+  @override
+  void didUpdateWidget(_ConversationHeading oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // The route drops its callbacks on pop. Only keep the outgoing text.
+    if (widget.title != null || widget.progress.value == 0) _lastTitle = widget.title;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final title = _lastTitle;
+    return ValueListenableBuilder<double>(
+      valueListenable: widget.progress,
+      child: widget.child,
+      builder: (context, progress, selector) {
+        final tabs = 1 - const Interval(.04, .32, curve: Curves.easeInOut)
+            .transform(progress);
+        final opacity = const Interval(.32, .66, curve: Curves.easeInOut)
+            .transform(progress);
+        return Stack(
+          alignment: Alignment.center,
+          children: [
+            ToolbarDestination(
+              hidden: tabs == 0,
+              child: IgnorePointer(
+                ignoring: progress > 0,
+                child: Opacity(opacity: tabs, child: selector),
+              ),
+            ),
+            if (title != null && opacity > 0)
+              IgnorePointer(
+                child: Opacity(
+                  opacity: opacity,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 78),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(title, maxLines: 1, style: TextStyle(
+                        color: EcjtuGlass.of(context).text,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w600,
+                      )),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
 typedef MobileConversationHeader = ({String? owner, String title, VoidCallback back, VoidCallback profile});
 
 class EcjtuMobileHeader extends StatelessWidget {
@@ -1972,16 +2077,12 @@ class EcjtuMobileHeader extends StatelessWidget {
     },
   );
 
-  Widget _messageSelector(BuildContext context, double segmentWidth) {
+  Widget _messageSelector(BuildContext context, double segmentWidth, {
+    ValueListenable<double>? cover,
+  }) {
     final colors = EcjtuGlass.of(context);
     final visible = messageSection != null;
-    return ToolbarDestination(
-      hidden: !visible,
-      child: AnimatedOpacity(
-        opacity: visible ? 1 : 0,
-        duration: Duration(milliseconds: visible && !MediaQuery.disableAnimationsOf(context) ? 245 : 0),
-        curve: Curves.easeInCubic,
-        child: LocalBackdropScope(
+    final selector = LocalBackdropScope(
         child: SizedBox(
           height: 44,
           width: segmentWidth,
@@ -2019,7 +2120,21 @@ class EcjtuMobileHeader extends StatelessWidget {
             unselectedLabelStyle: TextStyle(fontSize: 16, color: colors.muted),
           ),
         ),
-        ),
+    );
+    if (cover != null || conversation != null) {
+      return _ConversationHeading(
+        progress: cover ?? kAlwaysCompleteAnimation,
+        title: conversation?.title,
+        child: selector,
+      );
+    }
+    return ToolbarDestination(
+      hidden: !visible,
+      child: AnimatedOpacity(
+        opacity: visible ? 1 : 0,
+        duration: Duration(milliseconds: visible && !MediaQuery.disableAnimationsOf(context) ? 245 : 0),
+        curve: Curves.easeInCubic,
+        child: selector,
       ),
     );
   }
@@ -2218,7 +2333,9 @@ class EcjtuMobileHeader extends StatelessWidget {
                             children: [
                               if (MobileBackSlot.of(context) == null && messageSection != null)
                                 _messageSelector(context, segmentWidth),
-                              if (messageSection == null)
+                              if (messageSection == null &&
+                                  !(conversation != null && retainedMessageSection != null &&
+                                      MobileBackSlot.of(context) != null))
                                 pageTitle == null
                                     ? _homeMark()
                                     : FittedBox(

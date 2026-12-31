@@ -81,6 +81,7 @@ extension _AiChatRunners on AiChatController {
       runner._sessions.add(_sessions.firstWhere((session) => session.id == id));
       _copyConversationTo(runner);
       runner._services = _services;
+      runner._servicesLoaded = _servicesLoaded;
       runner._availableModels = _availableModels;
       runner._configuredModels = _configuredModels;
       runner._agentInstructions = _agentInstructions;
@@ -179,7 +180,10 @@ extension _AiChatRunners on AiChatController {
     );
     if (!approved || cancelled()) return null;
     final choice = _transferModels[_handoffModel];
-    if (choice == null) return null;
+    if (choice == null ||
+        (_servicesLoaded && !_services.any((s) => s.id == choice.serviceId))) {
+      return null;
+    }
     final provider = choice.serviceId == _configuration.serviceId
         ? _configuration
         : await (_store as AiProviderServicesStore).loadService(
@@ -225,24 +229,27 @@ extension _AiChatRunners on AiChatController {
     if (_disposed ||
         _shuttingDown ||
         _activeSessionId != request.sourceId ||
-        _readAccountId() != request.accountId)
+        _readAccountId() != request.accountId ||
+        _storedSelection(config) == null) {
       return;
+    }
     await newConversation(mode: AiChatMode.agent);
     if (_disposed ||
         _shuttingDown ||
         mode != AiChatMode.agent ||
         _activeSessionId == request.sourceId ||
-        _readAccountId() != request.accountId) {
+        _readAccountId() != request.accountId ||
+        _storedSelection(config) == null) {
       return;
     }
-    _configuration = config;
+    _setModelConfiguration(config);
     _sessionConfigurations[_activeSessionId!] = config;
     _sessionPermissionMode = request.full
         ? ChatPermissionMode.automatic
         : ChatPermissionMode.askChanges;
     _globalFiles = request.full;
     final runner = _ensureRunner();
-    runner._configuration = config;
+    _reloadModelLists();
     runner._sessionPermissionMode = _sessionPermissionMode;
     runner._globalFiles = request.full;
     _notify();

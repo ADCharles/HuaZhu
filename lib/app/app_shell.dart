@@ -896,7 +896,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   int _academicToolView = 0;
   MobileConversationHeader? _conversationHeader;
   bool get _mobileConversationOpen => _conversationHeader != null;
-  bool _leavingConversation = false;
+  final _conversationProgress = ValueNotifier<double>(0);
   int _mobileMessagesSection = 0;
   int _mobileMessagesNavigationRevision = 0;
   final _mobileDetailTabs = <AppTab>{};
@@ -1312,6 +1312,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _stopWaitingForPaneRetirementFrame();
     _webWorkspaceWidthNotifier.dispose();
     _workspaceModalBarrier.dispose();
+    _conversationProgress.dispose();
     _stopMobileMessagePolling();
     _mutualEvaluationProbeTimer?.cancel();
     _noticePreviewRefreshTimer?.cancel();
@@ -2948,14 +2949,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       showNavigation: _desktopShell,
       onConversationChanged: (value) {
         if (!mounted) return;
-        _setState(() {
-          _leavingConversation = value == null && _mobileConversationOpen;
-          _conversationHeader = value;
-        });
+        _setState(() => _conversationHeader = value);
       },
-      onConversationDismissed: () {
-        if (mounted && _leavingConversation) _setState(() => _leavingConversation = false);
-      },
+      conversationProgress: _conversationProgress,
       initialSection: _mobileMessagesSection,
       navigationRevision: _mobileMessagesNavigationRevision,
       onSectionChanged: (value) =>

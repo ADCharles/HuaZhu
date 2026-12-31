@@ -1,5 +1,4 @@
 import 'package:flutter/foundation.dart';
-import 'package:html/parser.dart' as html_parser;
 
 import '../../app/business_updates.dart';
 import '../../data/app_models.dart';

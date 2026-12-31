@@ -232,7 +232,13 @@ AiModelCapabilities _capabilities(Object? value) {
   return AiModelCapabilities.fromJson(value);
 }
 
-AiProviderConfig aiSettingsConfigFromMap(Map value) {
+AiProviderConfig aiSettingsConfigFromMap(Map value) =>
+    _decodeSettingsConfig(value);
+
+AiProviderConfig _decodeSettingsConfig(
+  Map value, {
+  bool emptyServiceSnapshot = false,
+}) {
   const keys = {
     'serviceId',
     'protocol',
@@ -315,6 +321,19 @@ AiProviderConfig aiSettingsConfigFromMap(Map value) {
         ? _capabilities(value['modelCapabilities'])
         : const AiModelCapabilities(),
   );
+  // A read after deleting the last service has no endpoint to validate.
+  if (emptyServiceSnapshot &&
+      config.serviceId.isEmpty &&
+      config.baseUrl.isEmpty &&
+      config.model.isEmpty) {
+    if (config.contextTokenLimit < AiProviderConfig.minContextTokenLimit ||
+        config.contextTokenLimit > AiProviderConfig.maxContextTokenLimit ||
+        config.autoCompactThreshold < 50 ||
+        config.autoCompactThreshold > 95) {
+      _invalid();
+    }
+    return config;
+  }
   config.validate(requireKey: false, requireModel: false);
   return config;
 }
@@ -349,7 +368,13 @@ class AiChatSettingsSnapshot {
   };
 
   factory AiChatSettingsSnapshot.fromMap(Map value) => AiChatSettingsSnapshot(
-    configuration: aiSettingsConfigFromMap(value['configuration'] as Map),
+    configuration: _decodeSettingsConfig(
+      value['configuration'] as Map,
+      emptyServiceSnapshot: value['supportsServices'] == true &&
+          value['hasApiKey'] == false &&
+          value['services'] is List &&
+          (value['services'] as List).isEmpty,
+    ),
     hasApiKey: value['hasApiKey'] as bool,
     availableModels: List<String>.from(value['availableModels'] as List),
     configuredModels: aiSettingsConfiguredModels(

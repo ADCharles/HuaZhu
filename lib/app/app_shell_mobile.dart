@@ -1237,10 +1237,14 @@ extension _AppShellMobile on _AppShellState {
                 contentOwnsSplit: true,
                 masterTitle: masterTitle,
                 detailOpen: settingsRoot || !_mobileNavigationRoot,
-                showNavigation:
-                    _showMobileMessages
-                        ? conversation == null && !(_leavingConversation && !wide && _mobileMessagesSection == 1)
-                        : _selected != AppTab.settings,
+                showNavigation: _showMobileMessages
+                    ? conversation == null
+                    : _selected != AppTab.settings,
+                navigationCover: _showMobileMessages && !wide &&
+                        _mobileMessagesSection == 1 && _settings.messagesEnabled &&
+                        BusinessAccess.chat
+                    ? _conversationProgress
+                    : null,
                 // DiaryPage owns both the reader's first back and the save guard.
                 onBack: _showAccountManager || _showWebPage || _aiPaneActive ||
                         _mobileCalendarDiaryOpen

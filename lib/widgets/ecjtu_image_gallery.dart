@@ -12,6 +12,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/gestures.dart' show kLongPressTimeout, kPrimaryButton, kTouchSlop;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:gal/gal.dart';
@@ -785,6 +786,35 @@ class _MobilePhotoState extends State<_MobilePhoto>
   Animation<double>? _scale;
   Offset? _anchor;
   ext.GestureDetails? _view;
+  PointerDownEvent? _blankTap;
+  int _contacts = 0;
+
+  void _down(PointerDownEvent event) {
+    _zoom.stop();
+    _contacts++;
+    final image = _gesture.currentState?.gestureDetails?.destinationRect;
+    _blankTap = _contacts == 1 &&
+            event.buttons == kPrimaryButton &&
+            image != null &&
+            !image.contains(event.localPosition)
+        ? event
+        : null;
+  }
+
+  void _up(PointerEvent event) {
+    _contacts--;
+    final start = _blankTap;
+    _blankTap = null;
+    // ExtendedImage's double-tap recognizer covers the letterbox as well.
+    if (start != null &&
+        event is PointerUpEvent &&
+        event.pointer == start.pointer &&
+        event.timeStamp - start.timeStamp < kLongPressTimeout &&
+        (event.position - start.position).distance < kTouchSlop &&
+        widget.current) {
+      widget.close();
+    }
+  }
 
   @override
   void initState() {
@@ -874,7 +904,16 @@ class _MobilePhotoState extends State<_MobilePhoto>
 
   Widget _photo() => LayoutBuilder(
     builder: (context, box) => Listener(
-      onPointerDown: (_) => _zoom.stop(),
+      onPointerDown: _down,
+      onPointerMove: (event) {
+        final start = _blankTap;
+        if (start != null &&
+            (event.position - start.position).distance >= kTouchSlop) {
+          _blankTap = null;
+        }
+      },
+      onPointerUp: _up,
+      onPointerCancel: _up,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: widget.close,
@@ -891,6 +930,8 @@ class _MobilePhotoState extends State<_MobilePhoto>
             null,
             MemoryImage(widget.bytes),
           ),
+          width: box.maxWidth,
+          height: box.maxHeight,
           extendedImageGestureKey: _gesture,
           mode: ext.ExtendedImageMode.gesture,
           enableSlideOutPage: true,

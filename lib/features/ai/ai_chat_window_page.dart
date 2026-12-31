@@ -1094,29 +1094,7 @@ class _AiChatWindowPageState extends State<AiChatWindowPage> {
                       models: _view.models,
                       services: _view.services,
                       serviceId: _view.serviceId,
-                      loadChoices: () async {
-                        final snapshot = await _settingsPort.read();
-                        final groups = await Future.wait([
-                          for (final service in snapshot.services)
-                            () async {
-                              final models = await _settingsPort
-                                  .loadConfiguredModels(service.configuration);
-                              return [
-                                for (final model in {
-                                  ...models,
-                                  if (service.configuration.model.isNotEmpty)
-                                    service.configuration.model,
-                                })
-                                  (
-                                    serviceId: service.id,
-                                    serviceName: service.name,
-                                    model: model,
-                                  ),
-                              ];
-                            }(),
-                        ]);
-                        return [for (final group in groups) ...group];
-                      },
+                      settingsPort: _settingsPort,
                       onSelectChoice: (serviceId, model) async {
                         final result = await _invoke(
                           AiChatWindowOperation.changeModel,
@@ -1131,7 +1109,7 @@ class _AiChatWindowPageState extends State<AiChatWindowPage> {
                       onSelectService: _settingsPort is AiChatServicesPort
                           ? (_settingsPort as AiChatServicesPort).selectService
                           : null,
-                      enabled: _idle,
+                      enabled: _idle && !_view.saving,
                       onSelectModel: (model) async {
                         final result = await _invoke(
                           AiChatWindowOperation.changeModel,

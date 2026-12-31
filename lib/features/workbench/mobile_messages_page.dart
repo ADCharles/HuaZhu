@@ -88,7 +88,7 @@ class MobileMessagesPage extends StatefulWidget {
     this.onSectionChanged,
     this.showNavigation = true,
     this.onConversationChanged,
-    this.onConversationDismissed,
+    this.conversationProgress,
   });
 
   final bool visible;
@@ -128,7 +128,7 @@ class MobileMessagesPage extends StatefulWidget {
   final ValueChanged<int>? onSectionChanged;
   final bool showNavigation;
   final ValueChanged<MobileConversationHeader?>? onConversationChanged;
-  final VoidCallback? onConversationDismissed;
+  final ValueNotifier<double>? conversationProgress;
 
   @override
   State<MobileMessagesPage> createState() => _MobileMessagesPageState();
@@ -558,7 +558,7 @@ class _MobileMessagesPageState extends State<MobileMessagesPage>
                                 loadContact: widget.loadContact,
                                 loadDirectory: widget.loadDirectory,
                                 onUnreadChanged: widget.onChatUnreadChanged,
-                                onConversationDismissed: widget.onConversationDismissed,
+                                conversationProgress: widget.conversationProgress,
                                 onConversationChanged: (header) {
                                   widget.onConversationChanged?.call(header);
                                   final open = header != null;

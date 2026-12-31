@@ -512,6 +512,7 @@ class AiChatSession {
     bool? titleSummaryAttempted,
     List<String>? turnOrigins,
     List<String>? migratedNamespaces,
+    Map<String, Object?>? modelConfiguration,
   }) => AiChatSession(
     id: id,
     title: title ?? this.title,
@@ -532,7 +533,7 @@ class AiChatSession {
     permissionMode: permissionMode,
     turnIds: turnIds,
     messageVersions: messageVersions,
-    modelConfiguration: modelConfiguration,
+    modelConfiguration: modelConfiguration ?? this.modelConfiguration,
     mode: mode,
     workspace: workspace ?? this.workspace,
     globalFiles: globalFiles,
