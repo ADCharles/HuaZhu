@@ -589,7 +589,7 @@ extension _AppShellNavigation on _AppShellState {
       if (!mounted || _selected != AppTab.workbench || _showWebPage ||
           _settings.offlineMode || _runtime.activeAccount == null ||
           _runtime.isDemoAccount || !BusinessAccess.browser) return;
-      unawaited(AuthenticatedWebPage.prepareAndroidProvider());
+      unawaited(AuthenticatedWebPage.prepareAndroidProvider(reserveView: true));
     }, Priority.idle));
   }
 

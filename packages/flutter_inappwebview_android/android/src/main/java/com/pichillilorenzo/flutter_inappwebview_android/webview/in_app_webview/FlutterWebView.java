@@ -68,8 +68,16 @@ public class FlutterWebView implements PlatformWebView {
       }
     }
 
-    webView = new InAppWebView(context, plugin, id, windowId, customSettings, contextMenu,
-            customSettings.useHybridComposition ? null : plugin.flutterView, userScripts);
+    if (plugin.inAppWebViewManager != null) {
+      webView = plugin.inAppWebViewManager.takeInitialView(context,
+              customSettings.useHybridComposition && windowId == null && keepAliveId == null);
+    }
+    if (webView == null) {
+      webView = new InAppWebView(context, plugin, id, windowId, customSettings, contextMenu,
+              customSettings.useHybridComposition ? null : plugin.flutterView, userScripts);
+    } else {
+      webView.bind(plugin, id, windowId, customSettings, contextMenu, userScripts);
+    }
     webView.preserveNavigationChain = Boolean.TRUE.equals(params.get("preserveNavigationChain"));
     displayListenerProxy.onPostWebViewInitialization(displayManager);
 

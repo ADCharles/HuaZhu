@@ -201,6 +201,14 @@ final public class InAppWebView extends InputAwareWebView implements InAppWebVie
     super(context);
   }
 
+  public static InAppWebView newDirectView(Context context) {
+    return new InAppWebView(context, true);
+  }
+
+  private InAppWebView(Context context, boolean direct) {
+    super(context, null, direct);
+  }
+
   public InAppWebView(Context context, AttributeSet attrs) {
     super(context, attrs);
   }
@@ -214,6 +222,12 @@ final public class InAppWebView extends InputAwareWebView implements InAppWebVie
                       @Nullable Map<String, Object> contextMenu, View containerView,
                       List<UserScript> userScripts) {
     super(context, containerView, customSettings.useHybridComposition);
+    bind(plugin, id, windowId, customSettings, contextMenu, userScripts);
+  }
+
+  void bind(@NonNull InAppWebViewFlutterPlugin plugin, @NonNull Object id,
+            @Nullable Integer windowId, InAppWebViewSettings customSettings,
+            @Nullable Map<String, Object> contextMenu, List<UserScript> userScripts) {
     this.plugin = plugin;
     this.id = id;
     final MethodChannel channel = new MethodChannel(plugin.messenger, METHOD_CHANNEL_NAME_PREFIX + id);

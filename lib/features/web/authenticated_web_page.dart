@@ -55,8 +55,10 @@ import '../../app/app_edition.dart';
 import 'web_view_runtime.dart';
 
 class AuthenticatedWebPage extends StatefulWidget {
-  static Future<void> prepareAndroidProvider() =>
-      android.AndroidInAppWebViewController.prepareWebViewProvider();
+  static Future<void> prepareAndroidProvider({bool reserveView = false}) =>
+      reserveView && MobileBrowserFrame.usesRetainedMenu
+          ? android.AndroidInAppWebViewController.reserveDirectView()
+          : android.AndroidInAppWebViewController.prepareWebViewProvider();
 
   const AuthenticatedWebPage({
     super.key,

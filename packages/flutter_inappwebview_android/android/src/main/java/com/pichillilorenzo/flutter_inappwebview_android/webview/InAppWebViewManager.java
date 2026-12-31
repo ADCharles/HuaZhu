@@ -1,5 +1,7 @@
 package com.pichillilorenzo.flutter_inappwebview_android.webview;
 
+import android.app.Activity;
+import android.app.ActivityManager;
 import android.content.Context;
 import android.content.pm.PackageInfo;
 import android.os.Build;
@@ -26,6 +28,7 @@ import androidx.webkit.WebViewStartupException;
 import com.pichillilorenzo.flutter_inappwebview_android.InAppWebViewFlutterPlugin;
 import com.pichillilorenzo.flutter_inappwebview_android.types.ChannelDelegateImpl;
 import com.pichillilorenzo.flutter_inappwebview_android.webview.in_app_webview.FlutterWebView;
+import com.pichillilorenzo.flutter_inappwebview_android.webview.in_app_webview.InAppWebView;
 
 import java.util.Collection;
 import java.util.HashMap;
@@ -68,6 +71,7 @@ public class InAppWebViewManager extends ChannelDelegateImpl {
   }
 
   public void finishPendingDestroy() {
+    discardInitialView();
     WebView view = pendingDestroy;
     if (view == null) return;
     pendingDestroy = null;
@@ -75,14 +79,58 @@ public class InAppWebViewManager extends ChannelDelegateImpl {
     view.destroy();
   }
 
+  // Direct composition uses the activity itself. A texture view may have a
+  // different ContextWrapper and must be constructed by its own factory.
+  @Nullable private InAppWebView initialView;
+  private boolean firstViewRequested;
+  private final Runnable expireInitialView = this::discardInitialView;
+
+  private void discardInitialView() {
+    InAppWebView view = initialView;
+    if (view == null) return;
+    initialView = null;
+    view.mainLooperHandler.removeCallbacks(expireInitialView);
+    view.destroy();
+  }
+
+  @Nullable
+  public InAppWebView takeInitialView(Context context, boolean direct) {
+    firstViewRequested = true;
+    InAppWebView view = initialView;
+    if (view == null || !direct || view.getContext() != context) return null;
+    initialView = null;
+    view.mainLooperHandler.removeCallbacks(expireInitialView);
+    return view;
+  }
+
+  private void reserveInitialView(Activity activity) {
+    if (firstViewRequested || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+        activity.isFinishing() || activity.isDestroyed()) return;
+    if (initialView == null) {
+      ActivityManager manager = (ActivityManager) activity.getSystemService(Context.ACTIVITY_SERVICE);
+      if (manager == null || manager.isLowRamDevice()) return;
+      ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
+      manager.getMemoryInfo(memory);
+      if (memory.lowMemory) return;
+      // No client, script, navigation or Flutter channel exists until bind().
+      initialView = InAppWebView.newDirectView(activity);
+    }
+    initialView.mainLooperHandler.removeCallbacks(expireInitialView);
+    initialView.mainLooperHandler.postDelayed(expireInitialView, 30000);
+  }
+
   @androidx.annotation.OptIn(markerClass = Profile.ExperimentalWarmUpRendererProcess.class)
-  private void warmRendererWhenIdle() {
+  private void warmWhenIdle(boolean reserveView) {
+    Activity activity = plugin == null ? null : plugin.activity;
+    if (activity == null) return;
     Looper.myQueue().addIdleHandler(() -> {
-      if (plugin == null || plugin.activity == null || !plugin.activity.hasWindowFocus()) {
+      if (plugin == null || plugin.activity != activity || !activity.hasWindowFocus()) {
         return false;
       }
       try {
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.WARM_UP_RENDERER_PROCESS) &&
+        if (reserveView) {
+          reserveInitialView(activity);
+        } else if (WebViewFeature.isFeatureSupported(WebViewFeature.WARM_UP_RENDERER_PROCESS) &&
             WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
           Profile profile = ProfileStore.getInstance().getProfile(Profile.DEFAULT_PROFILE_NAME);
           if (profile != null) {
@@ -104,6 +152,10 @@ public class InAppWebViewManager extends ChannelDelegateImpl {
   @Override
   public void onMethodCall(@NonNull MethodCall call, @NonNull final MethodChannel.Result result) {
     switch (call.method) {
+      case "reserveDirectView":
+        if (!firstViewRequested) warmWhenIdle(true);
+        result.success(null);
+        break;
       case "prepareWebViewProvider":
         if (plugin == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
           result.success(null);
@@ -117,7 +169,7 @@ public class InAppWebViewManager extends ChannelDelegateImpl {
                 @Override
                 public void onResult(@NonNull WebViewStartUpResult value) {
                   result.success(Build.VERSION.SDK_INT);
-                  warmRendererWhenIdle();
+                  warmWhenIdle(false);
                 }
 
                 @Override

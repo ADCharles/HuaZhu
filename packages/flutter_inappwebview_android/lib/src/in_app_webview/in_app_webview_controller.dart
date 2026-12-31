@@ -73,6 +73,18 @@ class AndroidInAppWebViewController extends PlatformInAppWebViewController
   static Future<void> prepareWebViewProvider() =>
       _providerPreparation ??= _prepareWebViewProvider();
 
+  static Future<void> reserveDirectView() async {
+    await prepareWebViewProvider();
+    if (!supportsDirectComposition) return;
+    try {
+      await _staticChannel.invokeMethod<void>('reserveDirectView');
+    } on MissingPluginException {
+      // The activity may have detached during startup.
+    } on PlatformException {
+      // A reservation is optional; the platform view factory can create one.
+    }
+  }
+
   static Future<void> _prepareWebViewProvider() async {
     try {
       _providerSdk = await _staticChannel.invokeMethod<int>('prepareWebViewProvider');
