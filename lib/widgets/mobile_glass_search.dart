@@ -58,6 +58,7 @@ class MobileGlassSearch extends StatefulWidget {
     this.onSubmitted,
     this.autofocus = false,
     this.inScene = false,
+    this.height = fieldHeight,
   });
 
   static bool supported(BuildContext context) =>
@@ -65,6 +66,7 @@ class MobileGlassSearch extends StatefulWidget {
 
   final String placeholder;
   static const fieldHeight = 36.0;
+  final double height;
   final TextEditingController? controller;
   final FocusNode? focusNode;
   final ValueChanged<String>? onChanged, onSubmitted;
@@ -133,7 +135,7 @@ class _MobileGlassSearchState extends State<MobileGlassSearch> {
       return SizedBox(
         height: 44,
         child: Center(child: SizedBox(
-          height: MobileGlassSearch.fieldHeight,
+          height: widget.height,
           child: ValueListenableBuilder<bool?>(
             valueListenable: EcjtuNativeControls.systemSearch,
             builder: (context, _, _) {
@@ -179,7 +181,7 @@ class _MobileGlassSearchState extends State<MobileGlassSearch> {
         BackdropLensSampler.hasSheetSource(context);
     final material = MobileChromeButton.overText(context);
     final field = liquid.GlassSearchBar(
-      height: MobileGlassSearch.fieldHeight,
+      height: widget.height,
       controller: widget.controller,
       focusNode: _focus,
       autofocus: false,
@@ -210,7 +212,7 @@ class _MobileGlassSearchState extends State<MobileGlassSearch> {
           child: Center(
             child: useLens
                 ? BackdropLensSampler(
-                    radius: MobileGlassSearch.fieldHeight / 2,
+                    radius: widget.height / 2,
                     retainWhenPaused: false,
                     child: field,
                   )

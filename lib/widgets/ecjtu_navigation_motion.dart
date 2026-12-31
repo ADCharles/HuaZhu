@@ -36,7 +36,9 @@ class EcjtuPageEntrance extends StatefulWidget {
     this.enabled = true,
     this.depth = 1,
     this.onBack,
+    this.searchFocus,
   });
+  final FocusNode? searchFocus;
   final Object identity;
   final Widget child;
   final bool enabled;
@@ -122,6 +124,7 @@ class _EcjtuPageEntranceState extends State<EcjtuPageEntrance> {
             content: page.child,
             key: ValueKey(page.id),
             token: page.token,
+            searchFocus: page.depth > 0 ? widget.searchFocus : null,
             aiSheet: sheet &&
                 (page.child.key == const ValueKey('ai-settings-inline') ||
                     (page.child is CallbackShortcuts &&
@@ -145,18 +148,18 @@ class _EcjtuPageEntranceState extends State<EcjtuPageEntrance> {
   }
 }
 
-/// Cupertino's route barrier dims the parent and its edge decoration paints a
-/// broad band. Keep the route/gesture lifecycle, but paint only the two pages.
 class _SettingsPage extends Page<void> {
   const _SettingsPage({
     required super.key,
     required this.token,
     required this.content,
+    required this.searchFocus,
     required this.aiSheet,
     required this.child,
   });
   final Object token;
   final Widget content;
+  final FocusNode? searchFocus;
   final bool aiSheet;
   final Widget child;
   @override
@@ -165,14 +168,35 @@ class _SettingsPage extends Page<void> {
 
 class _SettingsRoute extends PageRoute<void>
     with CupertinoRouteTransitionMixin<void>, PacedNavigation<void> {
-  _SettingsRoute(_SettingsPage page) : super(settings: page);
+  _SettingsRoute(_SettingsPage page)
+      : _searchFocus = page.searchFocus,
+        super(settings: page);
 
-  bool _coveredByPage = false;
+  // On Android, closing the input connection starts a second window animation.
+  // Finish the page slide before handing focus to the new route.
+  final FocusNode? _searchFocus;
 
   @override
-  void didChangeNext(Route<dynamic>? nextRoute) {
-    _coveredByPage = nextRoute is _SettingsRoute;
-    super.didChangeNext(nextRoute);
+  bool get requestFocus =>
+      _searchFocus?.hasFocus == true && animation?.isCompleted != true
+          ? false
+          : super.requestFocus;
+
+  @override
+  TickerFuture didPush() {
+    final push = super.didPush();
+    final search = _searchFocus;
+    if (search != null && search.hasFocus) {
+      push.whenCompleteOrCancel(() {
+        if (!isCurrent || !search.hasFocus) return;
+        search.unfocus();
+        final destination = subtreeContext;
+        if (destination != null && destination.mounted) {
+          FocusScope.of(destination).requestFocus();
+        }
+      });
+    }
+    return push;
   }
 
   @override
@@ -279,7 +303,7 @@ class _SettingsRoute extends PageRoute<void>
       primary: animation,
       secondary: secondaryAnimation,
       linear: popGestureInProgress,
-      clipBehind: _coveredByPage && CupertinoSheetRoute.hasParentSheet(context),
+      sheet: !isFirst && CupertinoSheetRoute.hasParentSheet(context),
       // ModalRoute already isolates the page below Cupertino's transparent
       // gesture detector. A second layer would move with it on every frame.
       child: (settings as _SettingsPage).aiSheet
@@ -294,28 +318,23 @@ class _SettingsSlide extends StatefulWidget {
     required this.primary,
     required this.secondary,
     required this.linear,
-    required this.clipBehind,
+    required this.sheet,
     required this.child,
   });
   final Animation<double> primary, secondary;
-  final bool linear, clipBehind;
+  final bool linear, sheet;
   final Widget child;
   @override
   State<_SettingsSlide> createState() => _SettingsSlideState();
 }
 
 class _SettingsSlideState extends State<_SettingsSlide> {
-  late CurvedAnimation _primary, _secondary, _cover;
+  late CurvedAnimation _primary, _secondary;
   void _setup() {
     _primary = CurvedAnimation(
       parent: widget.primary,
-      curve: Curves.fastEaseInToSlowEaseOut,
-      reverseCurve: Curves.fastEaseInToSlowEaseOut.flipped,
-    );
-    _cover = CurvedAnimation(
-      parent: widget.secondary,
-      curve: Curves.fastEaseInToSlowEaseOut,
-      reverseCurve: Curves.fastEaseInToSlowEaseOut.flipped,
+      curve: EcjtuNavigationTiming.curve,
+      reverseCurve: EcjtuNavigationTiming.reverseCurve,
     );
     _secondary = CurvedAnimation(
       parent: widget.secondary,
@@ -338,7 +357,6 @@ class _SettingsSlideState extends State<_SettingsSlide> {
         oldWidget.linear != widget.linear) {
       _primary.dispose();
       _secondary.dispose();
-      _cover.dispose();
       _setup();
     }
   }
@@ -347,7 +365,6 @@ class _SettingsSlideState extends State<_SettingsSlide> {
   void dispose() {
     _primary.dispose();
     _secondary.dispose();
-    _cover.dispose();
     super.dispose();
   }
 
@@ -356,10 +373,6 @@ class _SettingsSlideState extends State<_SettingsSlide> {
     // ModalRoute already invokes buildTransitions on both animation ticks.
     final primary = widget.linear ? widget.primary : _primary;
     final secondary = widget.linear ? widget.secondary : _secondary;
-    final front = widget.linear ? widget.secondary : _cover;
-    final covered = widget.clipBehind && widget.secondary.isAnimating
-        ? front.value
-        : 0.0;
     final direction = Directionality.of(context) == TextDirection.rtl ? -1.0 : 1.0;
     return BackdropPageMotion(
       moving: widget.primary.isAnimating || widget.secondary.isAnimating,
@@ -368,14 +381,16 @@ class _SettingsSlideState extends State<_SettingsSlide> {
             widget.primary.status == AnimationStatus.reverse ||
             widget.primary.status == AnimationStatus.dismissed ||
             widget.secondary.status != AnimationStatus.dismissed,
-        child: ClipRect(
-          clipBehavior: covered > 0 ? Clip.hardEdge : Clip.none,
-          clipper: _SheetPageClip(covered, direction < 0),
+        child: FractionalTranslation(
+          translation: Offset(-direction * secondary.value / 3, 0),
+          transformHitTests: false,
           child: FractionalTranslation(
-            translation: Offset(-direction * secondary.value / 3, 0),
-            transformHitTests: false,
-            child: FractionalTranslation(
-              translation: Offset(direction * (1 - primary.value), 0),
+            translation: Offset(direction * (1 - primary.value), 0),
+            child: EcjtuPageSlideSurface(
+              progress: widget.sheet && widget.primary.isAnimating
+                  ? widget.primary.value
+                  : 0,
+              color: mobileSheetColor(context),
               child: widget.child,
             ),
           ),
@@ -385,22 +400,57 @@ class _SettingsSlideState extends State<_SettingsSlide> {
   }
 }
 
-// Opaque sheet pages slide over one another. Leave a small overlap at the
-// fractional edge so that both pages paint behind a physical boundary pixel.
-class _SheetPageClip extends CustomClipper<Rect> {
-  const _SheetPageClip(this.covered, this.rtl);
-  final double covered;
-  final bool rtl;
+// The feather is painted in the incoming page's coordinates so it follows
+// both a timed transition and the user's finger during a back gesture.
+class EcjtuPageSlideSurface extends StatelessWidget {
+  const EcjtuPageSlideSurface({
+    super.key,
+    required this.progress,
+    required this.color,
+    required this.child,
+  });
+
+  final double progress;
+  final Color color;
+  final Widget child;
 
   @override
-  Rect getClip(Size size) {
-    final width = (size.width * (1 - covered) + 2).clamp(0.0, size.width);
-    return Rect.fromLTWH(rtl ? size.width - width : 0, 0, width, size.height);
+  Widget build(BuildContext context) => Stack(
+    fit: StackFit.passthrough,
+    clipBehavior: Clip.none,
+    children: [
+      child,
+      if (progress > 0) _edge(),
+    ],
+  );
+
+  Widget _edge() {
+    final base = color;
+    final width = 36 * const Interval(0, .14).transform(progress);
+    return PositionedDirectional(
+      key: const ValueKey('page-leading-edge'),
+      start: -width,
+      top: 0,
+      bottom: 0,
+      width: width,
+      child: IgnorePointer(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: AlignmentDirectional.centerStart,
+              end: AlignmentDirectional.centerEnd,
+              colors: [
+                base.withValues(alpha: 0),
+                base.withValues(alpha: .16),
+                base.withValues(alpha: .84),
+                base,
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
-
-  @override
-  bool shouldReclip(_SheetPageClip oldClipper) =>
-      covered != oldClipper.covered || rtl != oldClipper.rtl;
 }
 
 /// Progress supplied by the owning directory transition, rather than a second timer.

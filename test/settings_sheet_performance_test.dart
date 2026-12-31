@@ -9,8 +9,12 @@ import 'package:huazhu/theme/ecjtu_theme.dart';
 import 'package:huazhu/widgets/ecjtu_mobile_shell.dart';
 import 'package:huazhu/widgets/ecjtu_page.dart';
 import 'package:huazhu/widgets/mobile_glass_search.dart';
+import 'package:huazhu/widgets/mobile_chrome_button.dart' show ChromeReveal;
 import 'package:huazhu/widgets/mobile_sheet.dart';
 import 'package:huazhu/widgets/mobile_sheet_header.dart';
+import 'package:liquid_glass_widgets/kyant_backdrop.dart'
+    show BackdropSampling, NativeBackdropStack;
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' show GlassSearchBar;
 import 'package:shared_preferences/shared_preferences.dart';
 
 Future<void> _open(
@@ -113,19 +117,69 @@ void main() {
       await tester.tap(find.bySemanticsLabel('搜索设置').first);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 75));
-      expect(opacity(), inExclusiveRange(0, 1));
+      final start = opacity();
+      expect(start, inExclusiveRange(.5, 1));
       expect(button.hitTestable(), findsNothing);
+      await tester.pump(const Duration(milliseconds: 75));
+      expect(opacity(), inExclusiveRange(.1, start));
       await tester.pumpAndSettle();
       expect(opacity(), 0);
       await tester.tap(find.bySemanticsLabel('关闭搜索').hitTestable().first);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 96));
-      expect(opacity(), inExclusiveRange(0, 1));
+      final middle = opacity();
+      expect(middle, inExclusiveRange(0, 1));
+      await tester.tap(find.bySemanticsLabel('搜索设置').hitTestable().first);
+      await tester.pump();
+      expect(opacity(), closeTo(middle, .01));
+      await tester.pump(const Duration(milliseconds: 48));
+      expect(opacity(), inExclusiveRange(0, middle));
+      await tester.tap(find.bySemanticsLabel('关闭搜索').hitTestable().first);
       await tester.pumpAndSettle();
       expect(opacity(), 1);
       expect(tester.element(button), same(original));
     },
   );
+
+  testWidgets('search result keeps its input connection until the slide ends',
+      (tester) async {
+    await _open(tester, height: 880);
+    await tester.tap(find.bySemanticsLabel('搜索设置').first);
+    await tester.pumpAndSettle();
+    final field = find.byType(MobileGlassSearch);
+    final focus = tester.widget<MobileGlassSearch>(field).focusNode!;
+    expect(focus.hasFocus, isTrue);
+    double visibility(String label) => tester.widget<FadeTransition>(
+      find.descendant(of: find.byTooltip(label), matching: find.byType(FadeTransition)),
+    ).opacity.value;
+    double defocus() => tester.widgetList<ChromeReveal>(
+      find.descendant(of: find.byTooltip('关闭设置'), matching: find.byType(ChromeReveal)),
+    ).map((effect) => effect.sigma ?? 0).reduce((a, b) => a > b ? a : b);
+    expect(visibility('关闭设置'), 0);
+    final press = await tester.startGesture(tester.getCenter(find.text('数据管理')));
+    await tester.pump();
+    expect(focus.hasFocus, isTrue);
+    await press.up();
+    await tester.pump();
+    expect(visibility('返回设置'), 0);
+    await tester.pump(const Duration(milliseconds: 125));
+    expect(visibility('返回设置'), inExclusiveRange(.2, .8));
+    expect(tester.testTextInput.isVisible, isTrue);
+    await tester.pumpAndSettle();
+    expect(visibility('返回设置'), 1);
+    expect(focus.hasFocus, isFalse);
+    expect(tester.testTextInput.isVisible, isFalse);
+    await tester.tap(find.byTooltip('返回设置'));
+    await tester.pump();
+    expect(visibility('关闭设置'), 1);
+    await tester.pump(const Duration(milliseconds: 125));
+    expect(visibility('关闭设置'), inExclusiveRange(.2, .8));
+    expect(defocus(), greaterThan(2));
+    await tester.pumpAndSettle();
+    expect(visibility('关闭设置'), 0);
+    expect(field.hitTestable(), findsOneWidget);
+    expect(tester.testTextInput.isVisible, isFalse);
+  });
 
   testWidgets('the version entry mounts when the directory reaches it', (
     tester,
@@ -168,6 +222,135 @@ void main() {
     expect(find.text('外观模式'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  for (final (entry, query) in [('缓存管理', ''), ('显示模式', '显示')]) {
+    testWidgets(
+      'settings search follows the uncut directory for $entry',
+      (tester) async {
+        await _open(tester, height: 480);
+        await tester.tap(find.bySemanticsLabel('搜索设置').first);
+        await tester.pumpAndSettle();
+        final field = find.byType(MobileGlassSearch);
+        final glass = find.descendant(
+          of: field,
+          matching: find.byType(GlassSearchBar),
+        );
+        final row = find.widgetWithText(EcjtuMobileCell, entry);
+        final header = find.byType(MobileSheetHeader);
+        final input = tester.element(field);
+        final start = tester.getRect(glass);
+        final toolbar = tester.getTopLeft(header);
+        if (query.isEmpty) {
+          await tester.drag(row, const Offset(0, -64));
+        } else {
+          await tester.enterText(field, query);
+        }
+        await tester.pumpAndSettle();
+        expect(tester.getRect(glass), start);
+        final origin = tester.getTopLeft(row);
+
+        bool paused() =>
+            input.getInheritedWidgetOfExactType<BackdropSampling>()!.paused;
+        if (query.isEmpty) expect(paused(), isFalse);
+
+        void checkFrame() {
+          final delta = tester.getTopLeft(row) - origin;
+          expect(delta.dx, lessThan(0));
+          expect(field, findsOneWidget);
+          expect(tester.element(field), same(input));
+          expect(tester.getRect(glass), rectMoreOrLessEquals(start.shift(delta)));
+          expect(tester.getTopLeft(header), toolbar);
+          expect(paused(), isTrue);
+          expect(field.hitTestable(), findsNothing);
+          final clips = find.ancestor(of: row, matching: find.byType(ClipRect));
+          final shared = find.ancestor(of: field, matching: clips);
+          final clipped = shared.evaluate().any((element) {
+            final clip = element.widget as ClipRect;
+            final size = element.size!;
+            return clip.clipBehavior != Clip.none &&
+                clip.clipper != null &&
+                clip.clipper!.getClip(size).width < size.width;
+          });
+          expect(clipped, isFalse, reason: 'Directory cut off at $delta');
+          final edge = find.byWidgetPredicate(
+            (w) => w is PositionedDirectional && (w.start ?? 0) < 0 &&
+                w.child is IgnorePointer,
+          );
+          expect(edge, findsOneWidget);
+          expect(tester.getRect(edge).right, inInclusiveRange(0, 390));
+          final background = tester.widget<DecoratedBox>(
+            find.descendant(of: edge, matching: find.byType(DecoratedBox)),
+          );
+          final fade = (background.decoration as BoxDecoration).gradient!;
+          expect(fade.colors.first.a, 0);
+          expect(fade.colors.last.a, 1);
+        }
+
+        await tester.tap(row);
+        await tester.pump();
+        for (final ms in [32, 48, 64]) {
+          await tester.pump(Duration(milliseconds: ms));
+          checkFrame();
+        }
+        await tester.pumpAndSettle();
+        expect(field, findsNothing);
+        expect(tester.testTextInput.isVisible, isFalse);
+        final back = find.byTooltip('返回设置');
+        if (query.isEmpty) {
+          await tester.tap(back);
+          await tester.pump();
+          checkFrame();
+          for (final ms in [16, 48, 96]) {
+            await tester.pump(Duration(milliseconds: ms));
+            checkFrame();
+          }
+        } else {
+          final drag = await tester.startGesture(const Offset(2, 300));
+          await drag.moveBy(const Offset(30, 0));
+          await tester.pump();
+          for (final dx in [100.0, -40.0]) {
+            await drag.moveBy(Offset(dx, 0));
+            await tester.pump();
+            checkFrame();
+            expect(tester.testTextInput.isVisible, isFalse);
+          }
+          final lens = find.descendant(of: back, matching: find.byType(FadeTransition));
+          expect(tester.widget<FadeTransition>(lens).opacity.value, inExclusiveRange(0, 1));
+          await drag.cancel();
+          await tester.pumpAndSettle();
+          expect(tester.widget<FadeTransition>(lens).opacity.value, 1);
+          expect(back.hitTestable(), findsOneWidget);
+          expect(field, findsNothing);
+          expect(tester.testTextInput.isVisible, isFalse);
+
+          final retry = await tester.startGesture(const Offset(2, 300));
+          await retry.moveBy(const Offset(30, 0));
+          await tester.pump();
+          await retry.moveBy(const Offset(240, 0));
+          await tester.pump();
+          checkFrame();
+          await retry.up();
+        }
+        await tester.pumpAndSettle();
+        expect(tester.element(field.hitTestable()), same(input));
+        expect(tester.getRect(glass), start);
+        expect(tester.getTopLeft(row), origin);
+        expect(tester.widget<MobileGlassSearch>(field).controller!.text, query);
+        if (query.isEmpty) {
+          expect(paused(), isFalse);
+        } else {
+          expect(find.text('数据管理'), findsNothing);
+        }
+        NativeBackdropStack? sourceOf(Finder finder) =>
+            tester.element(finder).findAncestorWidgetOfExactType<NativeBackdropStack>();
+        final source = sourceOf(field);
+        expect(source!.sheet, isTrue);
+        expect(sourceOf(row), same(source));
+        expect(sourceOf(header), isNot(same(source)));
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+    );
+  }
 
   testWidgets(
     'data management lays out only nearby rows and keeps the table aligned',

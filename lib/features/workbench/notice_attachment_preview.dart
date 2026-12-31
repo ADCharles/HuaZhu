@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
-import 'package:flutter/cupertino.dart' show CupertinoIcons, CupertinoPageRoute;
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -10,6 +10,8 @@ import 'package:flutter/services.dart';
 import '../../app/remote_features.dart';
 import '../../theme/ecjtu_glass.dart';
 import '../../widgets/ecjtu_dialog.dart';
+import '../../widgets/mobile_sheet.dart';
+import '../../widgets/mobile_sheet_header.dart';
 import '../../widgets/mobile_chrome_button.dart';
 import 'notice_preview_controls.dart';
 import 'notice_document_pages.dart';
@@ -83,10 +85,8 @@ Future<void> showNoticeAttachmentPreview(
   Widget viewer(BuildContext _) =>
       _AttachmentViewer(file: file, load: load, source: source, mobile: mobile);
   final result = mobile
-      ? await Navigator.of(context, rootNavigator: true).push<_Download>(
-          CupertinoPageRoute(builder: viewer, fullscreenDialog: true),
-        )
-      : await showDialog<_Download>(context: context, builder: viewer);
+      ? await showMobileSheet<_Download>(context: context, builder: viewer)
+      : await showEcjtuDialog<_Download>(context: context, builder: viewer);
   if (result == null || !context.mounted || !RemoteFeatures.attachments) return;
   if (result.bytes != null) {
     await download(result.bytes!);
@@ -115,7 +115,8 @@ class _AttachmentViewer extends StatefulWidget {
 
 class _AttachmentViewerState extends State<_AttachmentViewer> {
   final horizontal = ScrollController();
-  final vertical = ScrollController();
+  ScrollController? _vertical;
+  ScrollController get vertical => _vertical!;
   final page = ValueNotifier(1);
   final pages = GlobalKey<NoticeDocumentPagesState>();
   final sheets = GlobalKey<NoticeSpreadsheetState>();
@@ -133,10 +134,18 @@ class _AttachmentViewerState extends State<_AttachmentViewer> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _vertical ??= widget.mobile
+        ? createMobileSheetScrollController(context)
+        : ScrollController();
+  }
+
+  @override
   void dispose() {
     if (preview?.content case final NoticeDocument doc) doc.close();
     horizontal.dispose();
-    vertical.dispose();
+    _vertical?.dispose();
     page.dispose();
     super.dispose();
   }
@@ -272,7 +281,7 @@ class _AttachmentViewerState extends State<_AttachmentViewer> {
     child: child,
   );
 
-  Widget _body() {
+  Widget _body({EdgeInsets insets = EdgeInsets.zero}) {
     if (failed || !RemoteFeatures.attachments) {
       return Center(
         child: Column(
@@ -290,11 +299,14 @@ class _AttachmentViewerState extends State<_AttachmentViewer> {
     if (content is Uint8List)
       return InteractiveViewer(
         maxScale: 8,
-        child: Center(
-          child: Image.memory(
-            content,
-            fit: BoxFit.contain,
-            errorBuilder: (_, _, _) => const Text('图片暂时无法显示'),
+        child: Padding(
+          padding: insets,
+          child: Center(
+            child: Image.memory(
+              content,
+              fit: BoxFit.contain,
+              errorBuilder: (_, _, _) => const Text('图片暂时无法显示'),
+            ),
           ),
         ),
       );
@@ -303,35 +315,39 @@ class _AttachmentViewerState extends State<_AttachmentViewer> {
         NoticeDocumentPages(
           key: pages,
           document: content,
+          insets: insets,
           zoom: zoom,
           horizontal: horizontal,
           vertical: vertical,
           current: page,
         ),
       );
-    if (content is List<NoticeSheet>)
-      return _pinch(
-        NoticeSpreadsheet(
-          key: sheets,
-          sheets: content,
-          onSheetChanged: (index) {
-            if (mounted) setState(() => zoom = _openingZoom(content[index]));
-          },
-          horizontal: horizontal,
-          vertical: vertical,
-          zoom: zoom,
-        ),
-      );
+    if (content is List<NoticeSheet>) return _table(content);
     return _pinch(
       SingleChildScrollView(
         controller: vertical,
-        padding: const EdgeInsets.all(18),
+        padding: insets + const EdgeInsets.all(18),
         child: SelectableText(
           content as String,
           style: TextStyle(height: 1.55, fontSize: 16 * zoom),
         ),
       ),
     );
+  }
+
+  Widget _table(List<NoticeSheet> data, {NoticeTableLayout? layout}) {
+    final table = NoticeSpreadsheet(
+      key: sheets,
+      sheets: data,
+      onSheetChanged: (index) {
+        if (mounted) setState(() => zoom = _openingZoom(data[index]));
+      },
+      horizontal: horizontal,
+      vertical: vertical,
+      zoom: zoom,
+      mobileLayout: layout,
+    );
+    return layout == null ? _pinch(table) : table;
   }
 
   double get _minZoom => preview?.content is List<NoticeSheet> ? .15 : .5;
@@ -356,7 +372,7 @@ class _AttachmentViewerState extends State<_AttachmentViewer> {
     Widget group(double width, List<Widget> children) {
       final row = Row(children: children);
       return mobile
-          ? MobileActionSurface(width: width, child: row)
+          ? PreviewActionGroup(width: width, child: row)
           : Container(
               height: 42,
               width: width + 2,
@@ -385,63 +401,69 @@ class _AttachmentViewerState extends State<_AttachmentViewer> {
         ),
       ),
     );
-    return Padding(
-      padding: EdgeInsets.symmetric(vertical: mobile ? 12 : 0),
-      child: Wrap(
-        alignment: WrapAlignment.center,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 10,
-        runSpacing: 6,
-        children: [
-          if (content is NoticeDocument && content.count > 1)
-            ValueListenableBuilder<int>(
-              valueListenable: page,
-              builder: (_, value, _) => group(150, [
-                PreviewAction(
-                  '上一页',
-                  CupertinoIcons.chevron_left,
-                  value > 1 ? () => pages.currentState?.go(value - 1) : null,
-                ),
-                label('$value / ${content.count}'),
-                PreviewAction(
-                  '下一页',
-                  CupertinoIcons.chevron_right,
-                  value < content.count
-                      ? () => pages.currentState?.go(value + 1)
-                      : null,
-                ),
-              ]),
-            ),
-          if (table)
-            group(44, [
+    final zoomActions = <Widget>[
+      PreviewAction(
+        '缩小',
+        CupertinoIcons.minus,
+        zoom > _minZoom ? () => _zoom(zoom - .25) : null,
+      ),
+      Expanded(
+        child: PreviewAction.text(
+          table && zoom > _minZoom ? '切换表格缩放' : '还原缩放',
+          '${(zoom * 100).round()}%',
+          _fit,
+        ),
+      ),
+      PreviewAction(
+        '放大',
+        CupertinoIcons.plus,
+        zoom < 4 ? () => _zoom(zoom + .25) : null,
+      ),
+    ];
+    if (mobile && table) return Row(children: zoomActions);
+    final compact = mobile && MediaQuery.sizeOf(context).width < 350;
+    return Wrap(
+      alignment: WrapAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 10,
+      runSpacing: 6,
+      children: [
+        if (content is NoticeDocument && content.count > 1)
+          ValueListenableBuilder<int>(
+            valueListenable: page,
+            builder: (_, value, _) => group(compact ? 132 : 150, [
               PreviewAction(
-                '查找',
-                CupertinoIcons.search,
-                () => sheets.currentState?.toggleSearch(),
+                '上一页',
+                CupertinoIcons.chevron_left,
+                value > 1 ? () => pages.currentState?.go(value - 1) : null,
+              ),
+              label('$value / ${content.count}'),
+              PreviewAction(
+                '下一页',
+                CupertinoIcons.chevron_right,
+                value < content.count
+                    ? () => pages.currentState?.go(value + 1)
+                    : null,
               ),
             ]),
-          group(146, [
+          ),
+        if (table)
+          group(44, [
             PreviewAction(
-              '缩小',
-              CupertinoIcons.minus,
-              zoom > _minZoom ? () => _zoom(zoom - .25) : null,
-            ),
-            Expanded(
-              child: PreviewAction.text(
-                table && zoom > _minZoom ? '切换表格缩放' : '还原缩放',
-                '${(zoom * 100).round()}%',
-                _fit,
-              ),
-            ),
-            PreviewAction(
-              '放大',
-              CupertinoIcons.plus,
-              zoom < 4 ? () => _zoom(zoom + .25) : null,
+              '查找',
+              CupertinoIcons.search,
+              () => sheets.currentState?.toggleSearch(),
             ),
           ]),
-        ],
-      ),
+        group(compact ? 134 : 146, zoomActions),
+      ],
     );
+  }
+
+  void _close([_Download? result]) {
+    if (ModalRoute.isCurrentOf(context) == true) {
+      Navigator.of(context).pop<_Download>(result);
+    }
   }
 
   @override
@@ -449,14 +471,7 @@ class _AttachmentViewerState extends State<_AttachmentViewer> {
     final colors = EcjtuGlass.of(context);
     final content = preview?.content;
     final canSave = RemoteFeatures.attachments && content != null;
-    void save() =>
-        Navigator.pop<_Download>(context, (bytes: preview?.original));
-    final body = ColoredBox(
-      color: content is NoticeDocument
-          ? Theme.of(context).colorScheme.surfaceContainerHigh
-          : colors.content,
-      child: _body(),
-    );
+    void save() => _close((bytes: preview?.original));
     final controls = content != null && content is! Uint8List
         ? _controls(content)
         : null;
@@ -477,7 +492,12 @@ class _AttachmentViewerState extends State<_AttachmentViewer> {
         title: title,
         maxWidth: 1200,
         scrollContent: false,
-        content: body,
+        content: ColoredBox(
+          color: content is NoticeDocument
+              ? Theme.of(context).colorScheme.surfaceContainerHigh
+              : colors.content,
+          child: _body(),
+        ),
         actions: [
           if (controls != null) controls,
           if (canSave)
@@ -485,55 +505,51 @@ class _AttachmentViewerState extends State<_AttachmentViewer> {
         ],
       );
     }
-    final ink = MobileChromeButton.ink(context);
-    final height =
-        MediaQuery.sizeOf(context).height -
-        MediaQuery.viewInsetsOf(context).bottom;
-    return Scaffold(
-      backgroundColor: colors.content,
-      body: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: EdgeInsets.fromLTRB(16, height < 450 ? 4 : 12, 16, 12),
-              child: Row(
-                children: [
-                  MobileChromeButton(
-                    icon: Icon(
-                      CupertinoIcons.xmark,
-                      size: 21,
-                      color: ink,
-                      semanticLabel: '关闭',
-                    ),
-                    onTap: () => Navigator.pop(context),
-                  ),
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      child: title,
-                    ),
-                  ),
-                  if (canSave)
-                    MobileChromeButton(
-                      icon: Icon(
-                        CupertinoIcons.arrow_down_to_line,
-                        size: 22,
-                        color: ink,
-                        semanticLabel: '下载',
-                      ),
-                      onTap: save,
-                    )
-                  else
-                    const SizedBox.square(dimension: 44),
-                ],
-              ),
-            ),
-            Expanded(child: body),
-            if (controls != null && height > 340) controls,
-          ],
-        ),
+    final header = MobileSheetHeader(
+      title: widget.file.name,
+      titleWidget: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        child: title,
       ),
+      close: true,
+      backLabel: '关闭',
+      onBack: _close,
+      trailing: canSave
+          ? MobileChromeButton(
+              inScene: true,
+              icon: Icon(
+                CupertinoIcons.arrow_down_to_line,
+                size: 22,
+                color: MobileChromeButton.ink(context),
+                semanticLabel: '下载',
+              ),
+              onTap: save,
+            )
+          : null,
+    );
+    return Material(
+      type: MaterialType.transparency,
+      child: content is List<NoticeSheet> && RemoteFeatures.attachments
+          ? _table(
+              content,
+              layout: (grid, tabs, toolbar) => MobileSheetViewport(
+                header: tabs == null
+                    ? header
+                    : Column(children: [header, tabs]),
+                content: _pinch(grid),
+                footer: toolbar(controls!),
+              ),
+            )
+          : MobileSheetViewport(
+              header: header,
+              content: _body(
+                insets: const EdgeInsets.only(
+                  top: MobileSheetViewport.inset,
+                  bottom: MobileSheetViewport.inset,
+                ),
+              ),
+              footer: controls,
+            ),
     );
   }
 }

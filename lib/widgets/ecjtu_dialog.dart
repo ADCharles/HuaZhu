@@ -92,12 +92,16 @@ class EcjtuDialog extends StatelessWidget {
                         shape: const CircleBorder(),
                         overlayColor: Colors.transparent,
                       ),
-                      child: const Text(
-                        '×',
-                        style: TextStyle(
-                          fontSize: 22,
-                          fontWeight: FontWeight.w400,
-                          height: 1,
+                      child: Semantics(
+                        label: '关闭',
+                        excludeSemantics: true,
+                        child: const Text(
+                          '×',
+                          style: TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w400,
+                            height: 1,
+                          ),
                         ),
                       ),
                     ),

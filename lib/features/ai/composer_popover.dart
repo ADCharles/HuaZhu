@@ -94,11 +94,12 @@ class ComposerPopover extends StatefulWidget {
     required this.content,
     this.controller,
     this.onClose,
+    this.opensSheet = false,
     this.left = false,
     this.downward = false,
   });
   final double width, height;
-  final bool left, downward;
+  final bool left, downward, opensSheet;
   final liquid.GlassPopoverController? controller;
   final VoidCallback? onClose;
   final Widget Function(BuildContext, VoidCallback) trigger, content;
@@ -192,7 +193,11 @@ class _ComposerPopoverState extends State<ComposerPopover> {
           _release();
           widget.onClose?.call();
         },
-        contentBuilder: widget.content,
+        // A new modal may stop this route's tickers immediately. Its root
+        // overlay must be clear before the destination takes over.
+        contentBuilder: widget.opensSheet
+            ? (context, _) => widget.content(context, controller.dismissImmediately)
+            : widget.content,
       ),
     );
     // The root overlay paints above the composer, which itself samples only the timeline.

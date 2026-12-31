@@ -168,8 +168,10 @@ class _EcjtuMobileDirectoryDetailState extends State<EcjtuMobileDirectoryDetail>
   }
   late final CurvedAnimation _directoryCurve = CurvedAnimation(
     parent: _slide,
-    curve: Curves.easeOutQuart,
-    reverseCurve: Curves.easeOutCubic.flipped,
+    curve: _usesMobileMotion ? EcjtuNavigationTiming.curve : Curves.easeOutQuart,
+    reverseCurve: _usesMobileMotion
+        ? EcjtuNavigationTiming.reverseCurve
+        : Curves.easeOutCubic.flipped,
   );
   late final CurvedAnimation _backgroundCurve = CurvedAnimation(
     parent: _slide,
@@ -247,7 +249,11 @@ class _EcjtuMobileDirectoryDetailState extends State<EcjtuMobileDirectoryDetail>
       return Transform.translate(
         key: const ValueKey('mobile-detail-slide'),
         offset: Offset(width * (1 - progress), 0),
-        child: EcjtuLocalChromeMotion(progress: progress, child: child!),
+        child: EcjtuPageSlideSurface(
+          progress: animated && _usesMobileMotion && (_slide.isAnimating || _backGesture) ? _slide.value : 0,
+          color: EcjtuGlass.of(context).content,
+          child: EcjtuLocalChromeMotion(progress: progress, child: child!),
+        ),
       );
     },
   );

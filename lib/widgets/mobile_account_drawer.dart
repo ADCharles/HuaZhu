@@ -1238,7 +1238,7 @@ Future<PersonalLink?> showMobileCatalog(
   PersonalSpace? recent,
   bool adding = false,
   Set<String> excluded = const {},
-}) {
+}) async {
   final c = EcjtuGlass.of(context);
   final primary = EcjtuTheme.textOf(
     context,
@@ -1254,25 +1254,45 @@ Future<PersonalLink?> showMobileCatalog(
       history = recent.update().catchError((Object _) {});
     }
   }
-  final sheet = _CatalogSheet(
-    colors: c,
-    primary: primary,
-    available: available,
-    catalog: catalog,
-    history: history,
-    recent: recent,
-    adding: adding,
-    excluded: excluded,
+  // Subscribe before the first sheet layout so memory hits are already
+  // available when the list chooses its first visible rows.
+  final feed = ValueNotifier<_CatalogSnapshot>((links: null, loading: catalog != null));
+  void finish() => feed.value = (links: feed.value.links, loading: false);
+  final subscription = catalog?.listen(
+    (links) => feed.value = (links: links, loading: true),
+    onError: (Object _) => finish(),
+    onDone: finish,
   );
-  return showMobileSheet<PersonalLink>(context: context, builder: (_) => sheet);
+  try {
+    final sheet = _CatalogSheet(
+      colors: c,
+      primary: primary,
+      available: available,
+      feed: feed,
+      history: history,
+      recent: recent,
+      adding: adding,
+      excluded: excluded,
+    );
+    return await showMobileSheet<PersonalLink>(
+      context: context,
+      handOffAfterDismissal: true,
+      builder: (_) => sheet,
+    );
+  } finally {
+    unawaited(subscription?.cancel());
+    feed.dispose();
+  }
 }
+
+typedef _CatalogSnapshot = ({List<PersonalLink>? links, bool loading});
 
 class _CatalogSheet extends StatefulWidget {
   const _CatalogSheet({
     required this.colors,
     required this.primary,
     required this.available,
-    required this.catalog,
+    required this.feed,
     required this.history,
     required this.recent,
     required this.adding,
@@ -1282,7 +1302,7 @@ class _CatalogSheet extends StatefulWidget {
   final EcjtuGlass colors;
   final TextStyle primary;
   final Map<String, PersonalLink> available;
-  final Stream<List<PersonalLink>>? catalog;
+  final ValueNotifier<_CatalogSnapshot> feed;
   final Future<void>? history;
   final PersonalSpace? recent;
   final bool adding;
@@ -1312,18 +1332,9 @@ class _CatalogSheetState extends State<_CatalogSheet> {
 
   _CatalogItem _item(PersonalLink link) => _items[link] ??= _CatalogItem(link);
 
-  StreamSubscription<List<PersonalLink>>? _subscription;
-  List<PersonalLink>? _latest;
   bool _settled = false;
-  bool _done = false;
 
-  void _catalogChanged(List<PersonalLink>? links) {
-    if (!mounted) return;
-    if (links == null) {
-      _done = true;
-    } else {
-      _latest = links;
-    }
+  void _catalogChanged() {
     _catalogBody = null;
     if (_settled) setState(() {});
   }
@@ -1331,11 +1342,7 @@ class _CatalogSheetState extends State<_CatalogSheet> {
   @override
   void initState() {
     super.initState();
-    _subscription = widget.catalog?.listen(
-      _catalogChanged,
-      onError: (Object _) => _catalogChanged(null),
-      onDone: () => _catalogChanged(null),
-    );
+    widget.feed.addListener(_catalogChanged);
     RemoteFeatures.current.addListener(_accessChanged);
   }
 
@@ -1352,7 +1359,7 @@ class _CatalogSheetState extends State<_CatalogSheet> {
   @override
   void dispose() {
     RemoteFeatures.current.removeListener(_accessChanged);
-    _subscription?.cancel();
+    widget.feed.removeListener(_catalogChanged);
     _headerOverContent.dispose();
     _query.dispose();
     super.dispose();
@@ -1427,8 +1434,7 @@ class _CatalogSheetState extends State<_CatalogSheet> {
   @override
   Widget build(BuildContext context) {
     _settled = !BackdropSampling.pausedOf(context);
-    final loading = widget.catalog != null && !_done;
-    final catalog = _latest;
+    final (:loading, links: catalog) = widget.feed.value;
     final primary = widget.primary;
     return MobileSheetViewport(
       glassHeader: true,

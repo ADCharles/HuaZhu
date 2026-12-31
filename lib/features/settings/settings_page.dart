@@ -4,7 +4,7 @@ import '../../widgets/ios_glass.dart';
 import 'package:huazhu/widgets/ecjtu_feedback.dart';
 import '../../widgets/mobile_glass_search.dart';
 import '../../widgets/mobile_sheet_header.dart';
-import '../../widgets/mobile_sheet.dart' show createMobileSheetScrollController;
+import '../../widgets/mobile_sheet.dart' show createMobileSheetScrollController, mobileSheetColor;
 import 'package:flutter/cupertino.dart' show CupertinoButton, CupertinoIcons, CupertinoSheetRoute;
 import '../../widgets/mobile_chrome_button.dart';
 import 'package:liquid_glass_widgets/kyant_backdrop.dart';
@@ -212,9 +212,13 @@ class SettingsPageState extends State<SettingsPage>
   late final _searchMotion = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 250),
-    reverseDuration: const Duration(milliseconds: 190),
   );
   late final CurvedAnimation _searchProgress;
+  final _directoryCover = ProxyAnimation(kAlwaysDismissedAnimation);
+  late final _leadingVisibility = AnimationMax<double>(
+    ReverseAnimation(_searchMotion),
+    _directoryCover,
+  );
   late final _settingsSearchController = _own(TextEditingController());
   late final _settingsSearchFocus = _own(FocusNode());
   final _settingsQuery = ValueNotifier<String>('');
@@ -228,7 +232,7 @@ class SettingsPageState extends State<SettingsPage>
         () => _own(createMobileSheetScrollController(context)),
       );
   final _sheetHeaders = <(String, bool, bool), Widget>{};
-  final _directoryCells = <(SettingsSection?, String, bool), EcjtuMobileCell>{};
+  final _directoryCells = <(SettingsSection?, String, bool, bool), Widget>{};
   final _controlRows = <_SettingsField, (Object?, SettingsRow)>{};
   _SheetSettingsList? _sheetAppearance;
   Widget? _sheetDirectory;
@@ -349,6 +353,7 @@ class SettingsPageState extends State<SettingsPage>
   void dispose() {
     RemoteFeatures.current.removeListener(_featuresChanged);
     _headerOverContent.dispose();
+    _directoryCover.parent = null;
     _searchProgress.dispose();
     _searchMotion.dispose();
     _directorySearching.dispose();
@@ -398,7 +403,7 @@ class SettingsPageState extends State<SettingsPage>
         ? '设置'
         : _title(widget.focusSection ?? SettingsSection.data);
     final header = _sheetHeaders.putIfAbsent(
-      (title, home, searching),
+      (title, home, _searchSettings),
       () => RepaintBoundary(
         child: MobileSheetHeader(
           close: home,
@@ -406,16 +411,10 @@ class SettingsPageState extends State<SettingsPage>
           onBack: () => _changeSection(widget.onSectionBack),
           editorActive: searching,
           editorProgress: home ? _searchProgress : null,
-          editor: home
-              ? MobileGlassSearch(
-                  controller: _settingsSearchController,
-                  focusNode: _settingsSearchFocus,
-                  autofocus: true,
-                  inScene: true,
-                  placeholder: '搜索设置',
-                  onChanged: _onSheetQueryChanged,
-                )
-              : null,
+          leadingVisibility: _leadingVisibility,
+          titleVisibility: !_searchSettings
+              ? null
+              : home ? ReverseAnimation(_directoryCover) : _directoryCover,
           trailing: home
               ? TextFieldTapRegion(
                   child: Builder(
@@ -433,16 +432,7 @@ class SettingsPageState extends State<SettingsPage>
       },
       child: MobileSheetViewport(
         headerOverContent: home ? _headerOverContent : null,
-        header: IosPlatform.usesSystemGlass
-            ? header
-            : ValueListenableBuilder<bool>(
-                valueListenable: _headerOverContent,
-                child: header,
-                builder: (context, scrolled, child) => BackdropSampling(
-                  paused: (home && !scrolled) || BackdropSampling.pausedOf(context),
-                  child: child!,
-                ),
-              ),
+        header: _sheetSampling(header, home: home),
         content: NotificationListener<ScrollNotification>(
           onNotification: (event) {
             if (home && event.depth == 0 && event.metrics.axis == Axis.vertical) {
@@ -462,6 +452,18 @@ class SettingsPageState extends State<SettingsPage>
       ),
     );
   }
+
+  Widget _sheetSampling(Widget child, {required bool home}) =>
+      IosPlatform.usesSystemGlass
+          ? child
+          : ValueListenableBuilder<bool>(
+              valueListenable: _headerOverContent,
+              child: child,
+              builder: (context, scrolled, child) => BackdropSampling(
+                paused: (home && !scrolled) || BackdropSampling.pausedOf(context),
+                child: child!,
+              ),
+            );
 
   Widget _searchAction(BuildContext context, bool searching) {
     final label = searching ? '关闭搜索' : '搜索设置';
@@ -536,7 +538,7 @@ class SettingsPageState extends State<SettingsPage>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _changingSection = false;
     });
-    if (_searchSettings) _settingsSearchFocus.unfocus();
+    if (_searchSettings && !_deferSearchBlur) _settingsSearchFocus.unfocus();
     change();
   }
 
@@ -602,7 +604,11 @@ class SettingsPageState extends State<SettingsPage>
         SettingsSection.openSource => '开源软件声明',
         SettingsSection.donation => '支持开发',
       };
+  bool get _deferSearchBlur =>
+      _sheet && Theme.of(context).platform == TargetPlatform.android;
+
   Widget _body(BuildContext context) => EcjtuPageEntrance(
+    searchFocus: _deferSearchBlur && _searchSettings ? _settingsSearchFocus : null,
     identity: widget.mobileHome
         ? 'settings-directory'
         : widget.focusSection ?? SettingsSection.data,
@@ -681,6 +687,7 @@ class SettingsPageState extends State<SettingsPage>
         controller: _sheetScrollFor(null),
         searching: _searchSettings,
         progress: _searchProgress,
+        cover: _directoryCover,
         summary: _directorySummary!,
         directory: ValueListenableBuilder<String>(
           valueListenable: _settingsQuery,
@@ -708,8 +715,35 @@ class SettingsPageState extends State<SettingsPage>
         ),
       );
       _directoryInputs = inputs;
-      _sheetDirectory = directory;
-      return directory;
+      // The lens must sample a sibling layer local to this route. The outer
+      // sheet source contains both pages and the search field itself.
+      return _sheetDirectory = NativeBackdropStack(
+        sheet: true,
+        children: [
+          ColoredBox(color: mobileSheetColor(context), child: directory),
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: _sheetSampling(
+              MobileSheetHeader.directoryEditor(
+                context,
+                progress: _searchProgress,
+                active: _searchSettings,
+                editor: MobileGlassSearch(
+                  controller: _settingsSearchController,
+                  focusNode: _settingsSearchFocus,
+                  autofocus: true,
+                  inScene: true,
+                  placeholder: '搜索设置',
+                  onChanged: _onSheetQueryChanged,
+                ),
+              ),
+              home: true,
+            ),
+          ),
+        ],
+      );
     }
     if (EcjtuDesktopNavigationScope.secondaryOf(context) ||
         (EcjtuGlass.of(context).mobile && widget.focusSection != null)) {
@@ -1205,27 +1239,34 @@ class SettingsPageState extends State<SettingsPage>
     );
   }
 
-  EcjtuMobileCell _directoryCell(
+  Widget _directoryCell(
     SettingsSection? section,
     String label,
     bool showBottomBorder,
-  ) => _directoryCells.putIfAbsent(
-    (section, label, showBottomBorder),
-    () => EcjtuMobileCell(
-      label: label,
-      onTap: () {
-        if (!mounted || !widget.mobileHome) return;
-        _changeSection(() {
-          if (section == null) {
-            unawaited(showUpdateDialog(context));
-          } else {
-            widget.onSelectSection?.call(section);
-          }
-        });
+  ) {
+    final deferBlur = _deferSearchBlur && section != null;
+    return _directoryCells.putIfAbsent(
+      (section, label, showBottomBorder, deferBlur),
+      () {
+        final cell = EcjtuMobileCell(
+          label: label,
+          onTap: () {
+            if (!mounted || !widget.mobileHome) return;
+            _changeSection(() {
+              if (section == null) {
+                unawaited(showUpdateDialog(context));
+              } else {
+                widget.onSelectSection?.call(section);
+              }
+            });
+          },
+          showBottomBorder: showBottomBorder,
+        );
+        // Tapping a result would otherwise dismiss the IME on pointer down.
+        return deferBlur ? TextFieldTapRegion(child: cell) : cell;
       },
-      showBottomBorder: showBottomBorder,
-    ),
-  );
+    );
+  }
 
   Widget _section(SettingsSection section, Widget child) => KeyedSubtree(
     key: _sectionKeys.putIfAbsent(section, GlobalKey.new),
@@ -3275,6 +3316,7 @@ class _SettingsDirectory extends StatefulWidget {
     required this.controller,
     required this.searching,
     required this.progress,
+    required this.cover,
     required this.summary,
     required this.directory,
   });
@@ -3282,6 +3324,7 @@ class _SettingsDirectory extends StatefulWidget {
   final ScrollController controller;
   final bool searching;
   final Animation<double> progress;
+  final ProxyAnimation cover;
   final Widget summary, directory;
 
   @override
@@ -3296,6 +3339,14 @@ class _SettingsDirectoryState extends State<_SettingsDirectory> {
   void initState() {
     super.initState();
     widget.progress.addStatusListener(_settled);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // The directory stays mounted under the detail, including during a
+    // cancelled swipe. Its secondary animation tracks both directions.
+    widget.cover.parent = ModalRoute.of(context)?.secondaryAnimation;
   }
 
   void _settled(AnimationStatus status) {

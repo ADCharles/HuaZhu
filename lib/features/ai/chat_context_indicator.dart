@@ -65,6 +65,7 @@ class AiChatContextIndicator extends StatelessWidget {
         );
       }
       return ComposerPopover(
+        opensSheet: true,
         width: 278,
         height: 106 + (26 + lines.length * 23) * scale,
         trigger: (_, toggle) => trigger(toggle),

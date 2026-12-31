@@ -128,11 +128,13 @@ class NoticeDocumentPages extends StatefulWidget {
     required this.vertical,
     required this.zoom,
     required this.current,
+    this.insets = EdgeInsets.zero,
   });
   final NoticeDocument document;
   final ScrollController horizontal, vertical;
   final double zoom;
   final ValueNotifier<int> current;
+  final EdgeInsets insets;
   @override
   State<NoticeDocumentPages> createState() => NoticeDocumentPagesState();
 }
@@ -158,7 +160,9 @@ class NoticeDocumentPagesState extends State<NoticeDocumentPages> {
     if (!mounted || !widget.vertical.hasClients || _pageWidth == 0) return;
     final y =
         widget.vertical.offset +
-        widget.vertical.position.viewportDimension * .4;
+        (widget.vertical.position.viewportDimension - widget.insets.vertical)
+                .clamp(0, double.infinity) *
+            .4;
     int lo = 0, hi = widget.document.count;
     while (lo + 1 < hi) {
       final mid = (lo + hi) ~/ 2;
@@ -207,7 +211,7 @@ class NoticeDocumentPagesState extends State<NoticeDocumentPages> {
           width: math.max(box.maxWidth, width + 16),
           child: ListView.builder(
             controller: widget.vertical,
-            padding: const EdgeInsets.only(top: _gap),
+            padding: widget.insets.copyWith(top: widget.insets.top + _gap),
             itemCount: widget.document.count,
             itemExtentBuilder: (i, _) =>
                 i >= widget.document.count ? null : _starts[i + 1] - _starts[i],

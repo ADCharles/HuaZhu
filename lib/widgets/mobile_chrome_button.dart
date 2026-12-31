@@ -722,13 +722,14 @@ class _ChromePressState extends State<_ChromePress> {
           onTap: widget.onTap,
           child: Padding(
             padding: EdgeInsets.all(widget.overContent ? 4.5 : 0),
-            child: MobileChromeFeedback(
-              menu: widget.menu,
-              child: MobileActionSurface(
-                key: widget.surfaceKey,
-                width: 44,
-                trailingAperture: widget.trailingAperture,
-                child: Center(child: icon),
+            child: surface(
+              MobileChromeFeedback(
+                menu: widget.menu,
+                child: MobileActionSurface(
+                  width: 44,
+                  trailingAperture: widget.trailingAperture,
+                  child: Center(child: icon),
+                ),
               ),
             ),
           ),

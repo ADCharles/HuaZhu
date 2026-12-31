@@ -54,6 +54,13 @@ class _GlassPopoverState extends State<GlassPopover>
           .transform(_morphController.value.clamp(0.0, 1.0))
       : 1.0;
 
+  // At normal speed the glyph resolves from ~180 to ~267 ms. Use spring
+  // position so the material stays continuous when a gesture reverses.
+  double get _glyphGlassMix => _glyphSource
+      ? const Interval(.005, .10, curve: Curves.easeInOutSine)
+          .transform(_morphController.value.clamp(0.0, 1.0))
+      : 1.0;
+
   // The menu material gives way to bare controls as their foreground resolves.
   double _sourcePhase(double progress, bool empty) {
     if (!_liquidMenu) return progress;
@@ -688,7 +695,10 @@ class _GlassPopoverState extends State<GlassPopover>
             if (widget.sourceForeground != null)
               IgnorePointer(
                 ignoring: travelling,
-                child: Opacity(opacity: travelling ? 0 : 1, child: child),
+                child: Opacity(
+                  opacity: travelling ? 1 - _glyphGlassMix : 1,
+                  child: child,
+                ),
               )
             else if (travelling)
               SizedBox.fromSize(size: _triggerSize)
@@ -1053,8 +1063,17 @@ class _GlassPopoverState extends State<GlassPopover>
 
     if (!_overlayController.isShowing) {
       final source = widget.sourceBoundsKey?.currentContext?.findRenderObject();
+      // Press feedback scales around the center. Using its painted corner
+      // with the unscaled size would move the return point by half the growth.
       _visibleSource = source is RenderBox && source.hasSize
-          ? source.localToGlobal(Offset.zero, ancestor: renderBox) & source.size
+          ? Rect.fromCenter(
+              center: source.localToGlobal(
+                source.size.center(Offset.zero),
+                ancestor: renderBox,
+              ),
+              width: source.size.width,
+              height: source.size.height,
+            )
           : null;
     }
     _triggerSize = renderBox.size;
@@ -1401,6 +1420,9 @@ class _GlassPopoverState extends State<GlassPopover>
     }
 
     if (_morphController.isClosing && (isPremium || _liquidMenu)) {
+      final push = _glyphSource
+          ? Offset.zero
+          : Offset(state.triggerPushDx, state.triggerPushDy) * _recoilWeight;
       final closedGeo = LiquidMorphPhysics.computeClosingTeardropGeometry(
         rawValue: rawValue,
         pathT: state.pathT,
@@ -1408,27 +1430,27 @@ class _GlassPopoverState extends State<GlassPopover>
         triggerSize: Size(tw, th),
         restingRect: restingRect,
         targetRadius: widget.popoverBorderRadius,
-        effectivePush: _glyphSource && _morphController.isClosing
-            ? Offset.zero
-            : Offset(state.triggerPushDx, state.triggerPushDy) * _recoilWeight,
+        effectivePush: push,
         elapsedSeconds: _morphController.phaseElapsedSeconds,
         closeStartProgress: _morphController.closeStartProgress,
         alignX: _morphAlignment.x,
         morphFromZero: _bareSource,
         disableAnimations: _morphController.disableAnimations,
       );
-      // The teardrop retains a nonzero core for a lens to merge into. A bare
-      // control needs to land on its own bounds, including on tall menus.
-      final landing = _bareSource
-          ? const Interval(.06, .78, curve: Curves.easeInOutSine)
-              .transform(rawValue.clamp(0.0, 1.0))
-          : 1.0;
+      // The teardrop retains a small core below the pivot. Merge that last
+      // lobe into the source before releasing the overlay.
+      final progress = rawValue.clamp(0.0, 1.0);
+      final landing = _glyphSource
+          ? const Interval(.013, .13, curve: Curves.easeInOutSine)
+              .transform(progress)
+          : _bareSource
+              ? const Interval(.06, .78, curve: Curves.easeInOutSine)
+                  .transform(progress)
+              : 1.0;
       return (
-        rect: landing == 1 ? closedGeo.rect : Rect.lerp(
-          trigger.shift(Offset(state.triggerPushDx, state.triggerPushDy) * _recoilWeight),
-          closedGeo.rect,
-          landing,
-        )!,
+        rect: landing == 1
+            ? closedGeo.rect
+            : Rect.lerp(trigger.shift(push), closedGeo.rect, landing)!,
         radius: lerpDouble(compactCore * .5, closedGeo.borderRadius, landing)!,
         blobADriftX: 0.0,
         blobADriftY: 0.0,
@@ -1694,7 +1716,8 @@ class _GlassPopoverState extends State<GlassPopover>
             (_platterInterruptCenterDelta != Offset.zero ||
                     _platterInterruptSizeDelta != Offset.zero ||
                     _platterInterruptRadiusDelta != 0.0)
-                ? math.exp(-22.0 * _morphController.phaseElapsedSeconds)
+                ? math.exp(-22.0 * _morphController.phaseElapsedSeconds) *
+                    (_morphController.isClosing ? _glyphGlassMix : 1.0)
                 : 0.0;
 
         final double currentWidth = math.max(
@@ -1730,7 +1753,7 @@ class _GlassPopoverState extends State<GlassPopover>
 
         final bool isWideTrigger = tw > th * 1.15;
         final weight = _recoilWeight;
-        final anchored = _glyphSource && _morphController.isClosing;
+        final anchored = _glyphSource;
         final push = anchored
             ? Offset.zero
             : Offset(state.triggerPushDx, state.triggerPushDy) * weight;
@@ -1806,6 +1829,10 @@ class _GlassPopoverState extends State<GlassPopover>
         final bool showBarrier =
             !_morphController.isClosing && clampedValue > 0.3;
 
+        Widget surface(Widget child) => _glyphSource
+            ? Opacity(opacity: _glyphGlassMix, child: child)
+            : child;
+
         return Stack(
           children: [
             // ── Tap-to-close barrier ─────────────────────────────────────────
@@ -1840,7 +1867,7 @@ class _GlassPopoverState extends State<GlassPopover>
             if (showOverlayLayer)
               Positioned.fill(
                 key: const ValueKey("popover-surface"),
-                child: AdaptiveLiquidGlassLayer(
+                child: surface(AdaptiveLiquidGlassLayer(
                   settings: rampedSettings,
                   quality: effectiveQuality,
                   blendAmount: layerBlend,
@@ -1937,7 +1964,7 @@ class _GlassPopoverState extends State<GlassPopover>
                           : blobStack;
                     },
                   ),
-                ),
+                )),
               ),
           ],
         );

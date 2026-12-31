@@ -97,6 +97,7 @@ Future<T?> showMobileSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
   double heightFactor = .93,
+  bool handOffAfterDismissal = false,
 }) {
   assert(heightFactor >= .1 && heightFactor <= 1);
   FocusManager.instance.primaryFocus?.unfocus();
@@ -106,46 +107,59 @@ Future<T?> showMobileSheet<T>({
       context, RepaintBoundary(child: Builder(builder: builder)),
     ),
   );
-  return Navigator.of(context, rootNavigator: true).push<T>(
-    _MobileSheetRoute<T>(
-      dim: EcjtuGlass.of(context).dark
-          ? const Color(0x59000000)
-          : const Color(0x2B000000),
-      topGap: (1 - heightFactor).clamp(0.0, .9),
-      scrollableBuilder: (sheet, _) => Align(
-        alignment: Alignment.bottomCenter,
-        child: SizedBox(
-          height: MediaQuery.sizeOf(sheet).height * heightFactor,
-          child: ClipRSuperellipse(
-            borderRadius: const BorderRadius.vertical(
-              top: Radius.circular(_sheetRadius),
-            ),
-            child: ColoredBox(
-              color: mobileSheetColor(sheet),
-              child: Padding(
-                padding: EdgeInsets.only(
-                  bottom: MediaQuery.viewInsetsOf(sheet).bottom,
-                ),
-                child: MediaQuery.removeViewInsets(
-                  context: sheet,
-                  removeBottom: true,
-                  child: body,
-                ),
+  final route = _MobileSheetRoute<T>(
+    dim: EcjtuGlass.of(context).dark
+        ? const Color(0x59000000)
+        : const Color(0x2B000000),
+    topGap: (1 - heightFactor).clamp(0.0, .9),
+    scrollableBuilder: (sheet, _) => Align(
+      alignment: Alignment.bottomCenter,
+      child: SizedBox(
+        height: MediaQuery.sizeOf(sheet).height * heightFactor,
+        child: ClipRSuperellipse(
+          borderRadius: const BorderRadius.vertical(
+            top: Radius.circular(_sheetRadius),
+          ),
+          child: ColoredBox(
+            color: mobileSheetColor(sheet),
+            child: Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.viewInsetsOf(sheet).bottom,
+              ),
+              child: MediaQuery.removeViewInsets(
+                context: sheet,
+                removeBottom: true,
+                child: body,
               ),
             ),
           ),
         ),
       ),
     ),
+    handOffAfterDismissal: handOffAfterDismissal,
   );
+  final result = Navigator.of(context, rootNavigator: true).push<T>(route);
+  return handOffAfterDismissal ? route.completed : result;
 }
 
 class _MobileSheetRoute<T> extends CupertinoSheetRoute<T> {
   _MobileSheetRoute({
     required this.dim,
+    required this.handOffAfterDismissal,
     required super.topGap,
     required super.scrollableBuilder,
   });
+
+  final bool handOffAfterDismissal;
+
+  @override
+  bool didPop(T? result) {
+    if (handOffAfterDismissal && result != null && !_interactive) {
+      controller!.reverseDuration = EcjtuNavigationTiming.pop;
+    }
+    return super.didPop(result);
+  }
+
   static final _active = <_MobileSheetRoute<dynamic>>{};
 
   late final CurvedAnimation _sheetProgress;

@@ -1,11 +1,97 @@
+import 'dart:ui' as ui;
+
+import 'package:flutter/services.dart';
+import 'package:liquid_glass_widgets/kyant_backdrop.dart' show NativeBackdrop;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
-    show GlassContentAwareScopeState;
+    show GlassContentAwareScopeState, GlassPopover;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:huazhu/features/web/mobile_browser_frame.dart';
 import 'package:huazhu/theme/ecjtu_theme.dart';
 
 void main() {
+  testWidgets('web menu returns to its unpressed glass bounds', (t) async {
+    const channel = MethodChannel('huazhu/backdrop');
+    final messenger = t.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (_) async => true);
+    addTearDown(() async {
+      messenger.setMockMethodCallHandler(channel, null);
+      await NativeBackdrop.initialize((_) async => Uint8List(0));
+    });
+    t.view.devicePixelRatio = 2.75;
+    t.view.physicalSize = const Size(1080, 2440);
+    addTearDown(t.view.reset);
+    await NativeBackdrop.initialize((_) async => Uint8List(0));
+    await t.pumpWidget(
+      MaterialApp(
+        theme: EcjtuTheme.dark,
+        home: MobileBrowserFrame(
+          title: 'Example',
+          address: 'https://example.org/',
+          webFrame: const AlwaysStoppedAnimation<ui.Image?>(null),
+          onClose: () {},
+          onPrevious: null,
+          onNext: null,
+          onChat: null,
+          onCopy: () {},
+          onExternal: () {},
+          onStop: null,
+          onReload: () {},
+          child: const ColoredBox(color: Colors.white),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    final button = find.byTooltip('网页操作');
+    final popover = t.widget<GlassPopover>(find.byType(GlassPopover));
+    final aperture = find.byKey(popover.sourceBoundsKey!);
+    final resting = t.getRect(aperture);
+    final glyph = find.byWidget(popover.sourceForeground!);
+    final panel = find.byKey(const ValueKey('anchored-menu'));
+    final buttonFade = find.ancestor(
+      of: button,
+      matching: find.byType(Opacity),
+    ).first;
+    for (final hold in [135, 32, 0]) {
+      final touch = await t.startGesture(t.getCenter(button));
+      await t.pump();
+      await t.pump(Duration(milliseconds: hold));
+      await touch.up();
+      await t.pump();
+      if (hold == 0) {
+        await t.pump(const Duration(milliseconds: 98));
+      } else {
+        await t.pumpAndSettle();
+      }
+      expect(panel, findsOneWidget);
+      await t.tapAt(const Offset(45, 520));
+      await t.pump();
+      var mixFrames = 0;
+      var landed = false;
+      for (var i = 0; i < 45; i++) {
+        await t.pump(const Duration(milliseconds: 8));
+        if (panel.evaluate().isEmpty) break;
+        expect((t.getCenter(glyph) - resting.center).distance, lessThan(.01));
+        final opacity = t.widget<Opacity>(buttonFade).opacity;
+        if (opacity > 0 && opacity < 1) mixFrames++;
+        if (opacity == 1) {
+          final bounds = t.getRect(panel);
+          expect((bounds.topLeft - resting.topLeft).distance, lessThan(.01));
+          expect(
+            (bounds.bottomRight - resting.bottomRight).distance,
+            lessThan(.01),
+          );
+          landed = true;
+        }
+      }
+      expect(mixFrames, greaterThan(2));
+      expect(landed, isTrue);
+      await t.pumpAndSettle();
+      expect(t.getRect(aperture), resting);
+      expect(button.hitTestable(), findsOneWidget);
+    }
+  });
+
   testWidgets(
     'web chrome retains app colors and exposes a single stop action',
     (t) async {

@@ -12,6 +12,8 @@ import 'package:xml/xml.dart';
 import '../../theme/ecjtu_glass.dart';
 import '../../widgets/ecjtu_navigation.dart';
 import '../../widgets/ecjtu_text_field.dart';
+import '../../widgets/mobile_glass_search.dart';
+import '../../widgets/mobile_sheet_header.dart';
 import '../ai/office_document_reader.dart';
 import 'notice_preview_controls.dart';
 
@@ -313,6 +315,13 @@ double _textWidth(String line) => line.runes.fold<double>(
           : 10),
 );
 
+typedef NoticeTableLayout =
+    Widget Function(
+      Widget table,
+      Widget? tabs,
+      Widget Function(Widget) toolbar,
+    );
+
 class NoticeSpreadsheet extends StatefulWidget {
   const NoticeSpreadsheet({
     super.key,
@@ -321,7 +330,9 @@ class NoticeSpreadsheet extends StatefulWidget {
     this.vertical,
     this.zoom = 1,
     this.onSheetChanged,
+    this.mobileLayout,
   });
+  final NoticeTableLayout? mobileLayout;
   final ScrollController? horizontal;
   final ScrollController? vertical;
   final double zoom;
@@ -337,6 +348,7 @@ class NoticeSpreadsheetState extends State<NoticeSpreadsheet> {
   double _viewportWidth = 0;
   double _fontScale = 1;
   double _columnScale = 1;
+  double _pinnedHeight = 0;
   static const sideMargin = 12.0;
 
   double get fitZoom {
@@ -411,7 +423,11 @@ class NoticeSpreadsheetState extends State<NoticeSpreadsheet> {
         }
         final pos = controller.position;
         final unit = controller == widget.horizontal ? _columnScale : scale;
-        final to = (offset * unit - 12).clamp(0.0, pos.maxScrollExtent);
+        final pinned = controller == widget.vertical ? _pinnedHeight : 0;
+        final to = (offset * unit - pinned - 12).clamp(
+          0.0,
+          pos.maxScrollExtent,
+        );
         controller.jumpTo(to);
       }
 
@@ -436,66 +452,9 @@ class NoticeSpreadsheetState extends State<NoticeSpreadsheet> {
     );
     _fontScale = MediaQuery.textScalerOf(context).scale(14) / 14;
     final scale = widget.zoom * _fontScale;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (_searching)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 6, 8),
-            child: Row(
-              children: [
-                Expanded(
-                  child: EcjtuTextField(
-                    autofocus: true,
-                    textInputAction: TextInputAction.search,
-                    onChanged: _search,
-                    onSubmitted: (_) => _choose(_selected + 1),
-                    style: TextStyle(fontSize: 15, color: glass.text),
-                    decoration: InputDecoration(
-                      hintText: '查找单元格',
-                      isDense: true,
-                      filled: true,
-                      fillColor: glass.panel,
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(20),
-                        borderSide: BorderSide.none,
-                      ),
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 10,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 68),
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      _matches.isEmpty
-                          ? '0 / 0'
-                          : '${_selected + 1} / ${_matches.length}',
-                      style: TextStyle(fontSize: 13, color: glass.muted),
-                    ),
-                  ),
-                ),
-                PreviewAction(
-                  '上一处',
-                  CupertinoIcons.chevron_up,
-                  _matches.isEmpty ? null : () => _choose(_selected - 1),
-                ),
-                PreviewAction(
-                  '下一处',
-                  CupertinoIcons.chevron_down,
-                  _matches.isEmpty ? null : () => _choose(_selected + 1),
-                ),
-                PreviewAction('结束查找', CupertinoIcons.xmark, toggleSearch),
-              ],
-            ),
-          ),
-        if (widget.sheets.length > 1)
-          Padding(
+    final layout = widget.mobileLayout;
+    final tabs = widget.sheets.length > 1
+        ? Padding(
             padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
             child: LayoutBuilder(
               builder: (_, box) => SingleChildScrollView(
@@ -512,119 +471,234 @@ class NoticeSpreadsheetState extends State<NoticeSpreadsheet> {
                 ),
               ),
             ),
-          ),
-        Expanded(
-          child: sheet.rows == 0 || sheet.columns == 0
-              ? const Center(child: Text('空白工作表'))
-              : Padding(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: glass.mobile ? sideMargin : 0,
-                  ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(10),
-                    child: LayoutBuilder(
-                      builder: (_, box) {
-                        _viewportWidth = box.maxWidth;
-                        _columnScale =
-                            math.max(_fontScale, box.maxWidth / sheet.width) *
-                            widget.zoom;
-                        final pinned =
-                            sheet.pinHeader &&
-                            (sheet.heights[0] ?? 40) * scale <
-                                box.maxHeight * .3;
-                        return TableView.builder(
-                          pinnedRowCount: pinned ? 1 : 0,
-                          key: ObjectKey(sheet),
-                          horizontalDetails: ScrollableDetails.horizontal(
-                            controller: widget.horizontal,
-                          ),
-                          verticalDetails: ScrollableDetails.vertical(
-                            controller: widget.vertical,
-                          ),
-                          diagonalDragBehavior: DiagonalDragBehavior.free,
-                          rowCount: sheet.rows,
-                          columnCount: sheet.columns,
-                          columnBuilder: (c) => TableSpan(
-                            extent: FixedTableSpanExtent(
-                              (sheet.widths[c] ?? 100) * _columnScale,
-                            ),
-                          ),
-                          rowBuilder: (r) => TableSpan(
-                            extent: FixedTableSpanExtent(
-                              (sheet.heights[r] ?? 40) * scale,
-                            ),
-                          ),
-                          cellBuilder: (context, v) {
-                            final pos = (v.row, v.column);
-                            final span = sheet.spans[pos];
-                            final (r, c) = span == null
-                                ? pos
-                                : (span.row, span.column);
-                            final value = sheet.cells[(r, c)] ?? '';
-                            return TableViewCell(
-                              rowMergeStart: (span?.height ?? 0) > 1 ? r : null,
-                              rowMergeSpan: (span?.height ?? 0) > 1
-                                  ? span?.height
-                                  : null,
-                              columnMergeStart: (span?.width ?? 0) > 1
-                                  ? c
-                                  : null,
-                              columnMergeSpan: (span?.width ?? 0) > 1
-                                  ? span?.width
-                                  : null,
-                              child: Container(
-                                alignment: r == 0 || value.length <= 5
-                                    ? Alignment.center
-                                    : Alignment.centerLeft,
-                                padding: EdgeInsets.symmetric(
-                                  horizontal: 5 * scale,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: _current == (index, (r, c))
-                                      ? scheme.tertiaryContainer
-                                      : r == 0
-                                      ? header
-                                      : r.isEven
-                                      ? stripe
-                                      : glass.content,
-                                  border: Border(
-                                    top: r == 0 ? line : BorderSide.none,
-                                    left: c == 0 ? line : BorderSide.none,
-                                    right: line,
-                                    bottom: line,
-                                  ),
-                                ),
-                                child: Tooltip(
-                                  message: value,
-                                  triggerMode: TooltipTriggerMode.tap,
-                                  child: Text(
-                                    value,
-                                    softWrap: true,
-                                    textAlign: r == 0
-                                        ? TextAlign.center
-                                        : TextAlign.start,
-                                    style: TextStyle(
-                                      fontSize: 14 * widget.zoom,
-                                      height: 1.38,
-                                      color: _current == (index, (r, c))
-                                          ? scheme.onTertiaryContainer
-                                          : glass.text,
-                                      fontWeight: r == 0
-                                          ? FontWeight.w600
-                                          : FontWeight.normal,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            );
-                          },
-                        );
-                      },
+          )
+        : null;
+    final insets = layout == null
+        ? EdgeInsets.zero
+        : EdgeInsets.only(
+            top: MobileSheetViewport.inset + (tabs == null ? 0 : 46),
+            bottom: MobileSheetViewport.inset,
+          );
+    final grid = sheet.rows == 0 || sheet.columns == 0
+        ? const Center(child: Text('空白工作表'))
+        : Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: glass.mobile ? sideMargin : 0,
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: LayoutBuilder(
+                builder: (_, box) {
+                  _viewportWidth = box.maxWidth;
+                  _columnScale =
+                      math.max(_fontScale, box.maxWidth / sheet.width) *
+                      widget.zoom;
+                  final heading = (sheet.heights[0] ?? 40) * scale;
+                  final pinned =
+                      sheet.pinHeader &&
+                      heading < (box.maxHeight - insets.vertical) * .3;
+                  _pinnedHeight = pinned ? heading : 0;
+                  // Edge space scrolls with the cells. Sheet coordinates stay
+                  // zero-based for merges, searches and original row sizes.
+                  final start = insets.top == 0 ? 0 : 1;
+                  final end = start + sheet.rows;
+                  return TableView.builder(
+                    pinnedRowCount: pinned ? start + 1 : 0,
+                    key: ObjectKey(sheet),
+                    horizontalDetails: ScrollableDetails.horizontal(
+                      controller: widget.horizontal,
                     ),
-                  ),
-                ),
+                    verticalDetails: ScrollableDetails.vertical(
+                      controller: widget.vertical,
+                    ),
+                    // A pan recognizer needs twice the movement of the sheet's
+                    // vertical drag. Match its threshold to keep scroll ownership.
+                    diagonalDragBehavior: layout == null
+                        ? DiagonalDragBehavior.free
+                        : DiagonalDragBehavior.none,
+                    rowCount: end + (insets.bottom == 0 ? 0 : 1),
+                    columnCount: sheet.columns,
+                    columnBuilder: (c) => TableSpan(
+                      extent: FixedTableSpanExtent(
+                        (sheet.widths[c] ?? 100) * _columnScale,
+                      ),
+                    ),
+                    rowBuilder: (r) => TableSpan(
+                      extent: FixedTableSpanExtent(
+                        r < start
+                            ? insets.top
+                            : r == end
+                            ? insets.bottom
+                            : (sheet.heights[r - start] ?? 40) * scale,
+                      ),
+                    ),
+                    cellBuilder: (context, v) {
+                      if (v.row < start || v.row == end) {
+                        return const TableViewCell(child: SizedBox.shrink());
+                      }
+                      final pos = (v.row - start, v.column);
+                      final span = sheet.spans[pos];
+                      final (r, c) = span == null
+                          ? pos
+                          : (span.row, span.column);
+                      final value = sheet.cells[(r, c)] ?? '';
+                      return TableViewCell(
+                        rowMergeStart: (span?.height ?? 0) > 1
+                            ? start + r
+                            : null,
+                        rowMergeSpan: (span?.height ?? 0) > 1
+                            ? span?.height
+                            : null,
+                        columnMergeStart: (span?.width ?? 0) > 1 ? c : null,
+                        columnMergeSpan: (span?.width ?? 0) > 1
+                            ? span?.width
+                            : null,
+                        child: Container(
+                          alignment: r == 0 || value.length <= 5
+                              ? Alignment.center
+                              : Alignment.centerLeft,
+                          padding: EdgeInsets.symmetric(horizontal: 5 * scale),
+                          decoration: BoxDecoration(
+                            color: _current == (index, (r, c))
+                                ? scheme.tertiaryContainer
+                                : r == 0
+                                ? header
+                                : r.isEven
+                                ? stripe
+                                : glass.content,
+                            border: Border(
+                              top: r == 0 ? line : BorderSide.none,
+                              left: c == 0 ? line : BorderSide.none,
+                              right: line,
+                              bottom: line,
+                            ),
+                          ),
+                          child: Tooltip(
+                            message: value,
+                            triggerMode: TooltipTriggerMode.tap,
+                            child: Text(
+                              value,
+                              softWrap: true,
+                              textAlign: r == 0
+                                  ? TextAlign.center
+                                  : TextAlign.start,
+                              style: TextStyle(
+                                fontSize: 14 * widget.zoom,
+                                height: 1.38,
+                                color: _current == (index, (r, c))
+                                    ? scheme.onTertiaryContainer
+                                    : glass.text,
+                                fontWeight: r == 0
+                                    ? FontWeight.w600
+                                    : FontWeight.normal,
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  );
+                },
+              ),
+            ),
+          );
+    if (layout != null) {
+      return layout(
+        grid,
+        tabs,
+        (zoom) => PreviewTableBar(
+          active: _searching,
+          onSearch: toggleSearch,
+          field: MobileGlassSearch(
+            height: 44,
+            inScene: true,
+            placeholder: '查找',
+            autofocus: true,
+            onChanged: _search,
+            onSubmitted: (_) => _choose(_selected + 1),
+          ),
+          zoom: zoom,
+          results: _resultActions(glass, true),
         ),
+      );
+    }
+    final search = _searching ? _searchBar(glass) : null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ?search,
+        ?tabs,
+        Expanded(child: grid),
       ],
+    );
+  }
+
+  Widget _resultActions(EcjtuGlass glass, bool mobile) => Row(
+    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+    children: [
+      Expanded(
+        child: Padding(
+          padding: EdgeInsets.only(left: mobile ? 16 : 0, right: 3),
+          child: Center(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                _matches.isEmpty
+                    ? '0 / 0'
+                    : '${_selected + 1} / ${_matches.length}',
+                style: TextStyle(fontSize: 13, color: glass.muted),
+              ),
+            ),
+          ),
+        ),
+      ),
+      PreviewAction(
+        '上一处',
+        CupertinoIcons.chevron_up,
+        _matches.isEmpty ? null : () => _choose(_selected - 1),
+      ),
+      PreviewAction(
+        '下一处',
+        CupertinoIcons.chevron_down,
+        _matches.isEmpty ? null : () => _choose(_selected + 1),
+      ),
+      PreviewAction('结束查找', CupertinoIcons.xmark, toggleSearch),
+    ],
+  );
+
+  Widget _searchBar(EcjtuGlass glass) {
+    final actions = _resultActions(glass, false);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 6, 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: EcjtuTextField(
+              autofocus: true,
+              textInputAction: TextInputAction.search,
+              onChanged: _search,
+              onSubmitted: (_) => _choose(_selected + 1),
+              style: TextStyle(fontSize: 15, color: glass.text),
+              decoration: InputDecoration(
+                hintText: '查找单元格',
+                isDense: true,
+                filled: true,
+                fillColor: glass.panel,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(20),
+                  borderSide: BorderSide.none,
+                ),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          SizedBox(width: 200, child: actions),
+        ],
+      ),
     );
   }
 }

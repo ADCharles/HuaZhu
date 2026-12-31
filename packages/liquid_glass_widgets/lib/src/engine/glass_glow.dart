@@ -361,6 +361,18 @@ class GlassGlowLayerState extends State<GlassGlowLayer>
 
   bool _chromePress = false;
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // A root sheet can suspend a pane while the nested route stays current.
+    // A muted ticker cannot paint the last frame of the release spring.
+    if (!TickerMode.valuesOf(context).enabled && _chromePress) {
+      _dragging = false;
+      _alphaController.setValue(0);
+      _radiusController.setValue(1.2);
+    }
+  }
+
   void updateTouch(
     Offset offset, {
     required double radius,

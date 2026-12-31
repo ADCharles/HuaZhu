@@ -17,25 +17,49 @@ import '../theme/ecjtu_glass.dart';
 
 class MobileSheetHeader extends StatelessWidget {
   const MobileSheetHeader({
+    super.key,
     required this.title,
+    this.titleWidget,
     required this.close,
     required this.onBack,
     this.trailing,
     this.editor,
     this.editorActive = true,
     this.editorProgress,
+    this.leadingVisibility,
+    this.titleVisibility,
     this.backLabel,
   });
   final String title;
   final String? backLabel;
-  final Widget? trailing, editor;
+  final Widget? titleWidget, trailing, editor;
   final bool close, editorActive;
-  final Animation<double>? editorProgress;
+  final Animation<double>? editorProgress, leadingVisibility, titleVisibility;
   final VoidCallback onBack;
 
   static const searchHeight = 56.0;
   static const searchClearance = Interval(0, .80, curve: Curves.easeOutCubic);
   static const searchCurve = Cubic(.28, 0, .28, 1);
+
+  static EdgeInsets _padding(BuildContext context) => EdgeInsets.symmetric(
+    horizontal: EcjtuMetrics.columnForContext(
+      context,
+      MediaQuery.sizeOf(context),
+    ).horizontalPadding,
+  ).copyWith(top: EcjtuMobileHeader.topGap + 8);
+
+  static Widget directoryEditor(
+    BuildContext context, {
+    required Animation<double> progress,
+    required bool active,
+    required Widget editor,
+  }) {
+    final padding = _padding(context);
+    return Padding(
+      padding: padding.copyWith(top: padding.top + EcjtuMobileHeader.toolbarExtent),
+      child: _DirectoryEditor(animation: progress, active: active, editor: editor),
+    );
+  }
 
   static Widget pulse(BuildContext context, bool alternate, Widget child) =>
       IosPlatform.usesSystemGlass ? child : TweenAnimationBuilder<double>(
@@ -91,45 +115,22 @@ class MobileSheetHeader extends StatelessWidget {
 
   Widget _leading(BuildContext context, Color color, bool reduce) {
     final label = backLabel ?? (close ? '关闭设置' : '返回设置');
-    final hidden = editor != null && editorActive;
+    final hidden = editorActive && (editor != null || editorProgress != null);
     final native = IosPlatform.usesSystemGlass;
-    final motion = editorProgress ?? (hidden
-        ? kAlwaysCompleteAnimation : kAlwaysDismissedAnimation);
-    final removal = motion.drive(
-      CurveTween(curve: const Interval(0, .96, curve: Curves.easeInOut)),
-    );
     final button = native
         ? IosGlassToolbar(
             color: color,
             visible: !hidden,
             actions: [(close ? 'xmark' : 'chevron.left', label, onBack)],
           )
-        : pulse(
-            context,
-            close,
-            MobileChromeButton(
-              onTap: onBack,
-              icon: AnimatedBuilder(
-                animation: removal,
-                builder: (_, child) => ChromeReveal(
-                  sigma: removal.value * 8,
-                  child: Transform.scale(
-                    scale: 1 - removal.value * .25,
-                    child: child,
-                  ),
-                ),
-                child: AnimatedSwitcher(
-                  duration: Duration(milliseconds: reduce ? 0 : 500),
-                  transitionBuilder: symbol,
-                  child: Icon(
-                    close ? CupertinoIcons.xmark : CupertinoIcons.chevron_left,
-                    key: ValueKey(close),
-                    size: 21,
-                    color: color,
-                  ),
-                ),
-              ),
-            ),
+        : _SheetLeading(
+            visible: !hidden,
+            presence: leadingVisibility ?? (hidden
+                ? kAlwaysDismissedAnimation : kAlwaysCompleteAnimation),
+            close: close,
+            color: color,
+            reduce: reduce,
+            onTap: onBack,
           );
     return IgnorePointer(
       ignoring: hidden,
@@ -138,10 +139,7 @@ class MobileSheetHeader extends StatelessWidget {
         child: Tooltip(
           triggerMode: TooltipTriggerMode.manual,
           message: label,
-          child: native ? button : FadeTransition(
-            opacity: ReverseAnimation(removal),
-            child: RepaintBoundary(child: button),
-          ),
+          child: button,
         ),
       ),
     );
@@ -152,12 +150,7 @@ class MobileSheetHeader extends StatelessWidget {
     final reduce = MediaQuery.disableAnimationsOf(context);
     final color = EcjtuGlass.of(context).text;
     return Padding(
-      padding: EdgeInsets.symmetric(
-        horizontal: EcjtuMetrics.columnForContext(
-          context,
-          MediaQuery.sizeOf(context),
-        ).horizontalPadding,
-      ).copyWith(top: EcjtuMobileHeader.topGap + 8),
+      padding: _padding(context),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -169,19 +162,22 @@ class MobileSheetHeader extends StatelessWidget {
                 Expanded(
                   child: SizedBox(
                     width: double.infinity,
-                    child: EcjtuInkCenter(
-                      inkCenterEm: .3795,
-                      text: Text(
-                        title,
-                        textAlign: TextAlign.center,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          height: 1.2,
-                          decoration: TextDecoration.none,
-                          fontSize: 17,
-                          fontWeight: FontWeight.w600,
-                          color: color,
+                    child: FadeTransition(
+                      opacity: titleVisibility ?? kAlwaysCompleteAnimation,
+                      child: titleWidget ?? EcjtuInkCenter(
+                        inkCenterEm: .3795,
+                        text: Text(
+                          title,
+                          textAlign: TextAlign.center,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            height: 1.2,
+                            decoration: TextDecoration.none,
+                            fontSize: 17,
+                            fontWeight: FontWeight.w600,
+                            color: color,
+                          ),
                         ),
                       ),
                     ),
@@ -199,15 +195,82 @@ class MobileSheetHeader extends StatelessWidget {
               ],
             ),
           ),
-          if (editorProgress != null && editor != null)
-            _DirectoryEditor(
-              animation: editorProgress!,
-              active: editorActive,
-              editor: editor!,
-            )
-          else
+          if (editor != null)
             _SheetSearchSlot(editor: editor, active: editorActive, reduced: reduce),
         ],
+      ),
+    );
+  }
+}
+
+class _SheetLeading extends StatefulWidget {
+  const _SheetLeading({
+    required this.visible,
+    required this.presence,
+    required this.close,
+    required this.color,
+    required this.reduce,
+    required this.onTap,
+  });
+
+  final bool visible, close, reduce;
+  final Animation<double> presence;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  State<_SheetLeading> createState() => _SheetLeadingState();
+}
+
+class _SheetLeadingState extends State<_SheetLeading> {
+  late bool _close = widget.close;
+  int _generation = 0;
+
+  @override
+  void didUpdateWidget(_SheetLeading oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Keep the departing glyph until the glass has gone. A newly visible
+    // button has no predecessor for the symbol replacement animation.
+    if (widget.visible && widget.close != _close) {
+      if (widget.presence.value == 0) _generation++;
+      _close = widget.close;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final presence = widget.presence;
+    return FadeTransition(
+      opacity: presence.drive(CurveTween(curve: Curves.easeInOut)),
+      child: KeyedSubtree(
+        key: ValueKey(_generation),
+        child: MobileSheetHeader.pulse(
+          context,
+          _close,
+          MobileChromeButton(
+            onTap: widget.onTap,
+            icon: AnimatedBuilder(
+              animation: presence,
+              builder: (_, child) => ChromeReveal(
+                sigma: PaneGlassPulse.blurAt((1 - presence.value) / 3),
+                child: Transform.scale(
+                  scale: .8 + .2 * presence.value,
+                  child: child,
+                ),
+              ),
+              child: AnimatedSwitcher(
+                duration: Duration(milliseconds: widget.reduce ? 0 : 500),
+                transitionBuilder: MobileSheetHeader.symbol,
+                child: Icon(
+                  _close ? CupertinoIcons.xmark : CupertinoIcons.chevron_left,
+                  key: ValueKey(_close),
+                  size: 21,
+                  color: widget.color,
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -328,14 +391,16 @@ class MobileSheetViewport extends StatelessWidget {
     super.key,
     required this.header,
     required this.content,
-    this.search,
+    Widget? search,
+    Widget? footer,
     this.glassHeader = false,
     this.headerOverContent,
     this.sourceKey,
-  });
+  }) : assert(search == null || footer == null),
+       footer = footer ?? search;
   final GlobalKey? sourceKey;
   final Widget header, content;
-  final Widget? search;
+  final Widget? footer;
   final bool glassHeader;
   final ValueListenable<bool>? headerOverContent;
   static const inset = 84.0;
@@ -398,7 +463,7 @@ class MobileSheetViewport extends StatelessWidget {
         Stack(
           children: [
             Positioned(top: 0, left: 0, right: 0, child: header),
-            if (search != null)
+            if (footer != null)
               Positioned(
                 bottom: 0,
                 left: 0,
@@ -417,7 +482,7 @@ class MobileSheetViewport extends StatelessWidget {
                   ),
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
-                    child: search,
+                    child: footer,
                   ),
                 ),
               ),

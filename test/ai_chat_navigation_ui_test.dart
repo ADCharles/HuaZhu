@@ -388,6 +388,56 @@ void main() {
     },
   );
 
+  testWidgets('context menu releases its overlay before the sheet opens',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    var taps = 0;
+    var opens = 0;
+    await tester.pumpWidget(MaterialApp(
+      theme: EcjtuTheme.dark,
+      home: Scaffold(
+        body: Builder(
+          builder: (context) => Align(
+            alignment: Alignment.bottomRight,
+            child: AiChatContextIndicator(
+              used: 0,
+              limit: 256000,
+              onConfigure: () {
+                opens++;
+                showMobileSheet<void>(
+                  context: context,
+                  builder: (_) => Align(
+                    alignment: Alignment.bottomCenter,
+                    child: TextButton(
+                      onPressed: () => taps++,
+                      child: const Text('工具调用'),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.tap(find.byType(AiChatContextIndicator));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('调整上下文'));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('ai-context-details')), findsNothing);
+    await tester.pumpAndSettle();
+    expect(opens, 1);
+    await tester.tap(find.text('工具调用'));
+    await tester.pump();
+    expect(taps, 1);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(AiChatContextIndicator).hitTestable(), findsOneWidget);
+    expect(find.byKey(const ValueKey('ai-context-details')), findsNothing);
+  });
+
   testWidgets(
     'context ring updates exact numbers within same rounded percentage',
     (tester) async {

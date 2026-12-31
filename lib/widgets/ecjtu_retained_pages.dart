@@ -1,6 +1,6 @@
 import 'package:liquid_glass_widgets/kyant_backdrop.dart'
     show BackdropPageMotion, BackdropSampling;
-import 'ecjtu_navigation_motion.dart' show EcjtuLocalChromeMotion;
+import 'ecjtu_navigation_motion.dart' show EcjtuLocalChromeMotion, EcjtuPageSlideSurface;
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -546,16 +546,22 @@ class _EcjtuRetainedPagesState extends State<EcjtuRetainedPages>
                 builder: (context, child) {
                   final parentProgress = EcjtuLocalChromeMotion.of(context);
                   final x = sliding ? _pageOffset(page == active) : 0.0;
+                  final onTop = sliding && !split && _usesMobileMotion &&
+                      ((page == active) == _push);
                   return FractionalTranslation(
                     translation: Offset(split ? 0 : x, 0),
-                    child: EcjtuDirectoryTransition(
-                      offset: split
-                          ? (page == background && page != moving ? -1 : x)
-                          : 0,
-                      hideBusiness: split && page == moving && page != background,
-                      child: EcjtuLocalChromeMotion(
-                        progress: (1 - x.abs()).clamp(0.0, parentProgress),
-                        child: child!,
+                    child: EcjtuPageSlideSurface(
+                      progress: !onTop ? 0 : _push ? _transition.value : 1 - _transition.value,
+                      color: EcjtuGlass.of(context).content,
+                      child: EcjtuDirectoryTransition(
+                        offset: split
+                            ? (page == background && page != moving ? -1 : x)
+                            : 0,
+                        hideBusiness: split && page == moving && page != background,
+                        child: EcjtuLocalChromeMotion(
+                          progress: (1 - x.abs()).clamp(0.0, parentProgress),
+                          child: child!,
+                        ),
                       ),
                     ),
                   );

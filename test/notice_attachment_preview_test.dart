@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -8,9 +9,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:huazhu/features/workbench/notice_document_pages.dart';
 import 'package:huazhu/data/demo_accounts.dart';
 import 'package:huazhu/theme/ecjtu_theme.dart';
+import 'package:huazhu/widgets/ai_controls_scope.dart';
 import 'package:huazhu/widgets/mobile_chrome_button.dart';
+import 'package:huazhu/widgets/mobile_glass_search.dart';
+import 'package:huazhu/widgets/mobile_sheet_header.dart';
 import 'package:huazhu/features/workbench/notice_attachment_preview.dart';
 import 'package:huazhu/features/workbench/notice_spreadsheet.dart';
+import 'package:huazhu/features/workbench/notice_preview_controls.dart';
 import 'package:huazhu/features/workbench/notices_calendar_models.dart';
 
 Uint8List _workbook() {
@@ -89,6 +94,27 @@ void main() {
       expect(find.byType(NoticeSpreadsheet), findsOneWidget);
       if (phone) {
         expect(find.byType(MobileChromeButton), findsNWidgets(2));
+        expect(find.byType(MobileSheetHeader), findsOneWidget);
+        final table = t.getRect(find.byType(TableView));
+        final controller = t
+            .widget<NoticeSpreadsheet>(find.byType(NoticeSpreadsheet))
+            .vertical!;
+        final drag = await t.startGesture(table.center);
+        for (var i = 0; i < 22; i++) {
+          await drag.moveBy(const Offset(0, -5));
+          await t.pump(const Duration(milliseconds: 12));
+        }
+        expect(controller.offset, greaterThan(50));
+        await drag.up();
+        await t.pumpAndSettle();
+        controller.jumpTo(0);
+        await t.pumpAndSettle();
+        expect(table.top, lessThan(t.getCenter(find.byTooltip('关闭')).dy));
+        expect(table.bottom, greaterThan(t.getCenter(find.byTooltip('放大')).dy));
+        expect(
+          t.getTopLeft(find.text('序号')).dy,
+          greaterThan(t.getBottomLeft(find.byTooltip('关闭')).dy),
+        );
         expect(t.getRect(find.text('年份')).right, lessThanOrEqualTo(size.width));
         await t.tap(find.byTooltip('切换表格缩放'));
         await t.pumpAndSettle();
@@ -97,19 +123,155 @@ void main() {
         await t.pumpAndSettle();
         expect(t.getRect(find.text('年份')).right, lessThanOrEqualTo(size.width));
       }
+      final origin = t.getCenter(find.byTooltip('查找'));
+      if (phone) {
+        expect(t.getSize(find.byTooltip('查找')), const Size.square(44));
+      }
       await t.tap(find.byTooltip('查找'));
+      if (phone) {
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 78));
+        expect(t.getCenter(find.byTooltip('查找')).dx, lessThan(origin.dx));
+        expect(find.byType(MobileGlassSearch), findsOneWidget);
+      }
       await t.pumpAndSettle();
-      await t.enterText(find.byWidgetPredicate((w) => w is TextField), '学院');
+      if (phone) {
+        expect(
+          t.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus,
+          isTrue,
+        );
+        expect(
+          t.widget<MobileGlassSearch>(find.byType(MobileGlassSearch)).height,
+          44,
+        );
+        final pill = find.ancestor(
+          of: find.text('0 / 0'),
+          matching: find.byType(PreviewActionGroup),
+        );
+        expect(
+          t.getTopLeft(find.text('0 / 0')).dx - t.getTopLeft(pill).dx,
+          greaterThanOrEqualTo(15),
+        );
+        expect(
+          find.ancestor(
+            of: find.byTooltip('下一处'),
+            matching: find.byType(MobileActionSurface),
+          ),
+          findsNothing,
+        );
+        expect(find.byType(MobileGlassSearch), findsOneWidget);
+        expect(find.byTooltip('放大'), findsNothing);
+      }
+      await t.enterText(find.byType(EditableText), '学院');
       await t.pumpAndSettle(const Duration(milliseconds: 160));
       expect(find.text('1 / 18'), findsOneWidget);
+      if (phone) {
+        t.view.viewInsets = const FakeViewPadding(bottom: 226);
+        await t.pumpAndSettle();
+        await t.tap(find.byTooltip('上一处'));
+        await t.pumpAndSettle();
+        expect(find.text('18 / 18'), findsOneWidget);
+        expect(
+          t.getBottomLeft(find.text('18')).dy,
+          lessThan(t.getTopLeft(find.byType(MobileGlassSearch)).dy),
+        );
+        await t.tap(find.byTooltip('下一处'));
+        await t.pumpAndSettle();
+        expect(find.text('1 / 18'), findsOneWidget);
+        t.view.resetViewInsets();
+        await t.pumpAndSettle();
+      }
       await t.tap(find.byTooltip('结束查找'));
+      if (phone) {
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 96));
+        expect(find.byType(MobileGlassSearch), findsOneWidget);
+      }
       await t.pumpAndSettle();
+      if (phone) {
+        expect(t.getCenter(find.byTooltip('查找')), origin);
+        expect(find.byType(MobileGlassSearch), findsNothing);
+      }
       await t.tap(find.bySemanticsLabel('下载').hitTestable().first);
       await t.pumpAndSettle();
       expect(download, same(csv));
       expect(t.takeException(), isNull);
     });
   }
+
+  testWidgets(
+    'preview keeps controls in the workspace and restores the same notice',
+    (t) async {
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(393, 852);
+      addTearDown(t.view.reset);
+      const surface = ValueKey('preview surface');
+      final pending = Completer<Uint8List>();
+      var opens = 0;
+      final file = NoticeAttachment(
+        name: '附件.txt',
+        url: Uri.https('example.invalid', '/a.txt'),
+      );
+      await t.pumpWidget(
+        MaterialApp(
+          theme: EcjtuTheme.light.copyWith(platform: TargetPlatform.android),
+          home: Scaffold(
+            body: AiControlsScope(
+              wrapDialog: (_, child) =>
+                  KeyedSubtree(key: surface, child: child),
+              child: Builder(
+                builder: (context) => GestureDetector(
+                  onTap: () => showNoticeAttachmentPreview(
+                    context,
+                    file,
+                    load: (_) async =>
+                        ++opens == 1 ? pending.future : utf8.encode('附件正文'),
+                    download: (_) async => fail('unexpected download'),
+                  ),
+                  child: const Center(child: Text('通知详情')),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final notice = find.text('通知详情');
+      final original = t.element(notice);
+      for (final method in ['loading', 'close', 'back', 'drag']) {
+        await t.tap(notice);
+        await t.pumpAndSettle();
+        expect(
+          find
+              .descendant(
+                of: find.byKey(surface),
+                matching: find.byTooltip('关闭'),
+              )
+              .hitTestable(),
+          findsOneWidget,
+        );
+        if (method != 'loading') {
+          expect(find.text('附件正文'), findsOneWidget);
+          expect(find.bySemanticsLabel('下载').hitTestable(), findsOneWidget);
+        }
+        if (method == 'back') {
+          await t.binding.handlePopRoute();
+        } else if (method == 'drag') {
+          await t.drag(find.text('附件.txt'), const Offset(0, 620));
+        } else {
+          await t.tap(find.byTooltip('关闭'));
+        }
+        await t.pumpAndSettle();
+        if (method == 'loading') {
+          pending.complete(utf8.encode('旧附件'));
+          await t.pump();
+        }
+        expect(find.byKey(surface), findsNothing);
+        expect(t.element(notice.hitTestable()), same(original));
+        expect(Navigator.of(original).canPop(), isFalse);
+        expect(t.takeException(), isNull);
+      }
+    },
+  );
 
   testWidgets('phone spreadsheet searches across sheets, zooms and resets', (
     t,

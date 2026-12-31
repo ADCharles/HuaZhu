@@ -334,9 +334,10 @@ class LiquidStretch extends StatelessWidget {
             spring: effectivePressSpring,
             builder: (context, press, child) {
               final growth = pressGrowth;
+              final muted = growth != null && !TickerMode.valuesOf(context).enabled;
               final stretched = RawLiquidStretch(
-                stretchPixels: offset * stretch,
-                pressGrowthPixels: growth == null ? 0.0 : press * growth,
+                stretchPixels: muted ? Offset.zero : offset * stretch,
+                pressGrowthPixels: growth == null || muted ? 0.0 : press * growth,
                 axis: axis,
                 anchorStretch: anchorStretch,
                 anchorStretchIntensity: anchorStretchSettings.intensity,
