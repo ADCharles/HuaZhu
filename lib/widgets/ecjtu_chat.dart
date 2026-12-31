@@ -77,6 +77,7 @@ class EcjtuChatHeader extends StatelessWidget {
 class _MessageList extends ListView {
   const _MessageList({
     required this.preserveAnchor,
+    super.scrollCacheExtent,
     super.key,
     super.controller,
     super.reverse,
@@ -153,6 +154,7 @@ class _AnchoredMessages extends RenderSliverList {
 
 class EcjtuChatTimeline extends StatelessWidget {
   const EcjtuChatTimeline({
+    this.scrollCacheExtent,
     super.key,
     required this.controller,
     required this.itemCount,
@@ -169,6 +171,7 @@ class EcjtuChatTimeline extends StatelessWidget {
   final int itemCount;
   final IndexedWidgetBuilder itemBuilder;
   final Key? listKey;
+  final ScrollCacheExtent? scrollCacheExtent;
   final bool plain;
   final bool reverse;
   final bool shrinkWrap;
@@ -184,6 +187,7 @@ class EcjtuChatTimeline extends StatelessWidget {
         builder: (context) {
           final content = _MessageList(
             preserveAnchor: preserveAnchor,
+            scrollCacheExtent: scrollCacheExtent,
             key: listKey,
             controller: controller,
             reverse: reverse,

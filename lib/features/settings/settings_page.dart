@@ -1712,6 +1712,7 @@ class SettingsPageState extends State<SettingsPage>
       '考试安排',
       '实验安排',
       '成绩',
+      '成绩详情',
       '培养方案',
       '通知',
     ];
@@ -1724,6 +1725,7 @@ class SettingsPageState extends State<SettingsPage>
       'exams',
       'experiments',
       'scores',
+      'scoreDetails',
       'curriculum',
       'notices',
     ];
@@ -1731,12 +1733,11 @@ class SettingsPageState extends State<SettingsPage>
     // Older preferences inherit their values from these two categories.
     // Capture only the untouched siblings when changing the parent value.
     Iterable<String> inherited(int category) =>
-        category == 1 ? const ['notices'] : features.getRange(4, 9);
+        category == 1 ? const ['notices'] : features.getRange(4, features.length - 1);
     final minutes = switch (_selectedCacheCategory) {
       1 => _settings.smartWorkCacheMinutes,
       2 => _settings.mobileAppsCacheMinutes,
       3 => _settings.academicCacheMinutes,
-      9 => _settings.noticeCacheMinutes,
       >= 4 => _settings.cacheMinutesFor(feature),
       _ => _settings.calendarCacheMinutes,
     };
@@ -1744,7 +1745,6 @@ class SettingsPageState extends State<SettingsPage>
       1 => _settings.smartWorkCachePersistent,
       2 => _settings.mobileAppsCachePersistent,
       3 => _settings.academicCachePersistent,
-      9 => _settings.noticeCachePersistent,
       >= 4 => _settings.cachePersistentFor(feature),
       _ => _settings.calendarCachePersistent,
     };
@@ -1790,6 +1790,8 @@ class SettingsPageState extends State<SettingsPage>
               >= 4 => _settings.copyWith(
                 academicFeatureCacheMinutes: {
                   ..._settings.academicFeatureCacheMinutes,
+                  if (feature == 'scores')
+                    'scoreDetails': _settings.cacheMinutesFor('scoreDetails'),
                   feature: value,
                 },
               ),
@@ -1850,6 +1852,8 @@ class SettingsPageState extends State<SettingsPage>
                     >= 4 => _settings.copyWith(
                       academicFeatureCachePersistent: {
                         ..._settings.academicFeatureCachePersistent,
+                      if (feature == 'scores')
+                        'scoreDetails': _settings.cachePersistentFor('scoreDetails'),
                         feature: value,
                       },
                     ),

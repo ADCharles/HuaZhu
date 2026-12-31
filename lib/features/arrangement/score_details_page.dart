@@ -26,12 +26,12 @@ class ScoreDetailsPage extends StatefulWidget {
     required this.snapshot,
     required this.onBack,
     this.onRequestDetails,
-    this.detailsFresh = false,
+    this.active = true,
   });
 
   final ScoreSnapshot snapshot;
-  final bool detailsFresh;
-  final Future<void> Function()? onRequestDetails;
+  final bool active;
+  final Future<void>? Function()? onRequestDetails;
   final VoidCallback onBack;
 
   @override
@@ -65,25 +65,36 @@ class _ScoreDetailsPageState extends State<ScoreDetailsPage> {
   @override
   void initState() {
     super.initState();
-    if (!widget.detailsFresh) unawaited(_load());
+    if (widget.active) unawaited(_load());
+  }
+
+  @override
+  void didUpdateWidget(ScoreDetailsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && !oldWidget.active) unawaited(_load());
   }
 
   Future<void> _load() async {
     final request = widget.onRequestDetails;
     if (_loading || request == null) return;
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
     try {
-      await request();
+      final pending = request();
+      if (pending == null) {
+        if (_error != null) setState(() => _error = null);
+        return;
+      }
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+      await pending;
     } catch (error) {
       if (mounted)
         setState(
           () => _error = error.toString().replaceFirst('Bad state: ', ''),
         );
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && _loading) setState(() => _loading = false);
     }
   }
 
@@ -225,23 +236,19 @@ class _ScoreDetailsPageState extends State<ScoreDetailsPage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _buildHeader(),
-          Padding(
-            padding: EdgeInsets.symmetric(
-              vertical: EcjtuMetrics.pageHeaderGapFor(context) / 2,
-            ),
-            child: _loading
-                ? Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      '正在获取成绩详情…',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        height: 1.4,
-                      ),
-                    ),
-                  )
-                : null,
-          ),
+          if (rows != null || _loading)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 3),
+              child: Text(
+                _loading ? '正在获取成绩详情…' : '',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  height: 1.4,
+                ),
+              ),
+            )
+          else
+            SizedBox(height: EcjtuMetrics.pageHeaderGapFor(context)),
           if (_error != null) ...[
             SmartWorkLoadingText(message: _error!),
             EcjtuDialogAction(

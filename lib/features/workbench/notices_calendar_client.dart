@@ -26,6 +26,7 @@ class NoticesCalendarClient {
     this.preparePortalSession,
     this.recoverPortalSession,
     this.recoverMobileSession,
+    this.manualAttachmentRead,
   });
 
   Duration contentCacheLifetime = const Duration(minutes: 5);
@@ -36,6 +37,13 @@ class NoticesCalendarClient {
   final Future<void> Function(String studentId)? preparePortalSession;
   final Future<void> Function(String studentId)? recoverPortalSession;
   final Future<void> Function(String studentId)? recoverMobileSession;
+  final Future<Uint8List> Function(
+    String studentId, AuthMode mode, Future<Uint8List> Function() read,
+  )? manualAttachmentRead;
+
+  static bool get isAttachmentRead => false;
+  static Future<Uint8List> readAttachment(Future<Uint8List> Function() read) => throw StateError('暂无本地数据');
+
   final _noticeGenerations = <String, int>{};
   final _listVersions = <(String, NoticeSource), int>{};
 

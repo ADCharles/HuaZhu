@@ -1687,19 +1687,30 @@ extension _AppShellSync on _AppShellState {
         ? null
         : _runtime.cachedFetchedAt(
             'academic.scoreDetails|${account.studentId}',
-            persistent: _settings.cachePersistentFor('scores'),
+            persistent: _settings.cachePersistentFor('scoreDetails'),
           );
     if (stamp == null ||
         CalendarContextResolver.academicTermForDate(stamp) != _scoreCurrentTerm ||
         !_knownScoreTerms.every(snapshot.details.containsKey)) return false;
-    return DateTime.now().difference(stamp) <
-        Duration(minutes: _settings.cacheMinutesFor('scores'));
+    final age = DateTime.now().difference(stamp);
+    return !age.isNegative &&
+        age < Duration(minutes: _settings.cacheMinutesFor('scoreDetails'));
   }
 
-  Future<void> _requestScoreDetails() {
+  Future<void> _markScoreDetailsFetched(String studentId, DateTime stamp) {
+    _scoreDetailsFetched = ((studentId, _dataSyncRevision), stamp);
+    _scoreDetailsCacheInvalidated = false;
+    return _runtime.recordFetchedAt(
+      'academic.scoreDetails|$studentId',
+      persistent: _settings.cachePersistentFor('scoreDetails'),
+      fetchedAt: stamp,
+    );
+  }
+
+  Future<void>? _requestScoreDetails() {
     final account = _runtime.activeAccount;
     if (account == null) return Future.error(StateError('请先登录教务系统'));
-    if (_scoreDetailsFresh) return Future.value();
+    if (_scoreDetailsFresh) return null;
     final key = (account.studentId, _dataSyncRevision);
     final pending = _scoreDetailsRequest;
     if (pending != null && pending.$1 == key) return pending.$2;
@@ -1728,7 +1739,7 @@ extension _AppShellSync on _AppShellState {
     }
     if (!current()) return;
     final terms = {..._knownScoreTerms, ..._academicFallback.saved.scores.terms};
-    if (_scoreEvaluationRequired && terms.length == 1) {
+    if (terms.length == 1 && _displayScoreSnapshot.details.isEmpty) {
       try {
         terms.addAll(await _runtime.arrangement.loadRegistrationTerms(key.$1));
       } on Exception {
@@ -1770,16 +1781,9 @@ extension _AppShellSync on _AppShellState {
     }
     if (!current()) return;
     if (result.failures.isNotEmpty) throw StateError(result.failures.join('、'));
-    if (result.detailAvailable && !result.sessionExpired) {
-      await _runtime.recordFetchedAt(
-        'academic.scoreDetails|${key.$1}',
-        persistent: _settings.cachePersistentFor('scores'),
-      );
-      if (!current()) return;
-      _setState(() {
-        _scoreDetailsFetched = (key, DateTime.now());
-        _scoreDetailsCacheInvalidated = false;
-      });
+    final stamp = result.detailFetchedAt;
+    if (result.detailAvailable && !result.sessionExpired && stamp != null) {
+      await _markScoreDetailsFetched(key.$1, stamp);
     }
   }
 
@@ -1818,8 +1822,6 @@ extension _AppShellSync on _AppShellState {
       );
     }
     if (showMessage) {
-      _scoreDetailsFetched = null;
-      _scoreDetailsCacheInvalidated = true;
       final id = _runtime.activeAccount?.studentId;
       if (id != null) _resetSessionReloginGuard(id);
       _runtime.http.invalidateAcademicFeature('scores', studentId: id);

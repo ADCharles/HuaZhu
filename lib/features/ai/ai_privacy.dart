@@ -49,8 +49,13 @@ class AiPrivacyPolicy {
     'grade',
     '专业方向',
   };
-  static bool _catalogField(String key) =>
-      _catalogLabels.contains(_normalize(key.split(':').last));
+  static bool _catalogField(String key) {
+    final parts = key.split(':');
+    if (!_catalogLabels.contains(_normalize(parts.last))) return false;
+    // A class learned only from a roommate or relative is not a directory entry.
+    return parts.length == 1 ||
+        !const {'dormitory', 'family'}.contains(_canonicalGroup(parts.first));
+  }
 
   late final _literalPlan = _createLiteralPlan();
   late final _knownFields = _indexKnownFields();
@@ -131,12 +136,14 @@ class AiPrivacyPolicy {
   /// Null means no additional protected-data group needs confirmation.
   String? requiredGroup(String tool, Map<String, Object?> args) {
     if (!enabled) return null;
-    final name = _normalize(tool);
+    final name = _normalize(
+      tool,
+    ).replaceFirst(RegExp(r'^(?:huazhu|ecjtu)'), '');
     String? group;
-    if (name == 'ecjtugetstatus' || name == 'getstatus') {
+    if (name == 'getstatus') {
       final requested = _requestedProfileGroup();
       if (requested == 'name') group = 'name';
-    } else if (name == 'ecjtugetdata' || name == 'getdata') {
+    } else if (name == 'getdata') {
       final source = _normalize(args['source']?.toString() ?? '');
       if (source == 'contacts') {
         return _allowsGroup('contacts') ? null : 'contacts';
@@ -149,7 +156,7 @@ class AiPrivacyPolicy {
       group = _canonicalGroup(section);
       if (_academicSections.contains(group)) return null;
       if (group == 'profile') group = _requestedProfileGroup();
-    } else if (name == 'ecjtugetprofile' || name == 'getprofile') {
+    } else if (name == 'getprofile') {
       group = _requestedProfileGroup();
     }
     return group != null && !_allowsGroup(group) ? group : null;
@@ -444,7 +451,8 @@ class AiPrivacyPolicy {
       // Common scalar attributes must not redact unrelated grades or prose.
       if (!credential &&
           !identityNumber &&
-          (publicAttribute || (!identifying && calendarFragment) ||
+          (publicAttribute ||
+              (!identifying && calendarFragment) ||
               value.runes.length == 1 ||
               (!identifying && (numeric || value.runes.length <= 2)))) {
         final label = entry.key.split(':').last;

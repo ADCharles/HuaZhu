@@ -45,6 +45,7 @@ class AiNetworkAttribution {
         },
         'scores' => {
           'scores',
+          'scoreDetails',
           'academic_session',
           'authentication',
           'mobile_session',
@@ -167,8 +168,8 @@ class AiNetworkAttribution {
         return 'messages';
       }
     }
-    if (path.contains('scoreque') ||
-        path.contains('detailScore'.toLowerCase())) {
+    if (path.contains('detailscore')) return 'scoreDetails';
+    if (path.contains('scoreque')) {
       return 'scores';
     }
     if (path.contains('eduscheme') || path.contains('credit'))

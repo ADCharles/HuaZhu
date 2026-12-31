@@ -111,7 +111,9 @@ class ExperimentCatalog {
   final List<ExperimentRecord> records;
 
   ExperimentCatalog replacingTerm(String term, ExperimentCatalog incoming) {
-    final rows = incoming.records.where((record) => record.term == term).toList();
+    final rows = incoming.records
+        .where((record) => record.term == term)
+        .toList();
     if (incoming.records.isNotEmpty && rows.isEmpty) {
       throw StateError('实验安排暂时无法读取，请稍后重试');
     }

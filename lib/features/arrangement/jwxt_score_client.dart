@@ -20,6 +20,7 @@ class ScoreLoadResult {
     this.failures = const <String>[],
     this.scoreAvailable = false,
     this.detailAvailable = false,
+    this.detailFetchedAt,
     this.sessionExpired = false,
     this.currentTermAvailable = false,
     this.evaluationRequired,
@@ -29,6 +30,7 @@ class ScoreLoadResult {
   final List<String> failures;
   final bool scoreAvailable;
   final bool detailAvailable;
+  final DateTime? detailFetchedAt;
   final bool sessionExpired;
   final bool currentTermAvailable;
   final bool? evaluationRequired;
@@ -45,12 +47,6 @@ class JwxtScoreClient {
   ScoreRules get scoreRules => throw StateError('暂无本地数据');
 
   Future<ScoreLoadResult> load({required String studentId}) => throw StateError('暂无本地数据');
-
-  Future<ScoreSnapshot?> loadPublishedTermScores({
-    required String studentId,
-    required String term,
-    String? archiveBeforeTerm,
-  }) => Future.value(null);
 
   Future<ScoreLoadResult> loadDetails({
     required String studentId,

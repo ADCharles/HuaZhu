@@ -54,7 +54,7 @@ class ScoresPage extends StatefulWidget {
     this.onOpenEvaluation,
     this.onRequestSync,
     this.onRequestDetails,
-    this.detailsFresh = false,
+    this.active = true,
     this.registrations = const <RegistrationRecord>[],
     this.studentId = '',
     this.selectedTerm = 'all',
@@ -63,7 +63,7 @@ class ScoresPage extends StatefulWidget {
   });
 
   final ScoreSnapshot snapshot;
-  final bool detailsFresh;
+  final bool active;
   final bool showPageTitle;
   final bool ownsScroll;
   final bool loading;
@@ -75,7 +75,7 @@ class ScoresPage extends StatefulWidget {
   final JwxtEvaluationAvailability? evaluationAvailable;
   final VoidCallback? onOpenEvaluation;
   final VoidCallback? onRequestSync;
-  final Future<void> Function()? onRequestDetails;
+  final Future<void>? Function()? onRequestDetails;
   final List<RegistrationRecord> registrations;
   final String studentId;
   final String selectedTerm;
@@ -284,7 +284,7 @@ class _ScoresPageState extends State<ScoresPage> {
   Widget _details() => ScoreDetailsPage(
     snapshot: widget.snapshot,
     onRequestDetails: widget.onRequestDetails,
-    detailsFresh: widget.detailsFresh,
+    active: widget.active,
     onBack: _closeScoreDetails,
   );
 

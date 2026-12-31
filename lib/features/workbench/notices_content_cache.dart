@@ -9,8 +9,9 @@ import '../update/update_models.dart';
 class NoticesContentCache {
   static Future<String> _digest(Uint8List bytes) async =>
       bytes.length < 256 * 1024 ? sha256Bytes(bytes) : await compute(sha256Bytes, bytes);
-  NoticesContentCache._({this.handbooks = false});
+  NoticesContentCache._({this.handbooks = false, this.chatImages = false});
   final bool handbooks;
+  final bool chatImages;
   static final handbookLibrary = NoticesContentCache._(handbooks: true);
   static final instance = NoticesContentCache._();
   final _memory = <String, _ContentRecord>{};
@@ -57,9 +58,13 @@ class NoticesContentCache {
   }
 
   Future<Directory> _directory() => _root ??= () async {
-    final support = await getApplicationSupportDirectory();
+    final support = chatImages
+        ? await getApplicationCacheDirectory()
+        : await getApplicationSupportDirectory();
     return Directory(
-      handbooks
+      chatImages
+          ? '${support.path}/chat-images'
+          : handbooks
           ? '${support.path}/handbooks'
           : '${support.path}/cache/notices-content',
     ).create(recursive: true);
@@ -227,6 +232,7 @@ class NoticesContentCache {
     _trimTimer?.cancel();
     _trimTimer = null;
     bool matches(String key) {
+      if (chatImages) return studentId == null || key.startsWith('$studentId|');
       if (calendarOnly) return key.startsWith('calendar|');
       if (studentId == null) return true;
       if (key.startsWith('list|$studentId|') ||
@@ -275,6 +281,53 @@ class NoticesContentCache {
       if (identical(_clearing, clearing)) _clearing = null;
     }
   }
+}
+
+class ChatImageCache {
+  ChatImageCache._();
+  static final instance = ChatImageCache._();
+  final _store = NoticesContentCache._(chatImages: true);
+
+  String _hash(String value) => sha256Bytes(utf8.encode(value));
+  String _key(String jid, String id) => '${_hash(jid)}|${_hash(id)}';
+
+  Future<Uint8List?> read(String jid, String id) async {
+    if (jid.isEmpty || id.isEmpty) return null;
+    final key = _key(jid, id);
+    final generation = _store._generation;
+    await _store._diskQueue;
+    if (generation != _store._generation) return null;
+    return _store.peek<Uint8List>(
+      key,
+      lifetime: Duration.zero,
+      persistent: true,
+      allowExpired: true,
+      decode: (bytes) => bytes,
+    );
+  }
+
+  void save(String jid, String id, Uint8List bytes) {
+    if (jid.isEmpty || id.isEmpty || bytes.isEmpty ||
+        bytes.length > 20 * 1024 * 1024) return;
+    _store._persist(_key(jid, id), bytes, DateTime.now(), null);
+  }
+
+  Future<void> remove(String jid, String id) async {
+    if (jid.isEmpty || id.isEmpty) return;
+    _store._generation++;
+    final hash = _hash(_key(jid, id));
+    await _store._enqueueDisk(() async {
+      final directory = await _store._directory();
+      for (final suffix in ['json', 'bin']) {
+        final file = File('${directory.path}/$hash.$suffix');
+        if (await file.exists()) await file.delete();
+      }
+    }).catchError((Object _) {});
+  }
+
+  Future<void> clear([String? jid]) =>
+      _store.clear(studentId: jid == null ? null : _hash(jid))
+          .catchError((Object _) {});
 }
 
 class _ContentRequest {

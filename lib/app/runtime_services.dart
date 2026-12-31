@@ -1,6 +1,7 @@
 import 'business_access.dart';
 import 'remote_features.dart';
 import 'dart:convert';
+import 'package:crypto/crypto.dart' show sha256;
 import '../platform/windows_web_pane.dart';
 import 'dart:io';
 import '../features/calendar/personal_calendar_parser.dart';
@@ -162,8 +163,14 @@ class AppRuntimeServices {
       http: http,
       sessions: sessions,
       preparePortalSession: _prepareNoticePortal,
-      recoverPortalSession: _renewRejectedPortal,
+      recoverPortalSession: (id) async {
+        await authentication.recoverCasPortalSession(
+          id,
+          rejectedSession: () => _captureNoticePortalGrant(id),
+        );
+      },
       recoverMobileSession: _renewRejectedMobileNotice,
+      manualAttachmentRead: _readNoticeAttachment,
     );
     mobileMessages = MobileMessagesClient(
       http: http,
@@ -210,14 +217,24 @@ class AppRuntimeServices {
     try {
       final prefs = await SharedPreferences.getInstance();
       final historyKey = 'ecjtu.wx.full.v1.$studentId.${page.name}';
-      final full = prefs.getBool(historyKey) != true ||
+      final source = sha256.convert(utf8.encode(
+        WeixinCreditClient.extractWeiXinId(account.calendarUrl)!,
+      )).toString();
+      final generation = academicSnapshots.cacheGeneration(studentId);
+      final refresh = prefs.getInt(_historicalScoreRefreshKey(studentId));
+      final full = prefs.getString('$historyKey.source') != source ||
+          prefs.getBool(historyKey) != true ||
           (initial && prefs.getBool('$historyKey.empty') != true);
+      final covered = full ? <String>{} :
+          (prefs.getStringList('$historyKey.terms') ?? const <String>[]).toSet();
+      final archived = covered.where((t) => t.compareTo(term) < 0).toSet();
       var pages = await _wxAcademic.fetch(
         account,
         page,
         term,
         known,
-        history: full,
+        history: true,
+        archived: archived,
       );
       if (full && pages.first.terms.isEmpty) {
         if (!jwxtSessionAvailable) await recoverActiveJwxtSession();
@@ -234,10 +251,20 @@ class AppRuntimeServices {
           activeAccount?.calendarUrl != account.calendarUrl)
         throw StateError('账户已切换');
       final converted = convert(pages);
-      if (full && pages.first.terms.isNotEmpty) {
-        await prefs.setBool('$historyKey.empty', pages.every((p) =>
-            p.scores.isEmpty && p.courses.isEmpty && p.exams.isEmpty));
-        await prefs.setBool(historyKey, true);
+      if (academicSnapshots.cacheGeneration(studentId) == generation &&
+          prefs.getInt(_historicalScoreRefreshKey(studentId)) == refresh &&
+          (!full || pages.first.terms.isNotEmpty)) {
+        final before = covered.length;
+        covered.addAll(pages.map((p) => p.term));
+        if (full || before != covered.length) {
+          await prefs.setStringList('$historyKey.terms', covered.toList());
+        }
+        if (full) {
+          await prefs.setBool('$historyKey.empty', pages.every((p) =>
+              p.scores.isEmpty && p.courses.isEmpty && p.exams.isEmpty));
+          await prefs.setString('$historyKey.source', source);
+          await prefs.setBool(historyKey, true);
+        }
       }
       return converted;
     } catch (_) {
@@ -412,12 +439,16 @@ class AppRuntimeServices {
   }
 
   /// 记录获取时间戳；「缓存方式」开启时写入本机存储供重启后恢复。
-  Future<void> recordFetchedAt(String key, {required bool persistent}) async {
+  Future<void> recordFetchedAt(
+    String key, {
+    required bool persistent,
+    DateTime? fetchedAt,
+  }) async {
     if (!_cacheEnabled(_cacheSettings, key)) {
       await clearFetchedAt(key);
       return;
     }
-    final now = DateTime.now();
+    final now = fetchedAt ?? DateTime.now();
     _fetchedAtMemory[key] = now;
     _fetchedThisSession.add(key);
     try {
@@ -755,6 +786,14 @@ class AppRuntimeServices {
     );
     if (activeAccount?.studentId != account.studentId) return null;
     activeAccount = updated ?? activeAccount;
+    if (updated != null &&
+        WeixinCreditClient.extractWeiXinId(account.calendarUrl) !=
+            WeixinCreditClient.extractWeiXinId(updated.calendarUrl)) {
+      await Future.wait([
+        clearFetchedAt('academic.scores|${account.studentId}'),
+        clearFetchedAt('academic.scorePlanning|${account.studentId}'),
+      ]);
+    }
     return updated;
   }
 
@@ -1489,6 +1528,8 @@ class AppRuntimeServices {
     return mobileMessages.clearCached(studentId, chatJid);
   }
 
+  static String _publishedTermKey(String id) =>
+      'ecjtu.academic.publishedTerms.$id';
   static String _historicalScoreRefreshKey(String id) =>
       'ecjtu.academic.refreshScoreHistory.$id';
   static String _historicalRegistrationRefreshKey(String id) =>
@@ -1498,6 +1539,8 @@ class AppRuntimeServices {
     final preferences = await SharedPreferences.getInstance();
     final revision = DateTime.now().microsecondsSinceEpoch;
     await preferences.setInt(_historicalScoreRefreshKey(studentId), revision);
+    await preferences.remove(_publishedTermKey(studentId));
+    await preferences.remove('${_publishedTermKey(studentId)}.catalog');
     await preferences.setInt(
       _historicalRegistrationRefreshKey(studentId),
       revision,
@@ -1511,6 +1554,7 @@ class AppRuntimeServices {
       'exams',
       'retakes',
       'scores',
+      'scoreDetails',
       'scorePlanning',
       'experiments',
       'curriculum',
@@ -1615,8 +1659,12 @@ class AppRuntimeServices {
       for (final page in WxPage.values) ...[
         'ecjtu.wx.full.v1.$target.${page.name}',
         'ecjtu.wx.full.v1.$target.${page.name}.empty',
+        'ecjtu.wx.full.v1.$target.${page.name}.source',
+        'ecjtu.wx.full.v1.$target.${page.name}.terms',
       ],
       for (final key in creditKeys) ...[key, '$key.fetchedAt'],
+      _publishedTermKey(target),
+      '${_publishedTermKey(target)}.catalog',
       'ecjtu.experiments.catalog.$target',
       'ecjtu.experiments.syncedAt.$target',
       for (final key in preferences.getKeys())
@@ -1824,7 +1872,8 @@ class AppRuntimeServices {
       }
       final pages = await _wxAcademic.fetch(
         account, WxPage.exams, currentTerm, terms,
-        history: sources.active.updatedAt == null,
+        // 当期空页可能没有目录。只跳过这个来源真正读过的往期，后续可补齐目录。
+        history: true,
         archived: sources.active.archivedBefore(currentTerm),
       );
       return ArrangementLoadResult(
@@ -1971,6 +2020,7 @@ class AppRuntimeServices {
           return ScoreLoadResult(
             scoreAvailable: true,
             currentTermAvailable: true,
+            evaluationRequired: false,
             snapshot: mergeScoreSnapshots(
               cached,
               ScoreSnapshot(records: records),
@@ -2010,80 +2060,115 @@ class AppRuntimeServices {
           activeAccount = stored;
       }
     }
-    if (result.sessionExpired || currentTerm == null || currentTerm.isEmpty) {
+    // 总表在评教受限时会整页替换为提示。空表、缺课或读取异常均不能据此推断受限。
+    if (evaluationRequired == true &&
+        !result.scoreAvailable &&
+        !result.sessionExpired &&
+        currentTerm != null &&
+        currentTerm.isNotEmpty &&
+        activeAccount?.studentId == account.studentId) {
+      return _publishedScoresDuringEvaluation(
+        account.studentId,
+        currentTerm,
+        {...availableTerms, ...cached.terms},
+      );
+    }
+    if (!result.complete || currentTerm == null || currentTerm.isEmpty) {
       return result;
     }
-    final known = {...availableTerms, ...result.snapshot.terms, currentTerm};
-    final historyKey = 'academic.publishedScoreHistory|${account.studentId}';
-    final persistentHistory = result.evaluationRequired == true &&
-        (await settingsStorage.read(account.studentId)).cachePersistentFor('scores');
-    final needsHistory = result.evaluationRequired == true &&
-        cachedFetchedAt(historyKey, persistent: persistentHistory) == null;
-    var knownFromSchool = false;
-    if (result.evaluationRequired == true) {
-      try {
-        known.addAll(await arrangement.loadRegistrationTerms(account.studentId));
-        knownFromSchool = true;
-      } on Exception {
-        // A selection list failure does not prevent querying the current term.
-      }
-    }
-    final validTerms = known
-        .where((term) => RegExp(r'^20\d{2}\.[12]$').hasMatch(term))
-        .toList()..sort((a, b) => b.compareTo(a));
-    final terms = {currentTerm, ...validTerms.where((t) => needsHistory || t.compareTo(currentTerm) > 0)}.toList();
-    final published = <(String, ScoreSnapshot?)>[];
-    for (var start = 0; start < terms.length; start += 3) {
-      if (activeAccount?.studentId != account.studentId) {
-        throw StateError('账户已切换');
-      }
-      published.addAll(await Future.wait(
-        terms.skip(start).take(3).map((term) async => (
-          term,
-          await scores.loadPublishedTermScores(
-            studentId: account.studentId,
-            term: term,
-            archiveBeforeTerm: currentTerm,
-          ),
-        )),
-      ));
-    }
-    if (needsHistory && knownFromSchool &&
-        published.every((item) => item.$1.compareTo(currentTerm) > 0 || item.$2 != null) &&
-        activeAccount?.studentId == account.studentId) {
-      await recordFetchedAt(historyKey, persistent: persistentHistory);
-    }
-    final main = result.snapshot.records;
-    final additions = published
-        .expand((item) => item.$2?.records ?? const <ScoreRecord>[])
-        .where((detail) => !main.any((record) =>
-        record.hasFinalScore &&
-        record.term == detail.term &&
-        (record.courseCode.isNotEmpty && detail.courseCode.isNotEmpty
-            ? record.courseCode == detail.courseCode
-            : ScoreCalculations.courseNamesMatch(record.courseName, detail.courseName))));
+    // 教务总表没有学期参数，保留本次响应未覆盖的历史学期。
+    final reported = result.snapshot.records.map((r) => r.term).toSet();
+    final history = cached.records.where(
+      (r) => r.term.compareTo(currentTerm) < 0 && !reported.contains(r.term),
+    );
     return ScoreLoadResult(
-      snapshot: mergeScoreSnapshots(
-        result.snapshot,
-        ScoreSnapshot(records: [
-          if (result.scoreAvailable && main.isEmpty)
-            ...cached.records.where((r) => r.term.compareTo(currentTerm) < 0),
-          ...additions,
-        ]),
-      ),
-      failures: [
-        ...result.failures,
-        for (final (term, snapshot) in published)
-          if (snapshot == null && term.compareTo(currentTerm) <= 0)
-            '$term 成绩详情暂未读取成功',
-      ],
-      scoreAvailable: result.scoreAvailable || published.any((item) => item.$2 != null),
-      detailAvailable: result.detailAvailable,
-      sessionExpired: result.sessionExpired,
-      currentTermAvailable: published.any(
-        (item) => item.$1 == currentTerm && item.$2 != null,
-      ),
+      snapshot: history.isEmpty
+          ? result.snapshot
+          : mergeScoreSnapshots(
+              result.snapshot,
+              ScoreSnapshot(records: history.toList()),
+            ),
+      scoreAvailable: true,
+      currentTermAvailable: true,
       evaluationRequired: result.evaluationRequired,
+    );
+  }
+
+  Future<ScoreLoadResult> _publishedScoresDuringEvaluation(
+    String studentId,
+    String currentTerm,
+    Set<String> known,
+  ) async {
+    final prefs = await SharedPreferences.getInstance();
+    final generation = academicSnapshots.cacheGeneration(studentId);
+    final revision = prefs.getInt(_historicalScoreRefreshKey(studentId));
+    final key = _publishedTermKey(studentId);
+    final coverage = prefs.getStringList(key)?.toSet() ?? <String>{};
+    // 历史覆盖与普通缓存时长无关。保留目录里的未来学期，空学期也需要再次查询。
+    final catalogKey = '$key.catalog';
+    final catalog = prefs.getStringList(catalogKey);
+    if (catalog == null || catalog.isEmpty || catalog.first != currentTerm) {
+      try {
+        final directory = await arrangement.loadRegistrationTerms(studentId);
+        if (activeAccount?.studentId == studentId &&
+            academicSnapshots.cacheGeneration(studentId) == generation &&
+            prefs.getInt(_historicalScoreRefreshKey(studentId)) == revision) {
+          await prefs.setStringList(catalogKey, [currentTerm, ...directory]);
+        }
+        known.addAll(directory);
+      } on Exception {
+        // 目录和成绩分开开放。先查已知学期，目录恢复后再补齐历史。
+      }
+    }
+    if (activeAccount?.studentId != studentId) throw StateError('账户已切换');
+    final published = await scores.loadDetails(
+      studentId: studentId,
+      cached: const ScoreSnapshot(),
+      currentTerm: currentTerm,
+      availableTerms: {...known, ...?catalog, ...coverage}.where(
+        (term) => term.compareTo(currentTerm) >= 0 || !coverage.contains(term),
+      ),
+    );
+    if (activeAccount?.studentId != studentId ||
+        academicSnapshots.cacheGeneration(studentId) != generation ||
+        prefs.getInt(_historicalScoreRefreshKey(studentId)) != revision) {
+      throw StateError('成绩查询已更新');
+    }
+    final details = published.snapshot.details;
+    final records = <ScoreRecord>[];
+    for (final entry in details.entries) {
+      for (final row in entry.value) {
+        final credit = double.tryParse(row.credit);
+        if (row.term != entry.key ||
+            credit == null ||
+            !credit.isFinite ||
+            credit <= 0 ||
+            ScoreCalculations.scoreToNumber(row.finalScore) == null) continue;
+        records.add(ScoreRecord(
+          term: row.term,
+          courseName: row.courseName,
+          courseCode: row.courseCode,
+          courseType: row.courseType,
+          examType: row.examType,
+          credit: credit,
+          examScore: row.finalScore,
+          finalScore: row.finalScore,
+          finalScoreType: '考试',
+        ));
+      }
+    }
+    if (details.isNotEmpty) {
+      coverage.addAll(details.keys);
+      await prefs.setStringList(key, coverage.toList());
+    }
+    // 这里只投影已发布的总评，不写详情快照和详情页成功时间。
+    return ScoreLoadResult(
+      snapshot: ScoreSnapshot(studentId: studentId, records: records),
+      evaluationRequired: true,
+      sessionExpired: published.sessionExpired,
+      failures: published.failures,
+      scoreAvailable: published.detailAvailable,
+      currentTermAvailable: details.containsKey(currentTerm),
     );
   }
 
@@ -2102,14 +2187,11 @@ class AppRuntimeServices {
     if (account == null || !_hasJwxtSession(account)) {
       throw StateError('请先登录教务系统');
     }
-    final settings = await settingsStorage.read(account.studentId);
-    final academic = await calendarAcademic.read(account.studentId);
+    final currentTerm = CalendarContextResolver.academicTermForDate(DateTime.now());
+    final preferences = await SharedPreferences.getInstance();
     if (activeAccount?.studentId != account.studentId) {
       throw StateError('账户已切换');
     }
-    final currentTerm = _refreshCurrentTerm(settings, academic);
-    if (currentTerm == null) throw StateError('暂时无法确定当前学期');
-    final preferences = await SharedPreferences.getInstance();
     final refreshKey = _historicalScoreRefreshKey(account.studentId);
     final refresh = preferences.getInt(refreshKey);
     final result = await scores.loadDetails(
@@ -3061,11 +3143,39 @@ class AppRuntimeServices {
     }
   }
 
+  Future<void> _captureNoticePortalGrant(String id) async {
+    if (!NoticesCalendarClient.isAttachmentRead ||
+        !WebViewRuntime.usesAccountProfiles) {
+      return _capturePortalGrant(id);
+    }
+    final revision = authentication.mobileAccountRevision;
+    final before = sessions.read(id, SessionPartition.cas);
+    // A timed-out WebView2 lookup can still finish after CAS has renewed.
+    final staged = MemorySessionStore()..write(id, SessionPartition.cas, before);
+    final bridge = WebSessionBridge(sessions: staged);
+    try {
+      await bridge.captureCampusCas(id).timeout(const Duration(seconds: 3));
+    } on Exception {
+      return;
+    } on StateError {
+      return;
+    }
+    if (revision != authentication.mobileAccountRevision ||
+        activeAccount?.studentId != id ||
+        !identical(before, sessions.read(id, SessionPartition.cas))) {
+      return;
+    }
+    final captured = staged.read(id, SessionPartition.cas);
+    if (!identical(captured, before)) {
+      sessions.write(id, SessionPartition.cas, captured);
+    }
+  }
+
   Future<void> _prepareNoticePortal(String id) async {
     final revision = authentication.mobileAccountRevision;
     authentication.checkMobileAccount(id, revision);
     if (!webSessionBridge.hasStoredCampusGrant(id)) {
-      await _capturePortalGrant(id);
+      await _captureNoticePortalGrant(id);
       authentication.checkMobileAccount(id, revision);
     }
     await authentication.ensureCasPortalSession(id);
@@ -4144,6 +4254,26 @@ class AppRuntimeServices {
       id: id,
       notice: notice,
     );
+  }
+
+  Future<Uint8List> _readNoticeAttachment(
+    String id, AuthMode mode, Future<Uint8List> Function() read,
+  ) async {
+    final revision = authentication.mobileAccountRevision;
+    void checkOwner() {
+      if (revision != authentication.mobileAccountRevision ||
+          activeAccount?.studentId != id || activeAccount?.authMode != mode) {
+        throw const AuthenticationException('账户已变更', code: 'ACCOUNT_CHANGED');
+      }
+      if (recovery.offline) {
+        throw const SessionRecoveryUnavailable('当前处于离线模式');
+      }
+    }
+
+    checkOwner();
+    final bytes = await _applicationRead(read);
+    checkOwner();
+    return bytes;
   }
 
   Future<Uint8List> loadNoticeAsset(Uri url, {NoticeSource? source}) async {

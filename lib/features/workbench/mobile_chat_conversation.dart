@@ -4,6 +4,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
 import 'mobile_chat_surface.dart';
 import 'mobile_chat_content.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import '../../widgets/ecjtu_chat.dart';
 import '../../theme/ecjtu_glass.dart';
 import '../../widgets/mobile_chrome_button.dart';
@@ -178,6 +179,7 @@ class _MobileChatConversationState extends State<MobileChatConversation> {
                   fit: StackFit.expand,
                   children: [
                     _timelineEdge(context, mobile, EcjtuChatTimeline(
+                        scrollCacheExtent: const ScrollCacheExtent.pixels(0),
                         plain: mobile,
                         padding: mobile
                             ? const EdgeInsets.fromLTRB(16, 26, 16, 8)

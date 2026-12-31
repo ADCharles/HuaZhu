@@ -55,7 +55,7 @@ class WxTerm {
     ArrangementRules? rules,
   }) {
     final active = rules ?? BusinessUpdates.arrangements;
-    if (page == WxPage.scores && JwxtScoreParser.isLoginPage(source)) {
+    if (JwxtScoreParser.isLoginPage(source)) {
       throw const FormatException();
     }
     final doc = html.parse(source);
@@ -67,6 +67,8 @@ class WxTerm {
             JwxtScoreParser.noScores(rows.single.text, term: term);
     if (emptyRows) {
       final message = (doc.body?.text ?? '').replaceAll(RegExp(r'\s+'), '');
+      if (RegExp(r'(?:查询|请求|网络|服务器|系统)(?:失败|异常|出错|错误|超时)|请稍后重试')
+          .hasMatch(message)) throw const FormatException();
       final empty = switch (page) {
         WxPage.scores => _emptyScores(doc, term),
         WxPage.exams => RegExp(r'该学期(?:你|您)?暂无考试(?:安排)?').hasMatch(message),

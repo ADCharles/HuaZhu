@@ -299,11 +299,13 @@ class AppSettings {
 
   int cacheMinutesFor(String feature) => feature == 'notices'
       ? noticeCacheMinutes
-      : academicFeatureCacheMinutes[_cacheGroup(feature)] ?? academicCacheMinutes;
+      : academicFeatureCacheMinutes[feature] ??
+          academicFeatureCacheMinutes[_cacheGroup(feature)] ?? academicCacheMinutes;
 
   bool cachePersistentFor(String feature) => feature == 'notices'
       ? noticeCachePersistent
-      : academicFeatureCachePersistent[_cacheGroup(feature)] ?? academicCachePersistent;
+      : academicFeatureCachePersistent[feature] ??
+          academicFeatureCachePersistent[_cacheGroup(feature)] ?? academicCachePersistent;
   final bool calendarCachePersistent;
   final bool smartWorkCachePersistent;
   final bool mobileAppsCachePersistent;

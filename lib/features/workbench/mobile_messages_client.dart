@@ -10,6 +10,7 @@ import '../../data/service_contract.dart';
 import '../../data/session_store.dart';
 import '../../data/run_query_cache.dart';
 import 'mobile_messages_models.dart';
+import 'notices_content_cache.dart' show ChatImageCache;
 
 typedef MobilePortalSessionEnsurer =
     Future<AccountIdentity> Function(String studentId, {bool force});

@@ -3,6 +3,7 @@ import '../../app/remote_features.dart';
 import '../../widgets/feature_unavailable.dart';
 import '../../widgets/ecjtu_swipe_back.dart';
 import 'chat_image_download.dart';
+import 'notices_content_cache.dart' show ChatImageCache;
 import '../../widgets/ecjtu_mobile_insets.dart';
 import '../../widgets/ecjtu_desktop_navigation_scope.dart';
 import '../../widgets/ecjtu_mobile_shell.dart';
@@ -59,10 +60,16 @@ String mobileChatJid(String value) {
 
 Future<T> runMobileChatMediaRequest<T>(
   String mediaId,
-  FutureOr<T> Function(String source) dispatch,
-) => AiNativeNetwork.dispatchChat(
-  () => dispatch('window.ecjtuChat.media(${jsonEncode(mediaId)})'),
-);
+  FutureOr<T> Function(String source) dispatch, {
+  int? timestamp,
+  String? peer,
+}) {
+  final args = [mediaId, if (timestamp != null) ...[timestamp, peer]];
+  final encoded = args.map(jsonEncode).join(',');
+  return AiNativeNetwork.dispatchChat(
+    () => dispatch('window.ecjtuChat.media($encoded)'),
+  );
+}
 
 // The reversed timeline mounts newest rows first. Keep the displayed bytes
 // alive until the row leaves the viewport, even if the shared cache evicts it.
@@ -71,12 +78,14 @@ class _ChatPicture extends StatefulWidget {
     required super.key,
     required this.bytes,
     required this.error,
+    required this.online,
     required this.request,
     required this.render,
   });
 
   final Uint8List? bytes;
   final String? error;
+  final bool online;
   final Future<void> Function()? request;
   final Widget Function(Uint8List) render;
 
@@ -96,7 +105,10 @@ class _ChatPictureState extends State<_ChatPicture> {
   @override
   void didUpdateWidget(_ChatPicture oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.bytes != null || oldWidget.request == null) _update();
+    if (widget.bytes != null || oldWidget.request == null ||
+        (widget.online && !oldWidget.online)) {
+      _update();
+    }
   }
 
   void _update() {
@@ -229,6 +241,7 @@ class _MobileChatPageState extends State<MobileChatPage>
   }
 
   final Map<String, Uint8List> _media = {};
+  final _imageReads = <(int, String, String), Future<void>>{};
   http.Client? _imageClient;
   final Map<String, String> _mediaErrors = {};
   String? _pendingDraft;
@@ -857,6 +870,8 @@ class _MobileChatPageState extends State<MobileChatPage>
     }
     if (type == 'recalled') {
       final id = data['serverId']?.toString() ?? '';
+      final jid = _ownJid;
+      if (jid != null) unawaited(ChatImageCache.instance.remove(jid, id));
       setState(() {
         _media.remove(id);
         _mediaErrors.remove(id);
@@ -891,7 +906,9 @@ class _MobileChatPageState extends State<MobileChatPage>
           if (_mediaErrors.length >= 200) {
             _mediaErrors.remove(_mediaErrors.keys.first);
           }
-          _mediaErrors[id] = '图片读取失败，点击重试';
+          _mediaErrors[id] = data['reason'] == 'missing'
+              ? '原图暂不可用，点击重试'
+              : '图片读取失败，点击重试';
         }
       });
       return;
@@ -899,6 +916,10 @@ class _MobileChatPageState extends State<MobileChatPage>
     if (type == 'sent' || type == 'sendFailed' || type == 'receipt') {
       final requestId = data['requestId']?.toString() ?? '';
       final serverId = data['serverId']?.toString() ?? '';
+      if (type == 'sent' && requestId.isNotEmpty && serverId.isNotEmpty) {
+        final image = _media.remove(requestId);
+        if (image != null) _cacheMedia(serverId, image);
+      }
       final nextState = type == 'receipt'
           ? (data['read'] == true ? '已读' : '已送达')
           : type == 'sent'
@@ -978,7 +999,10 @@ class _MobileChatPageState extends State<MobileChatPage>
         (line.id == id || line.serverId == id)),
   );
 
-  void _cacheMedia(String id, Uint8List bytes) {
+  void _cacheMedia(String id, Uint8List bytes, {bool persist = true}) {
+    if (bytes.isEmpty) throw const FormatException('Empty image');
+    final jid = _ownJid;
+    if (persist && jid != null) ChatImageCache.instance.save(jid, id, bytes);
     _mediaErrors.remove(id);
     _media[id] = bytes;
     while (_media.length > 60 ||
@@ -1055,6 +1079,11 @@ class _MobileChatPageState extends State<MobileChatPage>
           },
       },
       'previews': _lastPreview,
+      'historyFetchedAt': {
+        for (final entry in _historyFetchedAt.entries)
+          if (_messages.containsKey(entry.key))
+            entry.key: entry.value.millisecondsSinceEpoch,
+      },
       'messages': {
         for (final entry in _messages.entries)
           entry.key: entry.value.reversed
@@ -1115,6 +1144,19 @@ class _MobileChatPageState extends State<MobileChatPage>
           );
         }
         _lastPreview.addAll((data['previews'] as Map).cast<String, String>());
+        final stamps = data['historyFetchedAt'];
+        if (stamps is Map) {
+          final now = DateTime.now();
+          for (final entry in stamps.entries) {
+            if (entry.key is! String || entry.value is! int) continue;
+            final value = entry.value as int;
+            final age = now.millisecondsSinceEpoch - value;
+            if (age >= 0 && age < const Duration(minutes: 1).inMilliseconds) {
+              _historyFetchedAt[entry.key as String] =
+                  DateTime.fromMillisecondsSinceEpoch(value);
+            }
+          }
+        }
         for (final entry in (data['messages'] as Map).entries) {
           _messages[entry.key as String] = mergeMobileChatLines(
             (entry.value as List).map(
@@ -1309,7 +1351,7 @@ class _MobileChatPageState extends State<MobileChatPage>
       return;
     }
     final requestId = DateTime.now().microsecondsSinceEpoch.toString();
-    if (imageBytes != null) _cacheMedia(requestId, imageBytes);
+    if (imageBytes != null) _cacheMedia(requestId, imageBytes, persist: false);
     setState(() {
       _lastPreview[peer] = imageBytes == null ? text : '[图片]';
       _sending = true;
@@ -1427,9 +1469,8 @@ class _MobileChatPageState extends State<MobileChatPage>
       key: ValueKey((_cacheRevision, mediaId)),
       bytes: bytes,
       error: _mediaErrors[mediaId],
-      request: _connected && _visible && !_historyRequests.containsKey(_peer)
-          ? () => _requestImage(mediaId)
-          : null,
+      online: _connected && !_historyRequests.containsKey(_peer),
+      request: _visible ? () => _requestImage(mediaId, line.timestamp) : null,
       render: (bytes) => ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 240, maxHeight: 240),
         child: InkWell(
@@ -1467,17 +1508,40 @@ class _MobileChatPageState extends State<MobileChatPage>
     );
   }
 
-  Future<void> _requestImage(String id) async {
-    final controller = _controller;
-    if (controller == null || !_visible || _media.containsKey(id) ||
-        !_lines.any((line) => line.type == 'img' &&
-            (line.serverId == id || line.id == id))) return;
+  Future<void> _requestImage(String id, int timestamp) {
+    final jid = _ownJid;
+    final peer = _peer;
+    if (jid == null || peer == null || id.isEmpty) return Future.value();
+    final key = (_cacheRevision, peer, id);
+    return _imageReads.putIfAbsent(key, () {
+      return _readImage(jid, peer, id, timestamp).whenComplete(() {
+        _imageReads.remove(key);
+      });
+    });
+  }
+
+  Future<void> _readImage(String jid, String peer, String id, int timestamp) async {
     final revision = _cacheRevision;
+    bool current() => mounted && _visible && jid == _ownJid && peer == _peer &&
+        revision == _cacheRevision && !_media.containsKey(id) &&
+        _lines.any((line) => line.type == 'img' &&
+            (line.serverId == id || line.id == id));
+    if (!current()) return;
     if (_mediaErrors.containsKey(id)) setState(() => _mediaErrors.remove(id));
+    final saved = await ChatImageCache.instance.read(jid, id);
+    if (!current()) return;
+    if (saved != null) {
+      setState(() => _cacheMedia(id, saved, persist: false));
+      return;
+    }
+    final controller = _controller;
+    if (controller == null || !_connected || _historyRequests.containsKey(peer)) return;
     try {
       await runMobileChatMediaRequest(
         id,
         (source) => controller.evaluateJavascript(source: source),
+        timestamp: timestamp,
+        peer: peer,
       );
     } catch (_) {
       if (mounted && controller == _controller && revision == _cacheRevision &&

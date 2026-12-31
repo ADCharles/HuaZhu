@@ -61,12 +61,15 @@ class SchoolResponse {
     required this.uri,
     required Map<String, String> headers,
     required this.bytes,
-  }) : headers = Map<String, String>.unmodifiable(<String, String>{
+    DateTime? fetchedAt,
+  }) : fetchedAt = fetchedAt ?? DateTime.now(),
+       headers = Map<String, String>.unmodifiable(<String, String>{
          for (final entry in headers.entries)
            entry.key.toLowerCase(): entry.value,
        });
 
   final int statusCode;
+  final DateTime fetchedAt;
   final Uri uri;
 
   /// 响应头统一按小写键保存：真实服务器对 `Set-Cookie`、`Location` 等
@@ -263,7 +266,17 @@ class SchoolHttpClient {
     ]);
   }
 
-  void discardAcademicQuery(SchoolRequest request) {
+  // 传输层只能检查响应外形。业务解析失败时，按原请求只丢弃这一条。
+  void discardAcademicQuery(SchoolRequest request, {String? archiveBeforeTerm}) {
+    if (_isArchivedTerm(request, archiveBeforeTerm)) {
+      final diskKey = _academicArchiveKey(request);
+      _academicMemory.archives.remove((request.studentId, diskKey));
+      unawaited(_queueAcademicCacheMutation(() async {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.remove(diskKey);
+      }));
+      return;
+    }
     final key = _academicQueryKey(request);
     if (_academicMemory.queries.remove(key) == null) return;
     final diskKey = _persistedAcademicKey(key);
@@ -274,10 +287,7 @@ class SchoolHttpClient {
     }));
   }
 
-  Future<SchoolResponse> sendAcademicQuery(
-    SchoolRequest request, {
-    String? archiveBeforeTerm,
-  }) {
+  bool _isArchivedTerm(SchoolRequest request, String? archiveBeforeTerm) {
     final term = archiveBeforeTerm == null
         ? null
         : request.uri.queryParameters['term'] ??
@@ -285,11 +295,18 @@ class SchoolHttpClient {
                   ? null
                   : Uri.splitQueryString(request.body!)['term']);
     final validTerm = RegExp(r'^20\d{2}\.[12]$');
-    if (term != null &&
+    return term != null &&
         archiveBeforeTerm != null &&
         validTerm.hasMatch(term) &&
         validTerm.hasMatch(archiveBeforeTerm) &&
-        term.compareTo(archiveBeforeTerm) < 0) {
+        term.compareTo(archiveBeforeTerm) < 0;
+  }
+
+  Future<SchoolResponse> sendAcademicQuery(
+    SchoolRequest request, {
+    String? archiveBeforeTerm,
+  }) {
+    if (_isArchivedTerm(request, archiveBeforeTerm)) {
       return _archivedAcademicQuery(request);
     }
     final key = _academicQueryKey(request);
@@ -307,7 +324,7 @@ class SchoolHttpClient {
     return query.pending;
   }
 
-  Future<SchoolResponse> _archivedAcademicQuery(SchoolRequest request) {
+  String _academicArchiveKey(SchoolRequest request) {
     final stableUri = _stableAcademicUri(request);
     final identity = jsonEncode([
       request.studentId,
@@ -318,7 +335,11 @@ class SchoolHttpClient {
       if (request.timeout != const Duration(seconds: 30))
         request.timeout.inMilliseconds,
     ]);
-    final diskKey = '$_archivePrefix${sha256.convert(utf8.encode(identity))}';
+    return '$_archivePrefix${sha256.convert(utf8.encode(identity))}';
+  }
+
+  Future<SchoolResponse> _archivedAcademicQuery(SchoolRequest request) {
+    final diskKey = _academicArchiveKey(request);
     final key = (request.studentId, diskKey);
     late final Future<SchoolResponse> pending;
     final archives = _academicMemory.archives;
@@ -424,6 +445,9 @@ class SchoolHttpClient {
   }
 
   SchoolResponse _cachedAcademicResponse(Map row) => SchoolResponse(
+    fetchedAt: row['fetchedAt'] is int
+        ? DateTime.fromMillisecondsSinceEpoch(row['fetchedAt'] as int)
+        : null,
     statusCode: row['status'] as int,
     uri: Uri.parse(row['uri'] as String),
     headers: Map<String, String>.from(row['headers'] as Map),
@@ -504,7 +528,7 @@ class SchoolHttpClient {
       if (current() &&
           response.isHttpSuccess &&
           !_academicLoginResponse(response)) {
-        final fetched = DateTime.now();
+        final fetched = response.fetchedAt;
         if (persist && persistent()) {
           await _persistAcademicResponse(
             diskKey,

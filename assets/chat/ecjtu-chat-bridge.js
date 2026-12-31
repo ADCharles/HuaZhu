@@ -48,6 +48,7 @@
   const attachments = new Map();
   const mediaLoading = new Set();
   const mediaQueue = new Map();
+  const imageLookups = new Map();
   let profile = {};
   let activePeer = '';
   function exactId(value) { return typeof value === 'number' && !Number.isSafeInteger(value) ? '' : String(value || ''); }
@@ -58,19 +59,81 @@
         ({audio:'[语音]',video:'[视频]',file:'[文件]',loc:'[位置]',custom:'[消息]'}[type] || '[消息]'),
       time: Number(message.time || 0), isRead: message.isRead === true, isDelivered: message.isDelivered === true};
   }
+  // A restored chat can contain older messages than the current roaming page.
+  // Query only image metadata around the original message and match by exact ID.
+  async function restoreImage(peer, id, time) {
+    const generation = connectionGeneration;
+    const day = 86400000;
+    const start = Math.floor(time / day) * day;
+    const key = JSON.stringify([generation, peer, start]);
+    let cursor;
+    const seen = new Set();
+    while (!closed && visible && peer === activePeer &&
+           generation === connectionGeneration && !recalledIds.has(id)) {
+      const pageKey = key + ':' + String(cursor);
+      let task = imageLookups.get(pageKey);
+      if (!task) {
+        task = (async function () {
+          let timer;
+          try {
+            const result = await Promise.race([
+              conn.getHistoryMessages({targetId: peer, chatType: 'singleChat',
+                pageSize: 30, cursor: cursor,
+                searchOptions: {msgTypes: ['img'], startTime: Math.max(0, start - 60000), endTime: start + day + 60000}}),
+              new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), 15000); })
+            ]);
+            if (closed || generation !== connectionGeneration || peer !== activePeer || !visible) return;
+            const items = result?.messages || [];
+            items.forEach(retainImage);
+            return !result?.isLast && items.length ? result?.cursor : null;
+          } finally { clearTimeout(timer); }
+        })();
+        imageLookups.set(pageKey, task);
+        const remove = () => { if (imageLookups.get(pageKey) === task) imageLookups.delete(pageKey); };
+        task.then(remove, remove);
+      }
+      cursor = await task;
+      if (!visible || closed || peer !== activePeer || generation !== connectionGeneration || recalledIds.has(id)) return;
+      const match = attachments.get(id);
+      if (match) return match;
+      if (!cursor || cursor === '-1' || seen.has(cursor)) return;
+      seen.add(cursor);
+    }
+  }
   function media(message) {
     const id = exactId(message.id);
     if (closed || !id || mediaLoading.has(id)) return;
     if (mediaLoading.size >= 3) { bounded(mediaQueue, id, message, 100); return; }
+    if (message.lookupPeer) {
+      const peer = message.lookupPeer;
+      const generation = connectionGeneration;
+      mediaLoading.add(id);
+      const complete = (found, reason) => {
+        mediaLoading.delete(id);
+        if (!closed && visible && peer === activePeer &&
+            generation === connectionGeneration && !recalledIds.has(id)) {
+          if (found) media(found);
+          else emit({type: 'mediaError', id: id, reason: reason});
+        }
+        pumpMedia();
+      };
+      restoreImage(peer, id, message.time).then(
+        found => complete(found, 'missing'), () => complete(null, 'network'));
+      return;
+    }
     let url;
+    let secret;
     try {
       url = new URL(message.originalImageUrl || message.url);
-      if (!(url.hostname === 'easemob.com' || url.hostname.endsWith('.easemob.com')) ||
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.port ||
+          !(url.hostname === 'easemob.com' || url.hostname.endsWith('.easemob.com')) ||
           !/^\/local\/sample\/chatfiles\/[^/]+$/.test(url.pathname)) {
         throw new Error('图片地址无效');
       }
       url.protocol = 'https:';
+      secret = message.secret || url.searchParams.get('share-secret') || '';
       url.search = '';
+      url.hash = '';
     } catch (_) { emit({type: 'mediaError', id: id}); pumpMedia(); return; }
     mediaLoading.add(id);
     let settled = false;
@@ -90,7 +153,7 @@
       if (settled || closed) return;
       try {
         websdk.utils.download.call(conn, {
-          url: url.href, secret: message.secret || '',
+          url: url.href, secret: secret,
           onFileDownloadComplete: function (blob) {
             if (settled || closed) return;
             if (!(blob instanceof Blob) || !blob.size || blob.size > 20 * 1024 * 1024) { failed(); return; }
@@ -110,7 +173,7 @@
     const token = conn.context?.accessToken;
     if (nativeMedia && token) {
       window.flutter_inappwebview.callHandler('ecjtuChatDownload', {
-        id: id, url: url.href, secret: message.secret || '', token: token
+        id: id, url: url.href, secret: secret, token: token
       }).then(function (result) {
         if (result?.ok) finish();
         else if (result?.retryWithSdk) sdkDownload();
@@ -313,10 +376,12 @@
     leave: function () { activePeer = ''; mediaQueue.clear(); },
     visibility: function (value) { visible = value === true; if (!visible) mediaQueue.clear(); },
     read: function (peer, id) { read({from: peer, id: String(id)}); },
-    media: function (id) {
+    media: function (id, time, peer) {
       if (closed || !visible || !activePeer || recalledIds.has(id)) return;
+      if (peer && peer !== activePeer) return;
       const message = attachments.get(id);
       if (message) media(message);
+      else if (Number.isSafeInteger(time) && time > 0) media({id: id, time: time, lookupPeer: activePeer});
       else emit({type: 'mediaError', id: id});
     },
     send: async function (peer, text, requestId) {
@@ -346,7 +411,7 @@
     close: function () {
       closed = true; visible = false; activePeer = ''; ++connectionGeneration; historyRequests.clear();
       mediaTimers.forEach(clearTimeout); mediaTimers.clear();
-      outgoing.clear(); attachments.clear(); mediaLoading.clear(); mediaQueue.clear(); pendingReceipts.clear();
+      outgoing.clear(); attachments.clear(); mediaLoading.clear(); mediaQueue.clear(); imageLookups.clear(); pendingReceipts.clear();
       readIds.clear(); readingIds.clear(); receivedIds.clear(); recalledIds.clear();
       profile = {}; conn.close();
     }

@@ -131,7 +131,7 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
   int? _failedPage;
   NoticeDetail? _noticeDetail;
   bool _printingNotice = false;
-  final _downloads = <Uri>{};
+  var _downloads = <Uri>{};
   bool _noticeDetailLoading = false;
   String? _noticeDetailError;
   SchoolCalendarCatalog? _calendarCatalog;
@@ -253,6 +253,8 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
   }
 
   void _resetContent() {
+    // A late completion must only release the URL in its original account.
+    _downloads = <Uri>{};
     ++_requestGeneration;
     ++_detailRequestGeneration;
     ++_calendarRequestGeneration;
@@ -1677,11 +1679,23 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
 
   Future<void> _previewAttachment(NoticeAttachment file, NoticeSource source) {
     final load = _assetLoader(source);
+    final owner = _downloads;
+    bool current() => mounted && identical(owner, _downloads);
+    Future<void> download(NoticeAssetLoader read) async {
+      if (current()) await _downloadNoticeAsset(file, read);
+    }
+
     return showNoticeAttachmentPreview(
-      context, file, load: load,
+      context, file,
+      load: (url) async {
+        if (!current()) throw StateError('账户已变更');
+        final bytes = await NoticesCalendarClient.readAttachment(() => load(url));
+        if (!current()) throw StateError('账户已变更');
+        return bytes;
+      },
       source: _localOnly ? null : widget.previewSource?.call(file),
-      download: (bytes) => _downloadNoticeAsset(file, (_) async => bytes),
-      downloadOriginal: () => _downloadNoticeAsset(file, load),
+      download: (bytes) => download((_) async => bytes),
+      downloadOriginal: () => download(load),
     );
   }
 
@@ -1689,20 +1703,28 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
     NoticeAttachment attachment,
     NoticeAssetLoader loadAsset,
   ) async {
-    if (!RemoteFeatures.attachments || !_downloads.add(attachment.url)) return;
+    final owner = _downloads;
+    if (!mounted || !RemoteFeatures.attachments || !owner.add(attachment.url)) {
+      return;
+    }
+    bool current() => mounted && identical(owner, _downloads);
     setState(() {});
     try {
-      final bytes = await loadAsset(attachment.url);
-      if (mounted && RemoteFeatures.attachments) {
-        await _saveBytes(bytes, attachment.name, '附件已下载');
+      final bytes = await NoticesCalendarClient.readAttachment(
+        () => loadAsset(attachment.url),
+      );
+      if (current() && RemoteFeatures.attachments) {
+        await _saveBytes(bytes, attachment.name, '附件已下载', current: current);
       }
     } catch (error) {
-      _showMessage(error is NoticesCalendarRequestException
-          ? error.message
-          : '文件下载失败，请重试');
+      if (current()) {
+        _showMessage(error is NoticesCalendarRequestException
+            ? error.message
+            : '文件下载失败，请重试');
+      }
     } finally {
-      _downloads.remove(attachment.url);
-      if (mounted) setState(() {});
+      owner.remove(attachment.url);
+      if (current()) setState(() {});
     }
   }
 
@@ -1718,15 +1740,22 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
     return '${String.fromCharCodes(stem.runes.take(78))}$ext';
   }
 
-  Future<void> _saveBytes(Uint8List bytes, String fileName, String success) async {
+  Future<void> _saveBytes(
+    Uint8List bytes,
+    String fileName,
+    String success, {
+    bool Function()? current,
+  }) async {
     try {
       final saved = await saveNativeDocument(
         bytes,
         _noticeFileName(fileName),
       );
-      if (saved != null && saved.isNotEmpty) _showMessage(success);
+      if (saved != null && saved.isNotEmpty && current?.call() != false) {
+        _showMessage(success);
+      }
     } catch (error) {
-      _showMessage(_errorText(error, '保存失败'));
+      if (current?.call() != false) _showMessage(_errorText(error, '保存失败'));
     }
   }
 

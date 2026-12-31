@@ -37,6 +37,40 @@ EcjtuSelectBox<String> _filter(WidgetTester tester) => tester.widget(
 );
 
 void main() {
+  testWidgets('保留的成绩详情只在重新进入时按当前缓存状态读取', (tester) async {
+    var checks = 0;
+    var fresh = true;
+    final pending = Completer<void>();
+    Widget page(bool active) => MaterialApp(
+      home: Scaffold(
+        body: ScoreDetailsPage(
+          active: active,
+          snapshot: const ScoreSnapshot(),
+          onBack: () {},
+          onRequestDetails: () {
+            checks++;
+            return fresh ? null : pending.future;
+          },
+        ),
+      ),
+    );
+    final status = find.text('正在获取成绩详情…');
+    await tester.pumpWidget(page(false));
+    expect(checks, 0);
+    await tester.pumpWidget(page(true));
+    expect(checks, 1);
+    expect(status, findsNothing);
+    await tester.pumpWidget(page(false));
+    fresh = false;
+    await tester.pumpWidget(page(true));
+    await tester.pumpWidget(page(true));
+    expect(checks, 2);
+    expect(status, findsOneWidget);
+    pending.complete();
+    await tester.pumpAndSettle();
+    expect(status, findsNothing);
+  });
+
   final android = TargetPlatformVariant.only(TargetPlatform.android);
   testWidgets(
     'fast grade flings paint every visible term and reuse the planner on return',
@@ -471,9 +505,11 @@ void main() {
         ),
       );
       final title = tester.widget<Text>(find.text('电路原理'));
+      final firstPosition = tester.getTopLeft(find.text('电路原理'));
       expect(find.text('正在获取成绩详情…'), findsOneWidget);
       request.complete();
       await tester.pumpAndSettle();
+      expect(tester.getTopLeft(find.text('电路原理')), firstPosition);
       expect(tester.widget<Text>(find.text('电路原理')), same(title));
       expect(
         tester.getTopLeft(find.text('电路原理')).dy,

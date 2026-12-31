@@ -95,7 +95,7 @@ class ArrangementPage extends StatefulWidget {
     this.evaluationRevision = 0,
     this.onRequestScores,
     this.onRequestScoreDetails,
-    this.scoreDetailsFresh = false,
+    this.scoresActive = true,
     this.studentId = '',
     this.selectedScoreTerm = 'all',
     this.onSelectedScoreTermChanged,
@@ -187,8 +187,8 @@ class ArrangementPage extends StatefulWidget {
   final String evaluationStudentId;
   final int evaluationRevision;
   final VoidCallback? onRequestScores;
-  final Future<void> Function()? onRequestScoreDetails;
-  final bool scoreDetailsFresh;
+  final Future<void>? Function()? onRequestScoreDetails;
+  final bool scoresActive;
   final String studentId;
   final String selectedScoreTerm;
   final ValueChanged<String>? onSelectedScoreTermChanged;
@@ -414,7 +414,7 @@ class _ArrangementPageState extends State<ArrangementPage> {
       onOpenEvaluation: widget.onOpenScoreEvaluation,
       onRequestSync: widget.onRequestScores,
       onRequestDetails: widget.onRequestScoreDetails,
-      detailsFresh: widget.scoreDetailsFresh,
+      active: widget.scoresActive && widget.page == AcademicPage.scores,
       registrations: widget.snapshot.registrations,
       studentId: widget.studentId,
       selectedTerm: widget.selectedScoreTerm,

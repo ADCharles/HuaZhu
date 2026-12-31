@@ -1860,7 +1860,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         evaluationRevision: _evaluationRevision,
         onRequestScores: _requestScoresFromPage,
         onRequestScoreDetails: _requestScoreDetails,
-        scoreDetailsFresh: _scoreDetailsFresh,
+        scoresActive: _selected == AppTab.academic &&
+            (_desktopShell || _mobileDetailTabs.contains(AppTab.academic)),
         studentId: _displayAccount?.studentId ?? '',
         selectedScoreTerm: _settings.selectedScoreTerm,
         onSelectedScoreTermChanged: (value) => widget.onSettingsChanged(
