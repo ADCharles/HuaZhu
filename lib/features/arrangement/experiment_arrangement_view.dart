@@ -1,8 +1,9 @@
-import 'exam_arrangement_view.dart';
 import 'package:flutter/material.dart';
 
 import '../../theme/ecjtu_theme.dart';
 import '../workbench/smart_work_widgets.dart';
+import 'arrangement_controls.dart';
+import 'exam_arrangement_view.dart';
 import 'jwxt_experiment_client.dart';
 
 class ExperimentArrangementView extends StatelessWidget {
@@ -11,6 +12,7 @@ class ExperimentArrangementView extends StatelessWidget {
     required this.records,
     required this.currentWeek,
     required this.loading,
+    this.hasCachedResult = false,
     this.showLoadingIndicator = true,
     this.asSliver = false,
     required this.error,
@@ -20,6 +22,7 @@ class ExperimentArrangementView extends StatelessWidget {
   final List<ExperimentRecord> records;
   final int? currentWeek;
   final bool loading;
+  final bool hasCachedResult;
   final bool showLoadingIndicator;
   final bool asSliver;
   final String? error;
@@ -96,26 +99,24 @@ class ExperimentArrangementView extends StatelessWidget {
   }
 
   Widget _empty() {
-    if (loading) {
+    const empty = ArrangementEmptyState(title: '实验安排', synced: true);
+    if (loading && !hasCachedResult) {
       if (!showLoadingIndicator) return const SizedBox.shrink();
       return const SmartWorkLoading(message: '正在读取实验安排');
     }
-    if (error != null) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 48),
-        child: Column(
-          children: [
-            const Text(
-              '实验安排暂时无法读取',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 16),
-            SmartWorkHeaderAction(label: '重新读取', onPressed: onRetry),
-          ],
+    if (error == null || loading) return empty;
+    return Column(
+      children: [
+        if (hasCachedResult) empty else const SizedBox(height: 48),
+        const Text(
+          '实验安排暂时无法读取',
+          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
         ),
-      );
-    }
-    return const ArrangementEmptyState(title: '实验安排', synced: true);
+        const SizedBox(height: 16),
+        ArrangementActionButton(label: '重新读取', onPressed: onRetry),
+        const SizedBox(height: 48),
+      ],
+    );
   }
 }
 

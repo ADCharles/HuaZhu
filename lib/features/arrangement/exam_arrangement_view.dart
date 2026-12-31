@@ -37,7 +37,7 @@ class ExamArrangementView extends StatelessWidget {
       filtered.add(record);
       sortKeys[record] = '${record.date} ${record.startTime}';
     }
-    if (loading || filtered.isEmpty) {
+    if (filtered.isEmpty) {
       final empty = _empty();
       return asSliver ? SliverToBoxAdapter(child: empty) : empty;
     }
@@ -63,7 +63,7 @@ class ExamArrangementView extends StatelessWidget {
   }
 
   Widget _empty() {
-    if (loading) {
+    if (loading && !synced) {
       if (!showLoadingIndicator) return const SizedBox.shrink();
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 20),

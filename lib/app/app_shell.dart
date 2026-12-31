@@ -1760,6 +1760,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         onBrowser: _desktopShell && Platform.isWindows ? _openBrowserFromWorkbench : null,
       );
     } else if (tab == AppTab.academic) {
+      final feature = _visibleArrangementFeature;
+      final previewExams = _desktopShell && !_demoMode &&
+          _academicPage == AcademicPage.arrangement &&
+          (feature == 'exams' || feature == 'retakes');
       return ArrangementPage(
         adaptiveMobileNavigation: !_desktopShell,
         academicDirectory: _desktopShell
@@ -1782,13 +1786,18 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         onSectionChanged: _onArrangementSectionChanged,
         calendarDate: _calendarDate,
         calendarContext: _displayCalendarContext,
-        snapshot: _displayArrangementSnapshot,
-        arrangementLoading: _visibleArrangementFeature == 'schedule'
+        snapshot: previewExams
+            ? _academicFallback.examPreview(
+                _displayArrangementSnapshot,
+                fetched: _academicFeaturesLoaded,
+              )
+            : _displayArrangementSnapshot,
+        arrangementLoading: feature == 'schedule'
             ? _arrangementLoading
-            : _examRequestsPending.contains(_visibleArrangementFeature),
-        arrangementError: _visibleArrangementFeature == 'schedule'
+            : _examRequestsPending.contains(feature),
+        arrangementError: feature == 'schedule'
             ? _arrangementError
-            : _examRequestErrors[_visibleArrangementFeature],
+            : _examRequestErrors[feature],
         wechatExams: _examSources.wechat,
         wechatCredits: _preferWechat(AcademicSourceFeature.credits),
         wechatClassrooms: _preferWechat(AcademicSourceFeature.classrooms),
@@ -1796,9 +1805,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         onClassroomSourceChanged: (wx) => _rememberSource(AcademicSourceFeature.classrooms, wx),
         onExamSourceChanged: _runtime.hasWechatCalendar && !_demoMode
             ? _selectExamSource : null,
-        examSynced: _academicFeaturesLoaded.contains(
-          _visibleArrangementFeature,
-        ),
+        examSynced: _academicFeaturesLoaded.contains(feature) ||
+            (feature == 'retakes' &&
+                _academicSnapshotRestoredAt != null &&
+                _featureCacheTime(feature) != null),
         onRequestArrangement: () =>
             unawaited(_requestArrangementData(manual: true)),
         onRequestSmallClassData: () =>

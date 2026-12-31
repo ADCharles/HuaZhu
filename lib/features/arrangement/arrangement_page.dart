@@ -228,7 +228,10 @@ class ArrangementPage extends StatefulWidget {
 class _ArrangementPageState extends State<ArrangementPage> {
   ArrangementSection _section = ArrangementSection.courses;
   String? _selectedTerm;
-  String? _selectedExamTerm = 'all';
+  final _examSelections = <(ExamArrangementType, bool), String>{};
+  (ExamArrangementType, bool) get _examSelectionKey =>
+      (_examType, _examType == ExamArrangementType.regular && widget.wechatExams);
+  String get _selectedExamTerm => _examSelections[_examSelectionKey] ?? 'all';
   int? _selectedWeek;
   var _selectedDay = 0;
   void _moveDay(int delta) {
@@ -263,7 +266,8 @@ class _ArrangementPageState extends State<ArrangementPage> {
   var _manualWeekSelection = false;
   ExperimentCatalog? _experimentCatalog;
   String? _experimentTerm;
-  bool _experimentLoading = false;
+  Object? _experimentRequest;
+  bool get _experimentLoading => _experimentRequest != null;
   String? _experimentError;
   late int _toolView = widget.initialToolView;
   final _evaluationPage = GlobalKey<JwxtEvaluationPageState>();
@@ -334,6 +338,8 @@ class _ArrangementPageState extends State<ArrangementPage> {
       _weekInputs = null;
     }
     if (oldWidget.studentId != widget.studentId) {
+      _examSelections.clear();
+      _experimentTerm = 'all';
       _content = null;
       _contentRecords = null;
       _filters = null;
@@ -347,11 +353,14 @@ class _ArrangementPageState extends State<ArrangementPage> {
     if (oldWidget.initialToolView != widget.initialToolView) {
       _toolView = widget.initialToolView;
     }
-    if (widget.initialExperiments != null &&
+    if (oldWidget.studentId != widget.studentId ||
         widget.initialExperiments != oldWidget.initialExperiments) {
+      _experimentRequest = null;
+      _experimentError = null;
       _experimentCatalog = widget.initialExperiments;
-      _experimentTerm ??= 'all';
-      _experimentLoading = false;
+      if (_experimentCatalog?.terms.contains(_experimentTerm) != true) {
+        _experimentTerm = 'all';
+      }
     }
     if (oldWidget.initialSection != widget.initialSection &&
         _section != widget.initialSection) {
@@ -700,6 +709,53 @@ class _ArrangementPageState extends State<ArrangementPage> {
     );
   }
 
+  Widget _arrangementFilters(
+    ArrangementFilters selector, {
+    required bool desktop,
+    required bool switchSource,
+    required bool refreshing,
+  }) {
+    const gap = 12.0;
+    final tabsWidth = desktop ? 176.0 : 146.0;
+    final tabs = switchSource
+        ? SizedBox(
+            width: tabsWidth,
+            child: MessageViewTabs(
+              labels: const ['教务端', '微信端'],
+              selected: widget.wechatExams ? 1 : 0,
+              onChanged: (index) => widget.onExamSourceChanged!(index == 1),
+            ),
+          )
+        : null;
+    return LayoutBuilder(
+      key: desktop ? null : const ValueKey('arrangement-filter-row'),
+      builder: (context, constraints) {
+        final size = MediaQuery.sizeOf(context);
+        final termWidth = !desktop || EcjtuMetrics.isCompact(size) ? 112 : 132;
+        final labelSize = MediaQuery.textScalerOf(context).scale(
+          EcjtuMetrics.fontBodyFor(size),
+        );
+        final stacked = tabs != null &&
+            constraints.maxWidth < termWidth + tabsWidth + 2 * gap + 5 * labelSize;
+        final row = Row(
+          children: [
+            selector,
+            if (tabs != null && !stacked) ...[const SizedBox(width: gap), tabs],
+            if (refreshing) ...[
+              const SizedBox(width: gap),
+              Expanded(child: _refreshLabel(_section.title)),
+            ],
+          ],
+        );
+        if (!stacked) return row;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [row, const SizedBox(height: 8), tabs],
+        );
+      },
+    );
+  }
+
   Widget _buildArrangement(BuildContext context, {bool slivers = false}) {
     final desktop = !EcjtuMetrics.phoneLayout(context);
     final independent =
@@ -714,19 +770,12 @@ class _ArrangementPageState extends State<ArrangementPage> {
     final switchSource = _section == ArrangementSection.exams &&
         widget.onExamSourceChanged != null &&
         (WeixinCreditClient.extractWeiXinId(widget.calendarUrl)?.trim().isNotEmpty ?? false);
-    final filters = switchSource
-        ? Wrap(
-            key: desktop ? null : const ValueKey('arrangement-filter-row'),
-            spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              selector,
-              SizedBox(width: desktop ? 176 : 146, child: MessageViewTabs(
-                labels: const ['教务端', '微信端'],
-                selected: widget.wechatExams ? 1 : 0,
-                onChanged: (index) => widget.onExamSourceChanged!(index == 1),
-              )),
-              if (refreshing) _refreshLabel(_section.title),
-            ],
+    final filters = !courses
+        ? _arrangementFilters(
+            selector,
+            desktop: desktop,
+            switchSource: switchSource,
+            refreshing: refreshing,
           )
         : !desktop
         ? Row(
@@ -745,10 +794,7 @@ class _ArrangementPageState extends State<ArrangementPage> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               selector,
-              if (refreshing)
-                _section == ArrangementSection.courses
-                    ? _scheduleRefreshLabel()
-                    : _refreshLabel(_section.title),
+              if (refreshing) _scheduleRefreshLabel(),
             ],
           );
     final body = _buildContent(
@@ -756,6 +802,22 @@ class _ArrangementPageState extends State<ArrangementPage> {
       refreshing: refreshing,
       week: week,
     );
+    final error = !courses && _section != ArrangementSection.experiments && !refreshing
+        ? widget.arrangementError
+        : null;
+    final failure = error == null
+        ? null
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SmartWorkInlineMessage(message: error, error: true),
+              if (widget.onRequestArrangement != null)
+                ArrangementActionButton(
+                  label: '重新读取',
+                  onPressed: widget.onRequestArrangement,
+                ),
+            ],
+          );
     final header = widget.showPageTitle
         ? _ArrangementHeader(
             backLabel: widget.academicBackLabel,
@@ -835,17 +897,12 @@ class _ArrangementPageState extends State<ArrangementPage> {
             const SizedBox(height: 14),
           ],
         ],
-        if (!courses && _section != ArrangementSection.experiments &&
-            !refreshing && widget.arrangementError != null) ...[
-          SmartWorkInlineMessage(message: widget.arrangementError!, error: true),
-          if (widget.onRequestArrangement != null)
-            TextButton(onPressed: widget.onRequestArrangement, child: const Text('重新读取')),
+        if (courses)
+          slivers && _displayCompactSchedule ? RepaintBoundary(child: body) : body
+        else if (!slivers) ...[
+          body,
+          ?failure,
         ],
-        if (courses || !slivers)
-          if (courses)
-            slivers && _displayCompactSchedule ? RepaintBoundary(child: body) : body
-          else if (!refreshing)
-            body,
       ],
     );
     if (!slivers) return content;
@@ -860,14 +917,8 @@ class _ArrangementPageState extends State<ArrangementPage> {
             child: RepaintBoundary(child: content),
           ),
         ),
-        if (!courses)
-          SliverVisibility(
-            visible: !refreshing,
-            maintainState: true,
-            maintainAnimation: true,
-            maintainSize: true,
-            sliver: body,
-          ),
+        if (!courses) body,
+        if (failure != null) SliverToBoxAdapter(child: failure),
       ],
     );
   }
@@ -941,13 +992,17 @@ class _ArrangementPageState extends State<ArrangementPage> {
     if (_section == ArrangementSection.experiments) {
       final currentWeek =
           widget.snapshot.currentWeek ?? widget.calendarContext?.teachingWeek;
-      final loading = refreshing && _experimentCatalog == null;
-      final error =
-          _experimentError ??
-          (widget.experimentLoadFailed ? '实验安排暂时无法读取' : null);
+      final cached = _experimentCatalog != null;
+      final error = refreshing
+          ? null
+          : _experimentError ??
+              (widget.experimentLoadFailed ? '实验安排暂时无法读取' : null);
+      if (!cached && error == null) {
+        return slivers ? const SliverToBoxAdapter() : const SizedBox.shrink();
+      }
       return _contentFor(
         _experimentCatalog?.records ?? const <ExperimentRecord>[],
-        (_section, slivers, _experimentTerm, currentWeek, loading, error),
+        (_section, slivers, _experimentTerm, currentWeek, cached, error),
         (records) => ExperimentArrangementView(
           asSliver: slivers,
           records: _experimentTerm == 'all'
@@ -956,23 +1011,22 @@ class _ArrangementPageState extends State<ArrangementPage> {
                     .where((record) => record.term == _experimentTerm)
                     .toList(),
           currentWeek: currentWeek,
-          loading: loading,
+          hasCachedResult: cached,
+          loading: false,
           showLoadingIndicator: false,
           error: error,
           onRetry: () => _loadExperiments(force: true),
         ),
       );
     }
-    final confirmedTerm = _examType == ExamArrangementType.regular &&
-        widget.snapshot.examSources?.active.terms.contains(_selectedExamTerm) == true;
-    final synced = widget.examSynced || confirmedTerm;
-    if (!confirmedTerm && widget.arrangementError != null &&
-        !widget.snapshot.exams.any((r) => r.type == _examType &&
-          (_selectedExamTerm == 'all' || r.term == _selectedExamTerm))) {
-      return slivers ? const SliverToBoxAdapter() : const SizedBox.shrink();
-    }
+    final complete = _examType == ExamArrangementType.retake
+        ? widget.snapshot.retakesConfirmed
+        : _examFeed?.updatedAt != null;
+    final synced = _selectedExamTerm == 'all'
+        ? widget.examSynced || complete
+        : _confirmedExamTerms.contains(_selectedExamTerm);
     return _contentFor(
-      widget.snapshot.exams,
+      _examRecords,
       (_section, slivers, _selectedExamTerm, synced, widget.wechatExams),
       (records) => ExamArrangementView(
         asSliver: slivers,
@@ -989,6 +1043,18 @@ class _ArrangementPageState extends State<ArrangementPage> {
   ExamArrangementType get _examType => _section == ArrangementSection.retakes
       ? ExamArrangementType.retake
       : ExamArrangementType.regular;
+
+  ExamFeed? get _examFeed {
+    if (_examType == ExamArrangementType.retake) return null;
+    final sources = widget.snapshot.examSources;
+    return widget.wechatExams ? sources?.wx : sources?.official;
+  }
+
+  List<ExamRecord> get _examRecords => _examFeed?.rows ?? widget.snapshot.exams;
+
+  Set<String> get _confirmedExamTerms => _examType == ExamArrangementType.retake
+      ? widget.snapshot.retakeTerms
+      : _examFeed?.terms ?? const {};
 
   bool get _compact => EcjtuMetrics.isCompact(MediaQuery.sizeOf(context));
 
@@ -1038,9 +1104,8 @@ class _ArrangementPageState extends State<ArrangementPage> {
     }
     final type = _examType;
     final terms = <String>{
-      if (type == ExamArrangementType.regular)
-        ...?widget.snapshot.examSources?.active.terms,
-      for (final record in widget.snapshot.exams)
+      ..._confirmedExamTerms,
+      for (final record in _examRecords)
         if (record.type == type) record.term,
     }.toList()..sort((left, right) => right.compareTo(left));
     final selected = _normalizedTerm(_selectedExamTerm);
@@ -1084,12 +1149,12 @@ class _ArrangementPageState extends State<ArrangementPage> {
         !_weeksForSelectedTerm().contains(_selectedWeek)) {
       _selectedWeek = null;
     }
-    final feed = widget.snapshot.examSources?.active;
-    if (_selectedExamTerm == null ||
-        (_section == ArrangementSection.exams && widget.examSynced &&
-            _selectedExamTerm != 'all' && feed != null &&
-            !feed.terms.contains(_selectedExamTerm))) {
-      _selectedExamTerm = 'all';
+    if (_section == ArrangementSection.exams &&
+        widget.examSynced &&
+        !widget.arrangementLoading &&
+        _selectedExamTerm != 'all' &&
+        _examFeed?.terms.contains(_selectedExamTerm) == false) {
+      _examSelections.remove(_examSelectionKey);
     }
   }
 
@@ -1105,7 +1170,7 @@ class _ArrangementPageState extends State<ArrangementPage> {
         _manualWeekSelection = true;
         _selectedWeek = null;
       } else {
-        _selectedExamTerm = value;
+        _examSelections[_examSelectionKey] = value;
       }
     });
     if (_section == ArrangementSection.courses) {
@@ -1115,23 +1180,24 @@ class _ArrangementPageState extends State<ArrangementPage> {
 
   Future<void> _loadExperiments({bool force = false}) async {
     final loader = widget.onRequestExperiments;
-    if (loader == null || _experimentLoading || !mounted) return;
+    if (loader == null || _experimentLoading || widget.experimentSyncing || !mounted) return;
     if (!force && _experimentCatalog != null) return;
+    final request = Object();
     setState(() {
-      _experimentLoading = true;
+      _experimentRequest = request;
       _experimentError = null;
     });
     try {
       final catalog = await loader();
-      if (!mounted) return;
+      if (!mounted || _experimentRequest != request) return;
       setState(() {
         _experimentCatalog = catalog;
-        _experimentLoading = false;
+        _experimentRequest = null;
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || _experimentRequest != request) return;
       setState(() {
-        _experimentLoading = false;
+        _experimentRequest = null;
         _experimentError = error.toString();
       });
     }

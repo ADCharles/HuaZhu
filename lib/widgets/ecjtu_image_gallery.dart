@@ -40,6 +40,7 @@ Future<void> openImageGallery(
   BuildContext context,
   List<GalleryImage> images, {
   int initialIndex = 0,
+  ValueChanged<int?>? onPageChanged,
 }) async {
   if (images.isEmpty || !context.mounted) return;
   final navigator = Navigator.of(context, rootNavigator: true);
@@ -48,8 +49,9 @@ Future<void> openImageGallery(
     final gallery = EcjtuImageGallery(
       images: images,
       initialIndex: initialIndex,
+      onPageChanged: onPageChanged,
     );
-    if (Platform.isWindows) {
+    if (Theme.of(context).platform == TargetPlatform.windows) {
       await showDialog<void>(
         context: context,
         requestFocus: true,
@@ -70,13 +72,17 @@ Future<void> openImageGallery(
             : const Duration(milliseconds: 245),
         reverseTransitionDuration: reduce
             ? Duration.zero
-            : Duration(milliseconds: anchored ? 245 : 185),
-        transitionsBuilder: (context, animation, _, child) => FadeTransition(
-          opacity: animation.drive(CurveTween(curve: Curves.easeOut)),
-          child: child,
-        ),
+            : Duration(milliseconds: anchored ? 275 : 185),
+        transitionsBuilder: (context, animation, _, child) =>
+            anchored && !reduce
+            ? child
+            : FadeTransition(
+                opacity: animation.drive(CurveTween(curve: Curves.easeOut)),
+                child: child,
+              ),
       );
-      navigator.push(route);
+      await navigator.push(route);
+      onPageChanged?.call(null);
       await route.completed;
     }
   } finally {
@@ -232,10 +238,12 @@ class EcjtuImageGallery extends StatefulWidget {
     required this.images,
     this.initialIndex = 0,
     this.independent = false,
+    this.onPageChanged,
   });
   final List<GalleryImage> images;
   final int initialIndex;
   final bool independent;
+  final ValueChanged<int>? onPageChanged;
   @override
   State<EcjtuImageGallery> createState() => _EcjtuImageGalleryState();
 }
@@ -248,6 +256,7 @@ class _EcjtuImageGalleryState extends State<EcjtuImageGallery> {
   final _downloads = <int, Future<Uint8List>>{};
   bool _busy = false, _zoomed = false;
   final _backdrop = ValueNotifier<Color>(Colors.black);
+  bool get _hasOrigin => widget.images.any((image) => image.heroTag != null);
   bool _nearLeft = false, _nearRight = false;
   bool get _mobile =>
       Theme.of(context).platform == TargetPlatform.android ||
@@ -304,6 +313,7 @@ class _EcjtuImageGalleryState extends State<EcjtuImageGallery> {
 
   void _select(int index) {
     if (index < 0 || index >= widget.images.length) return;
+    if (_mobile && index != _index) widget.onPageChanged?.call(index);
     setState(() {
       _index = index;
       _transform.value = Matrix4.identity();
@@ -391,10 +401,11 @@ class _EcjtuImageGalleryState extends State<EcjtuImageGallery> {
   Future<void> _saveMenu() async {
     final save = await showMobileSheet<bool>(
       context: context,
-      heightFactor: ((138 * MediaQuery.textScalerOf(context).scale(16) / 16 +
-                  MediaQuery.viewPaddingOf(context).bottom) /
-              MediaQuery.sizeOf(context).height)
-          .clamp(.16, .95),
+      heightFactor:
+          ((138 * MediaQuery.textScalerOf(context).scale(16) / 16 +
+                      MediaQuery.viewPaddingOf(context).bottom) /
+                  MediaQuery.sizeOf(context).height)
+              .clamp(.16, .95),
       builder: (context) {
         final theme = Theme.of(context);
         final dark = theme.brightness == Brightness.dark;
@@ -413,9 +424,14 @@ class _EcjtuImageGalleryState extends State<EcjtuImageGallery> {
                     const Icon(CupertinoIcons.arrow_down_to_line, size: 20),
                     const SizedBox(width: 10),
                   ],
-                  Text(text, style: theme.textTheme.bodyLarge?.copyWith(
-                    fontSize: 16, height: 1.25, fontWeight: FontWeight.w600,
-                  )),
+                  Text(
+                    text,
+                    style: theme.textTheme.bodyLarge?.copyWith(
+                      fontSize: 16,
+                      height: 1.25,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -424,11 +440,14 @@ class _EcjtuImageGalleryState extends State<EcjtuImageGallery> {
         return Center(
           child: SingleChildScrollView(
             padding: const EdgeInsets.symmetric(horizontal: 18),
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              action('保存图片', true),
-              const SizedBox(height: 10),
-              action('取消', false),
-            ]),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                action('保存图片', true),
+                const SizedBox(height: 10),
+                action('取消', false),
+              ],
+            ),
           ),
         );
       },
@@ -457,19 +476,13 @@ class _EcjtuImageGalleryState extends State<EcjtuImageGallery> {
       if (!snapshot.hasData)
         return const Center(child: CircularProgressIndicator());
       if (_mobile) {
-        final photo = _MobilePhoto(
+        return _MobilePhoto(
           key: ValueKey(index),
           bytes: snapshot.data!,
+          tag: widget.images[index].heroTag,
+          current: _index == index,
           close: _close,
           save: _saveMenu,
-        );
-        final tag = widget.images[index].heroTag;
-        if (tag == null) return photo;
-        return Hero(
-          tag: tag,
-          createRectTween: (a,b) => RectTween(begin:a,end:b),
-          flightShuttleBuilder: (_, _, _, _, _) => Image.memory(snapshot.data!, fit: BoxFit.contain),
-          child: photo,
         );
       }
       return LayoutBuilder(
@@ -500,56 +513,84 @@ class _EcjtuImageGalleryState extends State<EcjtuImageGallery> {
   );
   Widget _mobileGallery() {
     final route = ModalRoute.of(context)?.animation ?? kAlwaysCompleteAnimation;
+    final linked = _hasOrigin && !MediaQuery.disableAnimationsOf(context);
+    final shade = linked
+        ? route.drive(CurveTween(curve: Curves.easeInOut))
+        : kAlwaysCompleteAnimation;
+    final returningToPhoto = linked && widget.images[_index].heroTag != null;
     return Material(
       type: MaterialType.transparency,
       child: Stack(
         fit: StackFit.expand,
         children: [
-          ValueListenableBuilder<Color>(
-            valueListenable: _backdrop,
-            builder: (_, color, _) => ColoredBox(color: color),
+          FadeTransition(
+            opacity: shade,
+            child: ValueListenableBuilder<Color>(
+              valueListenable: _backdrop,
+              builder: (_, color, _) => ColoredBox(color: color),
+            ),
           ),
-          ScaleTransition(
-            scale: widget.images[_index].heroTag != null
-                ? kAlwaysCompleteAnimation
-                : route.drive(CurveTween(curve: Curves.easeOutCubic))
-                .drive(Tween(begin: .89, end: 1.0)),
-            child: ext.ExtendedImageSlidePage(
-              slideAxis: ext.SlideAxis.vertical,
-              slideType: widget.images.any((image) => image.heroTag != null)
-                  ? ext.SlideType.wholePage : ext.SlideType.onlyImage,
-              resetPageDuration: const Duration(milliseconds: 205),
-              slidePageBackgroundHandler: (_, _) => Colors.transparent,
-              onSlidingPage: (state) {
-                _backdrop.value = ext.defaultSlidePageBackgroundHandler(
-                  offset: state.offset,
-                  pageSize: state.pageSize,
-                  pageGestureAxis: ext.SlideAxis.vertical,
-                  color: Colors.black,
-                );
-              },
-              child: ext.ExtendedImageGesturePageView.builder(
-                controller: _pages,
-                itemCount: widget.images.length,
-                onPageChanged: _select,
-                itemBuilder: (_, index) => GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: _close,
-                  child: _image(index),
+          FadeTransition(
+            opacity: returningToPhoto ? kAlwaysCompleteAnimation : shade,
+            child: ScaleTransition(
+              scale: widget.images[_index].heroTag != null
+                  ? kAlwaysCompleteAnimation
+                  : route
+                        .drive(CurveTween(curve: Curves.easeOutCubic))
+                        .drive(Tween(begin: .89, end: 1.0)),
+              child: ext.ExtendedImageSlidePage(
+                slideAxis: ext.SlideAxis.vertical,
+                slideType: _hasOrigin
+                    ? ext.SlideType.wholePage
+                    : ext.SlideType.onlyImage,
+                resetPageDuration: const Duration(milliseconds: 205),
+                slidePageBackgroundHandler: (_, _) => Colors.transparent,
+                onSlidingPage: (state) {
+                  _backdrop.value = ext.defaultSlidePageBackgroundHandler(
+                    offset: state.offset,
+                    pageSize: state.pageSize,
+                    pageGestureAxis: ext.SlideAxis.vertical,
+                    color: Colors.black,
+                  );
+                },
+                child: ext.ExtendedImageGesturePageView.builder(
+                  controller: _pages,
+                  itemCount: widget.images.length,
+                  onPageChanged: _select,
+                  itemBuilder: (_, index) => GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _close,
+                    child: _image(index),
+                  ),
                 ),
               ),
             ),
           ),
           if (widget.images.length > 1)
             IgnorePointer(
-              child: SafeArea(
-                child: Align(
-                  alignment: Alignment.bottomCenter,
-                  child: Padding(
-                    padding: const EdgeInsets.only(bottom: 16),
-                    child: Text(
-                      '${_index + 1} / ${widget.images.length}',
-                      style: const TextStyle(color: Colors.white, fontSize: 14),
+              child: FadeTransition(
+                opacity: linked
+                    ? route.drive(CurveTween(curve: const Interval(.72, 1)))
+                    : kAlwaysCompleteAnimation,
+                child: ValueListenableBuilder<Color>(
+                  valueListenable: _backdrop,
+                  builder: (_, color, child) => Opacity(
+                    opacity: linked ? ((color.a - .75) * 4).clamp(0.0, 1.0) : 1,
+                    child: child,
+                  ),
+                  child: SafeArea(
+                    child: Align(
+                      alignment: Alignment.bottomCenter,
+                      child: Padding(
+                        padding: const EdgeInsets.only(bottom: 16),
+                        child: Text(
+                          '${_index + 1} / ${widget.images.length}',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 14,
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -720,10 +761,14 @@ class _MobilePhoto extends StatefulWidget {
   const _MobilePhoto({
     super.key,
     required this.bytes,
+    required this.tag,
+    required this.current,
     required this.close,
     required this.save,
   });
   final Uint8List bytes;
+  final Object? tag;
+  final bool current;
   final VoidCallback close, save;
 
   @override
@@ -739,6 +784,7 @@ class _MobilePhotoState extends State<_MobilePhoto>
   );
   Animation<double>? _scale;
   Offset? _anchor;
+  ext.GestureDetails? _view;
 
   @override
   void initState() {
@@ -767,29 +813,92 @@ class _MobilePhotoState extends State<_MobilePhoto>
   }
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
+  Widget build(BuildContext context) {
+    final tag = widget.tag;
+    if (tag == null || MediaQuery.disableAnimationsOf(context)) {
+      return _photo();
+    }
+    return HeroMode(
+      enabled: widget.current,
+      child: Hero(
+        tag: tag,
+        curve: Curves.easeOutCubic,
+        createRectTween: (a, b) => RectTween(begin: a, end: b),
+        flightShuttleBuilder: (_, animation, direction, _, _) {
+          // The Hero bounds already include the drag transform. Zoom and pan
+          // are painted within those bounds by ExtendedImage.
+          final view = direction == HeroFlightDirection.pop ? _view : null;
+          final fitted = view?.rawDestinationRect;
+          final current = view?.destinationRect;
+          final viewport = view?.layoutRect;
+          var scale = 1.0;
+          var shift = Offset.zero;
+          if (fitted != null &&
+              current != null &&
+              viewport != null &&
+              !fitted.isEmpty &&
+              !viewport.isEmpty) {
+            scale = current.width / fitted.width;
+            final delta = current.center - fitted.center;
+            shift = Offset(
+              delta.dx / viewport.width,
+              delta.dy / viewport.height,
+            );
+          }
+          return AnimatedBuilder(
+            animation: animation,
+            child: Image.memory(
+              widget.bytes,
+              fit: BoxFit.contain,
+              filterQuality: FilterQuality.medium,
+            ),
+            builder: (_, image) {
+              final t = animation.value;
+              return ClipRRect(
+                borderRadius: BorderRadius.circular(6 * (1 - t)),
+                child: FractionalTranslation(
+                  translation: shift * t,
+                  child: Transform.scale(
+                    scale: 1 + (scale - 1) * t,
+                    child: image,
+                  ),
+                ),
+              );
+            },
+          );
+        },
+        child: _photo(),
+      ),
+    );
+  }
+
+  Widget _photo() => LayoutBuilder(
     builder: (context, box) => Listener(
       onPointerDown: (_) => _zoom.stop(),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTapUp: (details) {
-          final rect = _gesture.currentState?.gestureDetails?.destinationRect;
-          if (rect == null || !rect.contains(details.localPosition))
-            widget.close();
-        },
+        onTap: widget.close,
         onLongPress: widget.save,
-        child: ext.ExtendedImage.memory(
-          widget.bytes,
+        child: ext.ExtendedImage(
+          image: ResizeImage.resizeIfNeeded(
+            widget.tag != null
+                ? null
+                : math.min(
+                    4096,
+                    (box.maxWidth * MediaQuery.devicePixelRatioOf(context) * 2)
+                        .round(),
+                  ),
+            null,
+            MemoryImage(widget.bytes),
+          ),
           extendedImageGestureKey: _gesture,
           mode: ext.ExtendedImageMode.gesture,
           enableSlideOutPage: true,
           fit: BoxFit.contain,
-          cacheWidth: math.min(
-            4096,
-            (box.maxWidth * MediaQuery.devicePixelRatioOf(context) * 2).round(),
-          ),
+          filterQuality: FilterQuality.medium,
           onDoubleTap: _doubleTap,
           initGestureConfigHandler: (_) => ext.GestureConfig(
+            gestureDetailsIsChanged: (details) => _view = details,
             minScale: 1,
             maxScale: 8,
             inPageView: true,

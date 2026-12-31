@@ -9,6 +9,8 @@ import 'package:html/parser.dart' as html_parser;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../data/app_models.dart';
+import '../../data/http_cookie_jar.dart';
+import '../../data/network_diagnostics.dart';
 import '../../data/school_http_client.dart';
 import '../../data/service_contract.dart';
 import '../../data/session_store.dart';
@@ -18,6 +20,7 @@ class NoticesCalendarClient {
   NoticesCalendarClient({
     required this.http,
     required this.sessions,
+    this.preparePortalSession,
     this.recoverPortalSession,
   });
 
@@ -26,6 +29,7 @@ class NoticesCalendarClient {
 
   final SchoolHttpClient http;
   final PersistentSessionStore sessions;
+  final Future<void> Function(String studentId)? preparePortalSession;
   final Future<void> Function(String studentId)? recoverPortalSession;
   final _noticeGenerations = <String, int>{};
   final _listVersions = <(String, NoticeSource), int>{};
@@ -34,7 +38,7 @@ class NoticesCalendarClient {
 
   int _clearGeneration = 0;
 
-  final Map<String, DateTime> _mobileAuthorizationAt = <String, DateTime>{};
+  final _mobileAuthorizationAt = <String, ({int sessionKey, DateTime at})>{};
   final Map<String, Future<void>> _mobileAuthorizationTasks = {};
   Future<SharedPreferences>? _preferences;
   int _calendarGeneration = 0;

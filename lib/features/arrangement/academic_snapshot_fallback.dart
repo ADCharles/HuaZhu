@@ -10,19 +10,14 @@ class AcademicSnapshotFallback {
   ArrangementSnapshot preview(
     ArrangementSnapshot current, {
     required Set<String> fetched,
-  }) => current.copyWith(
+  }) => examPreview(current, fetched: fetched).copyWith(
     officialSchedule:
         fetched.contains('schedule') || current.schedules.isNotEmpty
         ? current.officialSchedule
         : saved.arrangement.officialSchedule,
-    examSources: current.examSources ?? saved.arrangement.examSources,
     schedules: fetched.contains('schedule') || current.schedules.isNotEmpty
         ? current.schedules
         : saved.arrangement.schedules,
-    exams: [
-      for (final type in ExamArrangementType.values)
-        ..._examsForPreview(current, type, fetched),
-    ],
     registrations:
         fetched.contains('schedule') ||
             fetched.contains('scorePlanning') ||
@@ -33,18 +28,29 @@ class AcademicSnapshotFallback {
     currentWeek: current.currentWeek ?? saved.arrangement.currentWeek,
   );
 
-  Iterable<ExamRecord> _examsForPreview(
-    ArrangementSnapshot current,
-    ExamArrangementType type,
-    Set<String> fetched,
-  ) {
-    final regular = type == ExamArrangementType.regular;
-    final live = current.exams.where((entry) => entry.type == type);
-    if (live.isNotEmpty ||
-        fetched.contains(regular ? 'exams' : 'retakes') ||
-        (regular && current.examSources != null))
-      return live;
-    return saved.arrangement.exams.where((entry) => entry.type == type);
+  ArrangementSnapshot examPreview(
+    ArrangementSnapshot current, {
+    required Set<String> fetched,
+  }) {
+    final useExams = fetched.contains('exams') ||
+        current.examSources != null ||
+        current.exams.any((row) => row.type == ExamArrangementType.regular);
+    final useRetakes = fetched.contains('retakes') ||
+        current.retakesConfirmed ||
+        current.retakeTerms.isNotEmpty ||
+        current.exams.any((row) => row.type == ExamArrangementType.retake);
+    if (useExams && useRetakes) return current;
+    final exams = useExams ? current : saved.arrangement;
+    final retakes = useRetakes ? current : saved.arrangement;
+    return current.copyWith(
+      examSources: exams.examSources,
+      retakeTerms: retakes.retakeTerms,
+      retakesConfirmed: retakes.retakesConfirmed,
+      exams: [
+        ...exams.exams.where((row) => row.type == ExamArrangementType.regular),
+        ...retakes.exams.where((row) => row.type == ExamArrangementType.retake),
+      ],
+    );
   }
 
   ArrangementSnapshot schedulePreview(ArrangementSnapshot current) =>
@@ -98,8 +104,15 @@ class AcademicSnapshotFallback {
       officialSchedule: fetched.contains('schedule')
           ? currentArrangement.officialSchedule
           : saved.arrangement.officialSchedule,
-      examSources:
-          currentArrangement.examSources ?? saved.arrangement.examSources,
+      examSources: fetched.contains('exams')
+          ? currentArrangement.examSources
+          : saved.arrangement.examSources,
+      retakeTerms: fetched.contains('retakes')
+          ? currentArrangement.retakeTerms
+          : saved.arrangement.retakeTerms,
+      retakesConfirmed: fetched.contains('retakes')
+          ? currentArrangement.retakesConfirmed
+          : saved.arrangement.retakesConfirmed,
       schedules: fetched.contains('schedule')
           ? currentArrangement.schedules
           : saved.arrangement.schedules,

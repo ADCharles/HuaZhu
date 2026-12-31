@@ -36,7 +36,7 @@ class ExamFeed {
     return ExamFeed(
       rows: retained,
       terms: {...terms, ...read},
-      updatedAt: complete ? now : null,
+      updatedAt: complete ? now : updatedAt,
     );
   }
 }
@@ -67,6 +67,8 @@ class ArrangementSnapshot {
     this.schedules = const <ScheduleRecord>[],
     this.exams = const <ExamRecord>[],
     this.examSources,
+    this.retakeTerms = const {},
+    this.retakesConfirmed = false,
     this.officialSchedule = false,
     this.registrations = const <RegistrationRecord>[],
     this.currentTerm,
@@ -76,6 +78,8 @@ class ArrangementSnapshot {
   final List<ScheduleRecord> schedules;
   final List<ExamRecord> exams;
   final ExamSources? examSources;
+  final Set<String> retakeTerms;
+  final bool retakesConfirmed;
   final bool officialSchedule;
   final List<RegistrationRecord> registrations;
   final String? currentTerm;
@@ -93,6 +97,8 @@ class ArrangementSnapshot {
     List<ScheduleRecord>? schedules,
     List<ExamRecord>? exams,
     ExamSources? examSources,
+    Set<String>? retakeTerms,
+    bool? retakesConfirmed,
     bool? officialSchedule,
     List<RegistrationRecord>? registrations,
     String? currentTerm,
@@ -102,6 +108,8 @@ class ArrangementSnapshot {
       schedules: schedules ?? this.schedules,
       exams: exams ?? this.exams,
       examSources: examSources ?? this.examSources,
+      retakeTerms: retakeTerms ?? this.retakeTerms,
+      retakesConfirmed: retakesConfirmed ?? this.retakesConfirmed,
       officialSchedule: officialSchedule ?? this.officialSchedule,
       registrations: registrations ?? this.registrations,
       currentTerm: currentTerm ?? this.currentTerm,

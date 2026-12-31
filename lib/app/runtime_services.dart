@@ -28,6 +28,7 @@ import '../features/enhancements/campus_network_client.dart';
 import '../data/session_store.dart';
 import 'dart:async';
 import 'package:flutter/foundation.dart' show mapEquals;
+import 'package:flutter/services.dart' show MissingPluginException, PlatformException;
 import '../features/authentication/authentication_models.dart';
 import '../features/authentication/authentication_service.dart';
 import '../features/authentication/jwxt_authentication_client.dart';
@@ -160,6 +161,7 @@ class AppRuntimeServices {
     noticesCalendar = NoticesCalendarClient(
       http: http,
       sessions: sessions,
+      preparePortalSession: _prepareNoticePortal,
       recoverPortalSession: _renewRejectedPortal,
     );
     mobileMessages = MobileMessagesClient(
@@ -3052,10 +3054,32 @@ class AppRuntimeServices {
     }
   }
 
+  Future<void> _prepareNoticePortal(String id) async {
+    final revision = authentication.mobileAccountRevision;
+    authentication.checkMobileAccount(id, revision);
+    if (!webSessionBridge.hasStoredCampusGrant(id)) {
+      await _capturePortalGrant(id);
+      authentication.checkMobileAccount(id, revision);
+    }
+    await authentication.ensureCasPortalSession(id);
+    authentication.checkMobileAccount(id, revision);
+  }
+
+  Future<void> _capturePortalGrant(String id) async {
+    try {
+      await webSessionBridge.captureCampusCas(id);
+    } on MissingPluginException {
+      // Browser cookies are optional. Authentication can renew the ticket.
+      return;
+    } on PlatformException {
+      return;
+    }
+  }
+
   Future<void> _renewRejectedPortal(String id) async {
     await authentication.recoverCasPortalSession(
       id,
-      rejectedSession: () => webSessionBridge.captureCampusCas(id),
+      rejectedSession: () => _capturePortalGrant(id),
     );
   }
 

@@ -1,5 +1,4 @@
 import 'dart:typed_data';
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:huazhu/widgets/ecjtu_scrollbar.dart';
 import 'smart_work_widgets.dart';
@@ -34,8 +33,9 @@ class _NoticeBodyState extends State<NoticeBody> {
   Uri? get baseUrl => widget.baseUrl;
   NoticeBodyAssetLoader get loadAsset => widget.loadAsset;
   Future<bool> Function(String)? get onTapUrl => widget.onTapUrl;
-  (String, bool, Color, Color, Color)? _cacheKey;
+  (String, bool, TargetPlatform, Color, Color, Color)? _cacheKey;
   dom.DocumentFragment? _fragment;
+  final _images = <_NoticeImageState>{};
   String _html = '';
   Object? _bodyKey;
   Widget? _body;
@@ -44,29 +44,32 @@ class _NoticeBodyState extends State<NoticeBody> {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
       final compact = constraints.maxWidth < 760;
+      final theme = Theme.of(context);
+      final platform = theme.platform;
       final cacheKey = (
         content,
         compact,
+        platform,
         EcjtuColors.textFor(context),
         EcjtuColors.surfaceFor(context),
         EcjtuColors.borderFor(context),
       );
       if (_cacheKey != cacheKey) {
-        final parsed = html_parser.parseFragment(content);
-        _applyAuthorStyles(parsed);
+        final parsed = _styledFragment();
         _adaptRightAlignedFooters(parsed);
-        _normalize(parsed);
+        _normalize(parsed, _NoticeFonts(platform));
         _adaptStyles(parsed, context, compact: compact);
         _fragment = parsed;
         _html = parsed.outerHtml;
         _cacheKey = cacheKey;
       }
+      final size = EcjtuMetrics.fontSmallFor(MediaQuery.sizeOf(context));
       final bodyKey = (
         cacheKey,
         baseUrl,
         onTapUrl,
-        Theme.of(context).textTheme.bodyMedium,
-        EcjtuMetrics.fontSmallFor(MediaQuery.sizeOf(context)),
+        theme.textTheme.bodyMedium,
+        size,
       );
       if (_bodyKey == bodyKey && _body != null) return _body!;
       _bodyKey = bodyKey;
@@ -77,6 +80,14 @@ class _NoticeBodyState extends State<NoticeBody> {
       );
       final html = _html;
       if (html.trim().isEmpty) return _body = const Text('暂无正文');
+      final windows = platform == TargetPlatform.windows;
+      final textStyle = theme.textTheme.bodyMedium!.copyWith(
+        fontFamily: windows ? 'Times New Roman' : null,
+        fontFamilyFallback: windows ? const ['SimSun'] : null,
+        color: EcjtuColors.textFor(context),
+        fontSize: compact ? (size * .85).clamp(14.0, 22.0) : size,
+        height: 1.75,
+      );
       return _body = SelectionArea(
         contextMenuBuilder: buildEcjtuPlatformSelectionContextMenu,
         child: HtmlWidget(
@@ -87,14 +98,7 @@ class _NoticeBodyState extends State<NoticeBody> {
           onLoadingBuilder: (_, _, _) =>
               const SmartWorkLoading(message: '正在读取通知详情'),
           baseUrl: baseUrl,
-          textStyle: Theme.of(context).textTheme.bodyMedium!.copyWith(
-            color: EcjtuColors.textFor(context),
-            fontSize: compact
-                ? (EcjtuMetrics.fontSmallFor(MediaQuery.sizeOf(context)) * .85)
-                      .clamp(14.0, 22.0)
-                : EcjtuMetrics.fontSmallFor(MediaQuery.sizeOf(context)),
-            height: 1.75,
-          ),
+          textStyle: textStyle,
           customWidgetBuilder: (element) {
             if (element.localName == 'table') {
               return _NoticeTable(
@@ -102,15 +106,7 @@ class _NoticeBodyState extends State<NoticeBody> {
                 html: element.outerHtml,
                 imageBuilder: imageBuilder,
                 baseUrl: baseUrl,
-                textStyle: Theme.of(context).textTheme.bodyMedium!.copyWith(
-                  color: EcjtuColors.textFor(context),
-                  fontSize: compact
-                      ? (EcjtuMetrics.fontSmallFor(MediaQuery.sizeOf(context)) *
-                                .85)
-                            .clamp(14.0, 22.0)
-                      : EcjtuMetrics.fontSmallFor(MediaQuery.sizeOf(context)),
-                  height: 1.5,
-                ),
+                textStyle: textStyle.copyWith(height: 1.5),
               );
             }
             return imageBuilder(element);
@@ -328,6 +324,8 @@ class _NoticeBodyState extends State<NoticeBody> {
     if (raw.startsWith('data:image/')) {
       try {
         return _NoticeImage(
+          images: _images,
+          source: raw,
           bytes: UriData.parse(raw).contentAsBytes(),
           loadAsset: loadAsset,
           onOpen: onOpen,
@@ -346,7 +344,13 @@ class _NoticeBodyState extends State<NoticeBody> {
         !{'http', 'https'}.contains(resolved.scheme) ||
         resolved.userInfo.isNotEmpty)
       return const SizedBox.shrink();
-    return _NoticeImage(url: resolved, loadAsset: loadAsset, onOpen: onOpen);
+    return _NoticeImage(
+      images: _images,
+      source: raw,
+      url: resolved,
+      loadAsset: loadAsset,
+      onOpen: onOpen,
+    );
   }
 
   Future<void> _openImages(
@@ -363,6 +367,10 @@ class _NoticeBodyState extends State<NoticeBody> {
         '';
     final selectedSource = source(selected);
     final images = <GalleryImage>[];
+    final visible = {
+      for (final image in _images)
+        if (image.visible) image.widget.source: image.tag,
+    };
     var initialIndex = 0;
     final seen = <String>{};
     for (final element in fragment.querySelectorAll('img')) {
@@ -374,6 +382,7 @@ class _NoticeBodyState extends State<NoticeBody> {
       } else if (raw.startsWith('data:image/')) {
         images.add(
           GalleryImage(
+            heroTag: visible[raw],
             loadBytes: () async => UriData.parse(raw).contentAsBytes(),
           ),
         );
@@ -388,11 +397,57 @@ class _NoticeBodyState extends State<NoticeBody> {
             !{'http', 'https'}.contains(url.scheme) ||
             url.userInfo.isNotEmpty)
           continue;
-        images.add(GalleryImage(loadBytes: () => loadAsset(url)));
+        images.add(
+          GalleryImage(heroTag: visible[raw], loadBytes: () => loadAsset(url)),
+        );
       }
     }
-    if (context.mounted)
-      await openImageGallery(context, images, initialIndex: initialIndex);
+    if (!context.mounted) return;
+    await openImageGallery(
+      context,
+      images,
+      initialIndex: initialIndex,
+      onPageChanged: (index) {
+        for (final image in _images) {
+          if (image.tag == tag || visible[image.widget.source] == image.tag) {
+            image.setPreviewed(
+              index == null ? null : images[index].heroTag == image.tag,
+            );
+          }
+        }
+      },
+    );
+  }
+
+  dom.DocumentFragment _styledFragment() {
+    // parseFragment drops html/body before selectors and inherited fonts apply.
+    if (!_NoticeFonts.documentStyle.hasMatch(content) ||
+        !_NoticeFonts.hasFonts.hasMatch(content)) {
+      final fragment = html_parser.parseFragment(content);
+      _applyAuthorStyles(fragment);
+      return fragment;
+    }
+    final document = html_parser.parse(content);
+    final root = document.documentElement!;
+    final body = document.body;
+    final fragment = dom.DocumentFragment()..nodes.add(root);
+    _applyAuthorStyles(fragment);
+    if (body == null) return fragment;
+    fragment.nodes
+      ..clear()
+      ..addAll(body.nodes);
+    for (final element in [body, root]) {
+      final fonts = (element.attributes['style'] ?? '')
+          .split(';')
+          .where(_NoticeFonts.fontDeclaration.hasMatch)
+          .join(';');
+      if (fonts.isEmpty) continue;
+      final wrapper = dom.Element.tag('div')
+        ..attributes['style'] = fonts
+        ..nodes.addAll(fragment.nodes);
+      fragment.nodes.add(wrapper);
+    }
+    return fragment;
   }
 
   void _applyAuthorStyles(dom.DocumentFragment fragment) {
@@ -402,10 +457,13 @@ class _NoticeBodyState extends State<NoticeBody> {
         >[];
     var order = 0;
     for (final sheet in fragment.querySelectorAll('style')) {
-      final css = sheet.text.replaceAll(RegExp(r'/\*[\s\S]*?\*/'), '');
+      final css = sheet.text.replaceAll(RegExp(r'/\*[\s\S]*?\*/|<!--|-->'), '');
       for (final rule in RegExp(r'([^{}]+)\{([^{}]*)\}').allMatches(css)) {
         for (final selector in rule.group(1)!.split(',')) {
-          final value = selector.trim();
+          final value = selector.trim().replaceFirst(
+            RegExp(r'^:root\b'),
+            'html',
+          );
           if (value.isEmpty || value.startsWith('@')) continue;
           rules.add((
             selector: value,
@@ -448,8 +506,10 @@ class _NoticeBodyState extends State<NoticeBody> {
   // Office/editor dimensions apply to the source page rather than to the
   // displayed bitmap. Block images must use their decoded aspect ratio.
   ({bool image, bool tableOrRule, bool text}) _normalize(
-    dom.Node node, {
+    dom.Node node,
+    _NoticeFonts fonts, {
     bool inTable = false,
+    Map<String, String> inheritedFonts = const {},
   }) {
     // Fold descendant flags into the existing post-order pass. Each DOM
     // querySelector call would parse a selector and scan the subtree again.
@@ -480,14 +540,24 @@ class _NoticeBodyState extends State<NoticeBody> {
         child.remove();
         continue;
       }
-      final contents = _normalize(child, inTable: inTable || tag == 'table');
-      final styles = <String, String>{};
-      for (final declaration in (child.attributes['style'] ?? '').split(';')) {
-        final colon = declaration.indexOf(':');
-        if (colon > 0)
-          styles[declaration.substring(0, colon).trim().toLowerCase()] =
-              declaration.substring(colon + 1).trim();
+      final styles = fonts.stylesFor(child);
+      // The outer table starts a separate HtmlWidget without its DOM ancestors.
+      if (tag == 'table' && !inTable) {
+        for (final entry in inheritedFonts.entries) {
+          styles.putIfAbsent(entry.key, () => entry.value);
+        }
       }
+      final contents = _normalize(
+        child,
+        fonts,
+        inTable: inTable || tag == 'table',
+        inheritedFonts: inTable || styles.isEmpty || child.children.isEmpty
+            ? inheritedFonts
+            : {
+                ...inheritedFonts,
+                for (final key in _NoticeFonts.inherited) key: ?styles[key],
+              },
+      );
       final background = child.attributes.remove('bgcolor');
       if (background != null)
         styles.putIfAbsent('background-color', () => background);
@@ -593,11 +663,6 @@ class _NoticeBodyState extends State<NoticeBody> {
           });
         }
       }
-      if (styles.containsKey('font-family')) {
-        styles['font-family'] = _fontFamilies(styles['font-family']!);
-      }
-      if (child.attributes.containsKey('face'))
-        child.attributes['face'] = _fontFamilies(child.attributes['face']!);
       if (styles.isNotEmpty)
         child.attributes['style'] = styles.entries
             .map((e) => '${e.key}:${e.value}')
@@ -618,50 +683,204 @@ class _NoticeBodyState extends State<NoticeBody> {
     }
     return (image: image, tableOrRule: tableOrRule, text: text);
   }
+}
 
-  String _fontFamilies(String value) => value
-      .split(',')
-      .map((family) {
-        final name = family.trim().replaceAll(RegExp('[\"\']'), '');
-        final windows = const {
-          '仿宋': 'FangSong',
-          '仿宋_GB2312': 'FangSong_GB2312,FangSong',
-          '宋体': 'SimSun',
-          '新宋体': 'NSimSun',
-          '楷体': 'KaiTi',
-          '楷体_GB2312': 'KaiTi_GB2312,KaiTi',
-          '黑体': 'SimHei',
-          '微软雅黑': 'Microsoft YaHei',
-        };
-        if (Platform.isAndroid) {
-          if ({'楷体', '楷体_GB2312', 'KaiTi', 'KaiTi_GB2312'}.contains(name)) {
-            return 'LXGWWenKai';
-          }
-          if ({
-            '仿宋',
-            '仿宋_GB2312',
-            'FangSong',
-            'FangSong_GB2312',
-            '宋体',
-            '新宋体',
-            'SimSun',
-            'NSimSun',
-          }.contains(name)) {
-            return '${windows[name] ?? name},serif';
-          }
+class _NoticeFonts {
+  const _NoticeFonts(this.platform);
+
+  final TargetPlatform platform;
+
+  static const inherited = [
+    'font-family',
+    'font-size',
+    'font-weight',
+    'font-style',
+  ];
+  static final documentStyle = RegExp(
+    r'<(?:body|html)\b|<style\b[^>]*>(?:\s*<!--)?[^<]*(?:\bbody\b|\bhtml\b|:root)',
+    caseSensitive: false,
+  );
+  static final hasFonts = RegExp(r'\bfont(?:-[a-z]+)?\s*:', caseSensitive: false);
+  static final fontDeclaration = RegExp(
+    r'^\s*(?:font(?:-family|-size|-weight|-style)?|mso-(?:fareast|ascii|hansi)-font-family)\s*:',
+    caseSensitive: false,
+  );
+  static final _important = RegExp(r'!\s*important\s*$', caseSensitive: false);
+  static final _shorthand = RegExp(
+    r'^((?:(?:normal|italic|oblique|small-caps|bold|[1-9]00)\s+)*)'
+    r'(\d*\.?\d+(?:px|pt|em|rem|%)|(?:xx?-)?(?:small|large)|medium)'
+    r'(?:\s*/\s*\S+)?\s+(.+)$',
+    caseSensitive: false,
+    dotAll: true,
+  );
+
+  Map<String, String> stylesFor(dom.Element element) {
+    final styles = <String, String>{};
+    Set<String>? important;
+    for (final declaration in (element.attributes['style'] ?? '').split(';')) {
+      final colon = declaration.indexOf(':');
+      if (colon <= 0) continue;
+      final key = declaration.substring(0, colon).trim().toLowerCase();
+      final raw = declaration.substring(colon + 1).trim();
+      if (!fontDeclaration.hasMatch(declaration)) {
+        styles[key] = raw;
+        continue;
+      }
+      final value = raw.replaceFirst(_important, '').trimRight();
+      void setFont(String property, String data) {
+        if (value != raw) {
+          (important ??= {}).add(property);
+        } else if (important?.contains(property) == true) {
+          return;
         }
-        return windows[name] ?? name;
-      })
-      .join(',');
+        styles[property] = data;
+      }
+
+      if (key == 'font') {
+        final match = _shorthand.firstMatch(value);
+        if (match == null) continue;
+        final options = match[1]!.toLowerCase().split(RegExp(r'\s+'));
+        setFont('font-family', match[3]!);
+        setFont('font-size', match[2]!.toLowerCase());
+        setFont(
+          'font-style',
+          options.contains('italic') || options.contains('oblique')
+              ? 'italic'
+              : 'normal',
+        );
+        setFont(
+          'font-weight',
+          options.firstWhere(
+            (v) => v == 'bold' || int.tryParse(v) != null,
+            orElse: () => '400',
+          ),
+        );
+      } else if (key == 'font-weight' && value == 'normal') {
+        setFont(key, '400');
+      } else if (value.isNotEmpty) {
+        setFont(key, value);
+      }
+    }
+
+    final face = element.localName == 'font'
+        ? element.attributes.remove('face')
+        : null;
+    final family = styles.remove('font-family') ?? face;
+    final east = styles.remove('mso-fareast-font-family');
+    final ascii = styles.remove('mso-ascii-font-family');
+    final hansi = styles.remove('mso-hansi-font-family');
+    if (family == null && east == null && ascii == null && hansi == null) {
+      return styles;
+    }
+    final names = _names(family ?? ascii ?? hansi).toList();
+    if (east != null) {
+      final generic = names.indexWhere(
+        (v) => const {
+          'serif',
+          'sans-serif',
+          'monospace',
+        }.contains(v.toLowerCase()),
+      );
+      names.insertAll(generic == -1 ? names.length : generic, _names(east));
+    }
+    final resolved = <String>{};
+    final fallback = <String>{};
+    for (final name in names) {
+      final families = _resolve(name);
+      if (families.isEmpty) continue;
+      resolved.add(families.first);
+      fallback.addAll(families.skip(1));
+    }
+    resolved.addAll(fallback);
+    if (resolved.length == 1 && resolved.first == 'Times New Roman') {
+      resolved.addAll(_resolve('serif'));
+    }
+    if (resolved.isNotEmpty) {
+      // fwfh maps each CSS literal to a separate Flutter family.
+      styles['font-family'] = resolved.map((name) => '"$name"').join(',');
+    }
+    return styles;
+  }
+
+  static final _escape = RegExp(r'\\([0-9a-fA-F]{1,6})\s?');
+  static final _separator = RegExp(r'[\s_-]+');
+  static final _quotes = RegExp('["\']');
+  static final _invalid = RegExp(r'[;{}\\\x00-\x1f]');
+
+  Iterable<String> _names(String? value) sync* {
+    if (value == null) return;
+    for (final part in value.split(',')) {
+      final name = part
+          .replaceAllMapped(_escape, (match) {
+            final code = int.parse(match[1]!, radix: 16);
+            return code > 0 && code <= 0x10ffff ? String.fromCharCode(code) : '';
+          })
+          .replaceAll(_quotes, '')
+          .trim();
+      if (name.isEmpty || name.contains(_invalid)) continue;
+      yield name;
+    }
+  }
+
+  List<String> _resolve(String name) {
+    final key = name.toLowerCase().replaceAll(_separator, '');
+    final families = switch (key) {
+      'inherit' || 'unset' => const <String>[],
+      'initial' || 'revert' || 'serif' => platform == TargetPlatform.windows
+          ? const ['Times New Roman', 'SimSun']
+          : const ['serif'],
+      'sansserif' => platform == TargetPlatform.windows
+          ? const ['Arial', 'Microsoft YaHei']
+          : const ['sans-serif'],
+      'timesnewroman' || 'timesnewromanpsmt' => const ['Times New Roman'],
+      '宋体' || 'simsun' => const ['SimSun'],
+      '新宋体' || 'nsimsun' => const ['NSimSun'],
+      '黑体' || 'simhei' => const ['SimHei'],
+      '微软雅黑' || 'microsoftyahei' => const ['Microsoft YaHei'],
+      '等线' => const ['DengXian'],
+      '仿宋' || '仿宋体' || 'fangsong' => const ['FangSong'],
+      '仿宋gb2312' || 'fangsonggb2312' => const ['FangSong_GB2312', 'FangSong'],
+      '楷体' || 'kaiti' => const ['KaiTi'],
+      '楷体gb2312' || 'kaitigb2312' => const ['KaiTi_GB2312', 'KaiTi'],
+      '华文楷体' || 'stkaiti' => const ['STKaiti', 'KaiTi'],
+      '华文仿宋' || 'stfangsong' => const ['STFangsong', 'FangSong'],
+      '华文宋体' || 'stsong' => const ['STSong', 'SimSun'],
+      '华文中宋' || 'stzhongsong' => const ['STZhongsong', 'SimSun'],
+      '方正仿宋gbk' || 'fzfangsongz02' => const ['FZFangSong-Z02', 'FangSong'],
+      '方正楷体gbk' || 'fzkaiz03' => const ['FZKai-Z03', 'KaiTi'],
+      '方正小标宋简体' || 'fzxiaobiaosongb05s' =>
+        const ['FZXiaoBiaoSong-B05S', 'STZhongsong', 'SimSun'],
+      '方正小标宋gbk' || 'fzxiaobiaosongb05' =>
+        const ['FZXiaoBiaoSong-B05', 'STZhongsong', 'SimSun'],
+      _ => [name],
+    };
+    if (platform != TargetPlatform.android && platform != TargetPlatform.iOS) {
+      return families;
+    }
+    if (families.isEmpty) return families;
+    if (families.last == 'KaiTi') return const ['LXGWWenKai'];
+    if (const {'FangSong', 'SimSun', 'NSimSun', 'serif'}.contains(families.last)) {
+      return [
+        ...families,
+        if (platform == TargetPlatform.iOS) 'Songti SC',
+        'serif',
+      ];
+    }
+    return families;
+  }
 }
 
 class _NoticeImage extends StatefulWidget {
   const _NoticeImage({
+    required this.images,
+    required this.source,
     this.url,
     this.bytes,
     required this.loadAsset,
     required this.onOpen,
   });
+  final Set<_NoticeImageState> images;
+  final String source;
   final Uri? url;
   final Uint8List? bytes;
   final NoticeBodyAssetLoader loadAsset;
@@ -671,22 +890,36 @@ class _NoticeImage extends StatefulWidget {
 }
 
 class _NoticeImageState extends State<_NoticeImage> {
-  final _tag = Object();
-  bool _viewing = false;
-  Future<void> _open(Uint8List bytes) async {
-    if (_viewing) return;
-    if (Platform.isAndroid || Platform.isIOS) setState(() => _viewing = true);
-    try {
-      await widget.onOpen(bytes, _tag);
-    } finally {
-      if (mounted && _viewing) setState(() => _viewing = false);
-    }
+  final tag = GlobalKey();
+  // While paging, the opening Hero still owns a placeholder. Restore its
+  // thumbnail and hide only the current one until the route begins to pop.
+  bool? _previewed;
+  void setPreviewed(bool? value) {
+    if (mounted && _previewed != value) setState(() => _previewed = value);
   }
+
+  bool get visible {
+    final box = tag.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return false;
+    final rect = MatrixUtils.transformRect(
+      box.getTransformTo(null),
+      Offset.zero & box.size,
+    );
+    return rect.overlaps(Offset.zero & MediaQuery.sizeOf(context));
+  }
+
   late Future<Uint8List> _future;
   @override
   void initState() {
     super.initState();
+    widget.images.add(this);
     _load();
+  }
+
+  @override
+  void dispose() {
+    widget.images.remove(this);
+    super.dispose();
   }
 
   @override
@@ -719,28 +952,34 @@ class _NoticeImageState extends State<_NoticeImage> {
               cursor: SystemMouseCursors.zoomIn,
               child: SelectionContainer.disabled(
                 child: GestureDetector(
-                  onTap: () => _open(snapshot.data!),
+                  onTap: () => widget.onOpen(snapshot.data!, tag),
                   onSecondaryTapDown: (details) => showEcjtuImageMenu(
                     context,
                     details.globalPosition,
                     bytes: snapshot.data!,
                   ),
                   child: Hero(
-                    tag: _tag,
-                    createRectTween: (a,b) => RectTween(begin:a,end:b),
-                    flightShuttleBuilder: (_, _, _, _, _) => Image.memory(snapshot.data!, fit: BoxFit.contain),
-                    child: Opacity(
-                      opacity: _viewing ? 0 : 1,
+                    key: tag,
+                    tag: tag,
+                    createRectTween: (a, b) => RectTween(begin: a, end: b),
+                    placeholderBuilder: _previewed == false
+                        ? (_, size, child) =>
+                              SizedBox.fromSize(size: size, child: child)
+                        : null,
+                    child: Visibility.maintain(
+                      visible: _previewed != true,
                       child: ClipRRect(
-                    borderRadius: BorderRadius.circular(6),
-                    child: Image.memory(
-                      snapshot.data!,
-                      fit: BoxFit.contain,
-                      alignment: Alignment.topLeft,
-                      filterQuality: FilterQuality.medium,
-                      errorBuilder: (_, _, _) => const Text('图片读取失败'),
+                        borderRadius: BorderRadius.circular(6),
+                        child: Image.memory(
+                          snapshot.data!,
+                          fit: BoxFit.contain,
+                          alignment: Alignment.topLeft,
+                          filterQuality: FilterQuality.medium,
+                          errorBuilder: (_, _, _) => const Text('图片读取失败'),
+                        ),
+                      ),
                     ),
-                  ))),
+                  ),
                 ),
               ),
             ),

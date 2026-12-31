@@ -162,9 +162,9 @@ extension _AppShellNavigation on _AppShellState {
     if (_runtime.activeAccount == null ||
         _settings.offlineMode ||
         _experimentSyncState == SettingsSyncState.pending ||
-        (_experimentSyncState != SettingsSyncState.error &&
-            _featureCacheFresh('experiments')))
+        _featureCacheFresh('experiments')) {
       return;
+    }
     try {
       await _loadExperimentsWithRecovery();
     } catch (_) {}
@@ -228,7 +228,8 @@ extension _AppShellNavigation on _AppShellState {
     final schedule = feature == 'schedule';
     if (account == null || _settings.offlineMode) return;
     final failed = (schedule ? _arrangementError : _examRequestErrors[feature]) != null;
-    final fresh = !manual && !failed && _featureCacheFresh(feature);
+    final fresh = !manual && _featureCacheFresh(feature);
+    if (!schedule && fresh) return;
     if (!shouldRequestArrangement(
       pending: schedule ? _arrangementLoading : _examRequestsPending.contains(feature),
       failed: failed,
@@ -287,6 +288,8 @@ extension _AppShellNavigation on _AppShellState {
         ).copyWith(examSources: feature == 'exams' ? sources : null),
         terms: {
           if (feature == 'exams') ...sources.active.terms,
+          if (feature == 'retakes')
+            ..._academicFallback.saved.arrangement.retakeTerms,
           ...?_calendarYearTerms[account.studentId],
           ..._scoreSnapshot.terms,
           ..._academicFallback.saved.arrangement.scheduleTerms,

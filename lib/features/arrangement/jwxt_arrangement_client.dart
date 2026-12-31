@@ -42,7 +42,12 @@ class ArrangementLoadResult {
 
   ArrangementSnapshot applyTo(ArrangementSnapshot previous) {
     final base = scheduleComplete
-        ? snapshot.copyWith(exams: previous.exams, examSources: previous.examSources)
+        ? snapshot.copyWith(
+            exams: previous.exams,
+            examSources: previous.examSources,
+            retakeTerms: previous.retakeTerms,
+            retakesConfirmed: previous.retakesConfirmed,
+          )
         : registrationTermsRead.isEmpty
         ? previous
         : previous.copyWith(
@@ -63,12 +68,21 @@ class ArrangementLoadResult {
     }
     if (!examAvailable && !retakeAvailable) return base;
     bool replaced(ExamRecord record) {
-      final regular = record.type == ExamArrangementType.regular;
-      if (regular ? !examAvailable : !retakeAvailable) return false;
-      return failures.isEmpty ||
-          (regular ? examTermsRead : retakeTermsRead).contains(record.term);
+      if (record.type == ExamArrangementType.regular) {
+        return examAvailable &&
+            (failures.isEmpty || examTermsRead.contains(record.term));
+      }
+      if (!retakeAvailable) return false;
+      return retakeTermsRead.isEmpty
+          ? failures.isEmpty
+          : retakeTermsRead.contains(record.term);
     }
     return base.copyWith(
+      retakeTerms: retakeAvailable
+          ? {...previous.retakeTerms, ...retakeTermsRead}
+          : previous.retakeTerms,
+      retakesConfirmed:
+          previous.retakesConfirmed || (retakeAvailable && failures.isEmpty),
       exams: [
         ...previous.exams.where((row) => !replaced(row)),
         ...snapshot.exams.where(replaced),

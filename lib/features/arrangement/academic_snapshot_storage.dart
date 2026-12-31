@@ -23,6 +23,10 @@ class AcademicSnapshotBundle {
   bool get hasData =>
       arrangement.schedules.isNotEmpty ||
       arrangement.exams.isNotEmpty ||
+      arrangement.examSources?.official.terms.isNotEmpty == true ||
+      arrangement.examSources?.wx.terms.isNotEmpty == true ||
+      arrangement.retakeTerms.isNotEmpty ||
+      arrangement.retakesConfirmed ||
       arrangement.registrations.isNotEmpty ||
       scores.records.isNotEmpty ||
       scores.details.isNotEmpty ||
@@ -202,6 +206,12 @@ class AcademicSnapshotStorage {
     return AcademicSnapshotBundle(
       arrangement: ArrangementSnapshot(
         examSources: primaryArrangement.examSources ?? aliasArrangement.examSources,
+        retakeTerms: {
+          ...aliasArrangement.retakeTerms,
+          ...primaryArrangement.retakeTerms,
+        },
+        retakesConfirmed:
+            primaryArrangement.retakesConfirmed || aliasArrangement.retakesConfirmed,
         schedules: _mergeByKey<ScheduleRecord>(
           aliasArrangement.schedules,
           primaryArrangement.schedules,
@@ -327,6 +337,9 @@ class AcademicSnapshotStorage {
     'officialSchedule': snapshot.officialSchedule,
     'schedules': snapshot.schedules.map(_scheduleToJson).toList(),
     'exams': snapshot.exams.map(_examToJson).toList(),
+    if (snapshot.retakeTerms.isNotEmpty)
+      'retakeTerms': snapshot.retakeTerms.toList(),
+    if (snapshot.retakesConfirmed) 'retakesConfirmed': true,
     if (snapshot.examSources case final sources?) ...{
       'wechatExams': sources.wechat,
       'officialFeed': _feedToJson(sources.official, !sources.wechat),
@@ -358,14 +371,21 @@ class AcademicSnapshotStorage {
     }
     return ArrangementSnapshot(
       officialSchedule: map['officialSchedule'] == true,
-      examSources: map.containsKey('wechatExams') ? ExamSources(
-        wechat: wx, official: feed('officialFeed', !wx), wx: feed('wxFeed', wx),
-      ) : null,
+      examSources: map.containsKey('wechatExams') ||
+              exams.any((row) => row.type == ExamArrangementType.regular)
+          ? ExamSources(
+              wechat: wx,
+              official: feed('officialFeed', !wx),
+              wx: feed('wxFeed', wx),
+            )
+          : null,
       schedules: _list(map['schedules'])
           .map(_scheduleFromJson)
           .whereType<ScheduleRecord>()
           .toList(growable: false),
       exams: exams,
+      retakeTerms: _list(map['retakeTerms']).whereType<String>().toSet(),
+      retakesConfirmed: map['retakesConfirmed'] == true,
       registrations: _list(map['registrations'])
           .map(_registrationFromJson)
           .whereType<RegistrationRecord>()
