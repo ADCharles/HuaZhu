@@ -394,6 +394,7 @@ class MobileSheetViewport extends StatelessWidget {
     Widget? search,
     Widget? footer,
     this.glassHeader = false,
+    this.shadeFooter = true,
     this.headerOverContent,
     this.sourceKey,
   }) : assert(search == null || footer == null),
@@ -402,6 +403,7 @@ class MobileSheetViewport extends StatelessWidget {
   final Widget header, content;
   final Widget? footer;
   final bool glassHeader;
+  final bool shadeFooter;
   final ValueListenable<bool>? headerOverContent;
   static const inset = 84.0;
   @override
@@ -470,7 +472,7 @@ class MobileSheetViewport extends StatelessWidget {
                 right: 0,
                 child: DecoratedBox(
                   decoration: BoxDecoration(
-                    gradient: LinearGradient(
+                    gradient: !shadeFooter ? null : LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
                       stops: const [0, .25, .65, 1],

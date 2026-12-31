@@ -433,7 +433,9 @@ class MobileActionSurface extends StatelessWidget {
     required this.width,
     required this.child,
     this.trailingAperture,
+    this.settings,
   });
+  final liquid.LiquidGlassSettings? settings;
   final double width;
   final Rect? trailingAperture;
   final Widget child;
@@ -446,7 +448,7 @@ class MobileActionSurface extends StatelessWidget {
         child: IosGlassSurface(interactive: true, child: child),
       );
     }
-    final settings = MobileChromeButton.material(context);
+    final settings = this.settings ?? MobileChromeButton.material(context);
     const shape = liquid.LiquidRoundedSuperellipse(borderRadius: 22);
     if (defaultTargetPlatform == TargetPlatform.android && NativeBackdrop.enabled) {
       final sampled = !ui.ImageFilter.isShaderFilterSupported &&

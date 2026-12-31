@@ -1,7 +1,10 @@
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'dart:typed_data';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 Future<String?> saveNativeDocument(
   Uint8List bytes,
@@ -32,15 +35,32 @@ Future<String?> saveNativeDocument(
       };
   final platform = defaultTargetPlatform;
   if (platform == TargetPlatform.android || platform == TargetPlatform.iOS) {
-    return MethodChannel(
+    final channel = MethodChannel(
       platform == TargetPlatform.android
           ? 'ecjtu/android_files'
           : 'ecjtu/ios_files',
-    ).invokeMethod<String>('saveDocument', {
-      'bytes': bytes,
-      'name': name,
-      'mimeType': contentType,
-    });
+    );
+    final args = {'name': name, 'mimeType': contentType};
+    if (platform != TargetPlatform.android || bytes.length < 512 * 1024) {
+      return channel.invokeMethod<String>('saveDocument', {...args, 'bytes': bytes});
+    }
+    // Keep large buffers out of the Android platform channel during the activity transition.
+    final cache = await getTemporaryDirectory();
+    final dir = await cache.createTemp('document-export-');
+    final file = File('${dir.path}/content');
+    try {
+      await file.writeAsBytes(bytes);
+      return await channel.invokeMethod<String>('saveDocument', {
+        ...args, 'staged': p.basename(dir.path),
+      });
+    } finally {
+      try {
+        if (await file.exists()) await file.delete();
+        await dir.delete();
+      } on FileSystemException {
+        // The system can evict cache files while the picker is open.
+      }
+    }
   }
   final location = await getSaveLocation(
     suggestedName: name,

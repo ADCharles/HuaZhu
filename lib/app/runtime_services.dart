@@ -163,6 +163,7 @@ class AppRuntimeServices {
       sessions: sessions,
       preparePortalSession: _prepareNoticePortal,
       recoverPortalSession: _renewRejectedPortal,
+      recoverMobileSession: _renewRejectedMobileNotice,
     );
     mobileMessages = MobileMessagesClient(
       http: http,
@@ -1204,18 +1205,11 @@ class AppRuntimeServices {
     return stored;
   }
 
-  Future<AccountIdentity> recoverActiveNoticeSession() async {
-    final account = activeAccount;
-    if (account == null) throw StateError('请先登录');
-    final identity = account.authMode == AuthMode.mobile
-        ? await authentication.ensureMobilePortalSession(account.studentId)
-        : await authentication.recoverCasPortalSession(account.studentId);
-    if (activeAccount?.studentId != account.studentId ||
-        activeAccount?.authMode != account.authMode) {
-      throw StateError('当前账户已变更');
-    }
-    activeAccount = identity;
-    return identity;
+  Future<void> _renewRejectedMobileNotice(String id) async {
+    final revision = authentication.mobileAccountRevision;
+    authentication.checkMobileAccount(id, revision);
+    await authentication.ensureMobilePortalSession(id, force: true);
+    authentication.checkMobileAccount(id, revision);
   }
 
   Future<bool> hasSavedPassword(String studentId, AuthMode authMode) {
@@ -4103,10 +4097,11 @@ class AppRuntimeServices {
       );
     final account = activeAccount;
     if (account == null) return Future.error(StateError('请先登录'));
-    final attempts = offline ? 1 : 3;
-    Object? lastError;
-    StackTrace? lastStack;
-    for (var attempt = 1; attempt <= attempts; attempt++) {
+    final revision = authentication.mobileAccountRevision;
+    for (var attempt = 1; ; attempt++) {
+      if (authentication.mobileAccountRevision != revision) {
+        throw StateError('当前账户已变更');
+      }
       try {
         return await noticesCalendar.loadNotices(
           studentId: account.studentId,
@@ -4117,40 +4112,12 @@ class AppRuntimeServices {
           keyword: keyword,
           category: category,
         );
-      } on NoticesCalendarRequestException catch (error, stack) {
-        lastError = error;
-        lastStack = stack;
-        if (error.sessionExpired && account.authMode != AuthMode.jwxt) {
-          if (account.authMode == AuthMode.mobile) {
-            noticesCalendar.invalidateMobileNoticeAuthorization(
-              account.studentId,
-            );
-          }
-          try {
-            final identity = await recoverActiveNoticeSession();
-            return await noticesCalendar.loadNotices(
-              studentId: identity.studentId,
-              authMode: identity.authMode,
-              force: force,
-              page: page,
-              offline: offline,
-              keyword: keyword,
-              category: category,
-            );
-          } catch (recoveryError, recoveryStack) {
-            lastError = recoveryError;
-            lastStack = recoveryStack;
-          }
-        }
-      } catch (error, stack) {
-        lastError = error;
-        lastStack = stack;
-      }
-      if (attempt < attempts) {
+      } on NoticesCalendarRequestException catch (error) {
+        if (offline || attempt >= 3 || error.code != 'NOTICE_REQUEST_FAILED' ||
+            error.sessionExpired) rethrow;
         await Future<void>.delayed(Duration(milliseconds: 250 * attempt));
       }
     }
-    Error.throwWithStackTrace(lastError!, lastStack!);
   }
 
   Future<NoticeDetail> loadNoticeDetail(String id, {NoticeItem? notice}) async {
@@ -4158,26 +4125,12 @@ class AppRuntimeServices {
     if (isDemoAccount) return DemoAccounts.noticeDetail(demoAccountIndex, id);
     final account = activeAccount;
     if (account == null) return Future.error(StateError('请先登录'));
-    try {
-      return await noticesCalendar.loadNoticeDetail(
-        studentId: account.studentId,
-        authMode: account.authMode,
-        id: id,
-        notice: notice,
-      );
-    } on NoticesCalendarRequestException catch (error) {
-      if (!error.sessionExpired || account.authMode == AuthMode.jwxt) rethrow;
-      if (account.authMode == AuthMode.mobile) {
-        noticesCalendar.invalidateMobileNoticeAuthorization(account.studentId);
-      }
-      final identity = await recoverActiveNoticeSession();
-      return noticesCalendar.loadNoticeDetail(
-        studentId: identity.studentId,
-        authMode: identity.authMode,
-        id: id,
-        notice: notice,
-      );
-    }
+    return noticesCalendar.loadNoticeDetail(
+      studentId: account.studentId,
+      authMode: account.authMode,
+      id: id,
+      notice: notice,
+    );
   }
 
   Future<Uint8List> loadNoticeAsset(Uri url, {NoticeSource? source}) async {
@@ -4185,38 +4138,12 @@ class AppRuntimeServices {
     final account = activeAccount;
     if (account == null) return Future.error(StateError('请先登录'));
     if (isDemoAccount) return DemoAccounts.noticeAsset(url);
-    if (NoticesCalendarClient.usesPortalDownload(url)) {
-      source = NoticeSource.portal;
-    }
-    try {
-      return await noticesCalendar.loadNoticeAsset(
-        studentId: account.studentId,
-        authMode: account.authMode,
-        url: url,
-        source: source,
-      );
-    } on NoticesCalendarRequestException catch (error) {
-      if (!error.sessionExpired || account.authMode == AuthMode.jwxt) rethrow;
-      if (source == NoticeSource.portal) {
-        await _renewRejectedPortal(account.studentId);
-        return noticesCalendar.loadNoticeAsset(
-          studentId: account.studentId,
-          authMode: account.authMode,
-          url: url,
-          source: source,
-        );
-      }
-      if (account.authMode == AuthMode.mobile) {
-        noticesCalendar.invalidateMobileNoticeAuthorization(account.studentId);
-      }
-      final identity = await recoverActiveNoticeSession();
-      return noticesCalendar.loadNoticeAsset(
-        studentId: identity.studentId,
-        authMode: identity.authMode,
-        url: url,
-        source: source,
-      );
-    }
+    return noticesCalendar.loadNoticeAsset(
+      studentId: account.studentId,
+      authMode: account.authMode,
+      url: url,
+      source: source,
+    );
   }
 
   Future<SchoolCalendarCatalog> loadSchoolCalendars({

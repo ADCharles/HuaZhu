@@ -2904,9 +2904,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         loadNoticeDetail: _runtime.loadNoticeDetail,
         loadNoticeAsset: _runtime.loadNoticeAsset,
         previewSource: (file) {
-          final id = _runtime.activeAccount?.studentId;
-          if (id == null || _runtime.isDemoAccount) return null;
-          return _runtime.noticesCalendar.previewSource(file, id);
+          final account = _runtime.activeAccount;
+          if (account == null || _runtime.isDemoAccount) return null;
+          return _runtime.noticesCalendar.previewSource(
+            file, account.studentId, authMode: account.authMode,
+          );
         },
         loadNoticeItem: (item) => _runtime.loadNoticeDetail(item.id, notice: item),
         loadPortalNoticeAsset: (url) =>

@@ -63,6 +63,7 @@ class MainActivity : FlutterActivity() {
     private var loginActive = false
     private var saveResult: MethodChannel.Result? = null
     private var saveBytes: ByteArray? = null
+    private var saveFile: File? = null
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
         window.decorView.setViewTreeLifecycleOwner(this)
@@ -117,15 +118,28 @@ class MainActivity : FlutterActivity() {
                 }
                 "saveDocument" -> {
                     if (saveResult != null) { result.error("busy", "正在保存其他文件", null); return@setMethodCallHandler }
-                    saveBytes = call.argument<ByteArray>("bytes")
-                    saveResult = result
                     try {
+                        val staged = call.argument<String>("staged")
+                        saveFile = staged?.let {
+                            require(it.matches(Regex("document-export-[a-zA-Z0-9_-]+")))
+                            val local = File(cacheDir, "$it/content")
+                            require(local.canonicalFile == File(cacheDir.canonicalFile, "$it/content") && local.isFile)
+                            local
+                        }
+                        saveBytes = call.argument<ByteArray>("bytes")
+                        require((saveFile == null) != (saveBytes == null))
+                        saveResult = result
                         startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                             addCategory(Intent.CATEGORY_OPENABLE)
                             type = call.argument<String>("mimeType") ?: "application/pdf"
                             putExtra(Intent.EXTRA_TITLE, call.argument<String>("name"))
                         }, 4101)
-                    } catch (error: Exception) { saveResult = null; saveBytes = null; result.error("save", "无法打开文件保存界面", null) }
+                    } catch (error: Exception) {
+                        saveResult = null
+                        saveBytes = null
+                        saveFile = null
+                        result.error("save", "无法打开文件保存界面", null)
+                    }
                 }
                 "installUpdate" -> {
                     if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
@@ -170,13 +184,22 @@ class MainActivity : FlutterActivity() {
         if (requestCode != 4101) return
         val result = saveResult ?: return
         val bytes = saveBytes
+        val source = saveFile
         saveResult = null
         saveBytes = null
+        saveFile = null
         val uri = data?.data
         if (resultCode != Activity.RESULT_OK || uri == null) { result.success(null); return }
         Thread {
             try {
-                contentResolver.openOutputStream(uri)?.use { it.write(bytes ?: byteArrayOf()) } ?: throw Exception("empty stream")
+                val output = contentResolver.openOutputStream(uri, "wt") ?: throw Exception("empty stream")
+                output.use { stream ->
+                    if (source != null) {
+                        source.inputStream().use { it.copyTo(stream, 64 * 1024) }
+                    } else {
+                        stream.write(requireNotNull(bytes))
+                    }
+                }
                 runOnUiThread { result.success(uri.toString()) }
             } catch (error: Exception) { runOnUiThread { result.error("save", "文件保存失败", null) } }
         }.start()

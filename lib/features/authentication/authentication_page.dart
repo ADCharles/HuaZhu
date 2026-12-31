@@ -343,7 +343,13 @@ class _AuthenticationPageState extends State<AuthenticationPage> {
                           curve: const Cubic(.2, .8, .2, 1),
                           child: ExcludeSemantics(
                             excluding: !waiting,
-                            child: _buildLoginWait(),
+                            child: TickerMode(
+                              enabled: waiting,
+                              key: waiting
+                                  ? const ValueKey('authentication-wait')
+                                  : null,
+                              child: _buildLoginWait(),
+                            ),
                           ),
                         ),
                       ),

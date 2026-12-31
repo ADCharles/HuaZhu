@@ -4668,7 +4668,10 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     return 0;
   }
   if (message == kTrayMessage && tray_registered_) {
-    if (lparam == WM_LBUTTONDBLCLK) OpenWindow();
+    if (lparam == WM_LBUTTONUP || lparam == NIN_SELECT || lparam == NIN_KEYSELECT) {
+      OpenWindow();
+      return 0;
+    }
     if (lparam == WM_RBUTTONUP || lparam == WM_CONTEXTMENU) {
       HMENU menu = CreatePopupMenu();
       AppendMenu(menu, MF_STRING, 1, primary_ ? L"打开应用" : L"打开浏览器");

@@ -1098,7 +1098,7 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
                 onTapUrl: (href) async {
                   final file = NoticesCalendarClient.inlineAttachment(detail, href);
                   if (file != null) {
-                    if (canPreviewAttachment(file)) {
+                    if (_canPreview(file)) {
                       await _previewAttachment(file, detail.source);
                     } else {
                       await _downloadNoticeAsset(file, _assetLoader(detail.source));
@@ -1125,7 +1125,7 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
                 for (final attachment in attachments)
                   _AttachmentRow(
                     attachment: attachment,
-                    onPreview: _downloads.contains(attachment.url) || !canPreviewAttachment(attachment)
+                    onPreview: !_canPreview(attachment)
                         ? null
                         : () => _previewAttachment(attachment, detail.source),
                     onDownload: _downloads.contains(attachment.url)
@@ -1670,6 +1670,11 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
     }
   }
 
+  bool _canPreview(NoticeAttachment file) => canPreviewAttachment(
+    file,
+    canConvert: !_localOnly && widget.previewSource?.call(file) != null,
+  );
+
   Future<void> _previewAttachment(NoticeAttachment file, NoticeSource source) {
     final load = _assetLoader(source);
     return showNoticeAttachmentPreview(
@@ -2159,7 +2164,7 @@ class _AttachmentRow extends StatelessWidget {
           spacing: 8,
           runSpacing: 6,
           children: [
-            if (onPreview != null) action('预览', onPreview),
+            if (onPreview != null) action('预览', onDownload == null ? null : onPreview),
             action(onDownload == null ? '下载中…' : '下载', onDownload),
           ],
         );

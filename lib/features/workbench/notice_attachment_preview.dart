@@ -50,7 +50,10 @@ String _typeOf(NoticeAttachment file) {
   return '';
 }
 
-bool canPreviewAttachment(NoticeAttachment file) => _typeOf(file).isNotEmpty;
+bool canPreviewAttachment(NoticeAttachment file, {bool canConvert = true}) {
+  final type = _typeOf(file);
+  return type.isNotEmpty && (canConvert || !_documents.contains(type));
+}
 
 String readNoticeAttachmentText((Uint8List, String) input) {
   final (bytes, ext) = input;
@@ -85,7 +88,11 @@ Future<void> showNoticeAttachmentPreview(
   Widget viewer(BuildContext _) =>
       _AttachmentViewer(file: file, load: load, source: source, mobile: mobile);
   final result = mobile
-      ? await showMobileSheet<_Download>(context: context, builder: viewer)
+      ? await showMobileSheet<_Download>(
+          context: context,
+          builder: viewer,
+          handOffAfterDismissal: true,
+        )
       : await showEcjtuDialog<_Download>(context: context, builder: viewer);
   if (result == null || !context.mounted || !RemoteFeatures.attachments) return;
   if (result.bytes != null) {
@@ -185,13 +192,7 @@ class _AttachmentViewerState extends State<_AttachmentViewer> {
       return (original: bytes, content: bytes);
     }
 
-    Uint8List bytes;
-    try {
-      bytes = await widget.load(file.url);
-    } catch (_) {
-      if (source == null || !mounted || !RemoteFeatures.attachments) rethrow;
-      bytes = await source.original();
-    }
+    final bytes = await widget.load(file.url);
     try {
       return await parse(bytes);
     } catch (_) {
@@ -421,6 +422,55 @@ class _AttachmentViewerState extends State<_AttachmentViewer> {
       ),
     ];
     if (mobile && table) return Row(children: zoomActions);
+    Widget pageActions(NoticeDocument document) => ValueListenableBuilder<int>(
+      valueListenable: page,
+      builder: (_, value, _) => Row(
+        children: [
+          PreviewAction(
+            '上一页',
+            CupertinoIcons.chevron_left,
+            value > 1 ? () => pages.currentState?.go(value - 1) : null,
+          ),
+          label('$value / ${document.count}'),
+          PreviewAction(
+            '下一页',
+            CupertinoIcons.chevron_right,
+            value < document.count
+                ? () => pages.currentState?.go(value + 1)
+                : null,
+          ),
+        ],
+      ),
+    );
+    final multipage = content is NoticeDocument && content.count > 1;
+    if (mobile && content is NoticeDocument) {
+      return LayoutBuilder(builder: (context, box) {
+        final width = math.min(box.maxWidth, multipage ? 312.0 : 146.0);
+        if (multipage && width < 244) {
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              PreviewActionGroup(width: 150, overPaper: true, child: pageActions(content)),
+              const SizedBox(height: 8),
+              PreviewActionGroup(width: 146, overPaper: true, child: Row(children: zoomActions)),
+            ],
+          );
+        }
+        return Center(
+          child: PreviewActionGroup(
+            width: width,
+            overPaper: true,
+            child: Row(children: [
+              if (multipage) ...[
+                Expanded(child: pageActions(content)),
+                Container(width: 1, height: 20, color: colors.text.withValues(alpha: .20)),
+              ],
+              Expanded(child: Row(children: zoomActions)),
+            ]),
+          ),
+        );
+      });
+    }
     final compact = mobile && MediaQuery.sizeOf(context).width < 350;
     return Wrap(
       alignment: WrapAlignment.center,
@@ -428,25 +478,7 @@ class _AttachmentViewerState extends State<_AttachmentViewer> {
       spacing: 10,
       runSpacing: 6,
       children: [
-        if (content is NoticeDocument && content.count > 1)
-          ValueListenableBuilder<int>(
-            valueListenable: page,
-            builder: (_, value, _) => group(compact ? 132 : 150, [
-              PreviewAction(
-                '上一页',
-                CupertinoIcons.chevron_left,
-                value > 1 ? () => pages.currentState?.go(value - 1) : null,
-              ),
-              label('$value / ${content.count}'),
-              PreviewAction(
-                '下一页',
-                CupertinoIcons.chevron_right,
-                value < content.count
-                    ? () => pages.currentState?.go(value + 1)
-                    : null,
-              ),
-            ]),
-          ),
+        if (multipage) group(150, [Expanded(child: pageActions(content))]),
         if (table)
           group(44, [
             PreviewAction(
@@ -549,6 +581,7 @@ class _AttachmentViewerState extends State<_AttachmentViewer> {
                 ),
               ),
               footer: controls,
+              shadeFooter: content is! NoticeDocument,
             ),
     );
   }

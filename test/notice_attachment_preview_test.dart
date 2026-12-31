@@ -78,7 +78,6 @@ void main() {
                     download = data;
                   },
                   source: NoticePreviewSource(
-                    original: () => fail('original available'),
                     pages: (_) => fail('no conversion needed'),
                     image: (_) => fail('no rasterization needed'),
                   ),
@@ -193,6 +192,10 @@ void main() {
         expect(find.byType(MobileGlassSearch), findsNothing);
       }
       await t.tap(find.bySemanticsLabel('下载').hitTestable().first);
+      if (phone) {
+        await t.pump();
+        expect(download, isNull);
+      }
       await t.pumpAndSettle();
       expect(download, same(csv));
       expect(t.takeException(), isNull);
@@ -317,7 +320,6 @@ void main() {
     final calls = <int>[];
     int saves = 0, reads = 0;
     final source = NoticePreviewSource(
-      original: () async => throw StateError('unneeded'),
       pages: (start) async {
         calls.add(start);
         return (

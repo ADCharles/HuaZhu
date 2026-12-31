@@ -218,6 +218,7 @@ class SmartWorkTileGrid extends StatefulWidget {
 }
 
 const _tileGap = 8.0;
+double _tileInset(bool compact) => compact ? 4 : 8;
 typedef _TileStyle = ({
   bool mobile,
   TextStyle text,
@@ -263,7 +264,7 @@ class _TileLayout {
   );
 
   double height(Iterable<String> titles) {
-    final maxWidth = math.max(1.0, tileWidth - 18);
+    final maxWidth = math.max(1.0, tileWidth - 2 * (_tileInset(compact) + 1));
     final painter = TextPainter(
       textDirection: style.direction,
       textScaler: style.scaler,
@@ -417,6 +418,21 @@ class _SmartWorkMenuTileState extends State<SmartWorkMenuTile> {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final mobile = workbenchPhoneLayout(context);
     final colors = EcjtuGlass.of(context);
+    final title = Text(
+      widget.title,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      textAlign: TextAlign.center,
+      style: TextStyle(
+        color: EcjtuColors.textFrom(
+          context,
+          dark ? const Color(0xFFD6E6F3) : EcjtuColors.smartWorkCardText,
+        ),
+        fontSize: EcjtuMetrics.fontBodyFor(size),
+        fontWeight: FontWeight.w600,
+        height: 1.3,
+      ),
+    );
     return Material(
       type: MaterialType.transparency,
       child: MouseRegion(
@@ -430,9 +446,9 @@ class _SmartWorkMenuTileState extends State<SmartWorkMenuTile> {
           child: Container(
             constraints: BoxConstraints(minHeight: widget.compact ? 74 : 82),
             padding: EdgeInsets.fromLTRB(
-              8,
+              _tileInset(widget.compact),
               widget.compact ? 10 : 12,
-              8,
+              _tileInset(widget.compact),
               widget.compact ? 8 : 10,
             ),
             decoration: BoxDecoration(
@@ -489,29 +505,60 @@ class _SmartWorkMenuTileState extends State<SmartWorkMenuTile> {
                           : EcjtuColors.smartWorkIcon),
                 ),
                 const SizedBox(height: 1),
-                Text(
-                  widget.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: EcjtuColors.textFrom(
-                      context,
-                      (dark
-                          ? const Color(0xFFD6E6F3)
-                          : EcjtuColors.smartWorkCardText),
+                if (widget.compact)
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.topCenter,
+                      child: _CompactTileLabel(title),
                     ),
-                    fontSize: EcjtuMetrics.fontBodyFor(size),
-                    fontWeight: FontWeight.w600,
-                    height: 1.3,
-                  ),
-                ),
+                  )
+                else
+                  title,
               ],
             ),
           ),
         ),
       ),
     );
+  }
+}
+
+class _CompactTileLabel extends StatelessWidget {
+  const _CompactTileLabel(this.label);
+  final Text label;
+
+  @override
+  Widget build(BuildContext context) {
+    final title = label.data!;
+    final font = DefaultTextStyle.of(context).style.merge(label.style);
+    final scaler = MediaQuery.textScalerOf(context);
+    final em = scaler.scale(font.fontSize!);
+    return LayoutBuilder(builder: (context, bounds) {
+      if (title.length * em < bounds.maxWidth || title.contains('\n')) {
+        return label;
+      }
+      final painter = TextPainter(
+        text: TextSpan(text: title, style: font),
+        textScaler: scaler,
+        textDirection: Directionality.of(context),
+        maxLines: 2,
+      );
+      try {
+        painter.layout(maxWidth: bounds.maxWidth);
+        final lines = painter.computeLineMetrics();
+        if (painter.didExceedMaxLines || lines.length != 2 ||
+            lines.last.width > em * 1.5) {
+          return label;
+        }
+        // Constrain the line break without changing the searchable label.
+        final width = math.max(1.0, lines.first.width - em * .5);
+        painter.layout(maxWidth: width);
+        if (painter.didExceedMaxLines) return label;
+        return SizedBox(width: width, child: label);
+      } finally {
+        painter.dispose();
+      }
+    });
   }
 }
 

@@ -12,7 +12,9 @@ class PreviewActionGroup extends StatelessWidget {
     super.key,
     required this.width,
     required this.child,
+    this.overPaper = false,
   });
+  final bool overPaper;
   final double width;
   final Widget child;
 
@@ -27,6 +29,13 @@ class PreviewActionGroup extends StatelessWidget {
         IgnorePointer(
           child: MobileActionSurface(
             width: width,
+            settings: overPaper
+                ? MobileChromeButton.overText(context).copyWith(
+                    glassColor: EcjtuGlass.of(context).dark
+                        ? const Color(0xCA1C1C1E)
+                        : const Color(0xD9FFFFFF),
+                  )
+                : null,
             child: const SizedBox.expand(),
           ),
         ),

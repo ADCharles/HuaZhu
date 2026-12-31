@@ -37,6 +37,7 @@ class SchoolRequest {
     this.sessionOverride,
     this.captureSession = true,
     this.timeout = const Duration(seconds: 30),
+    this.idleTimeout,
   });
 
   final String method;
@@ -51,6 +52,7 @@ class SchoolRequest {
   final SessionSnapshot? sessionOverride;
   final bool captureSession;
   final Duration timeout;
+  final Duration? idleTimeout;
 }
 
 class SchoolResponse {
@@ -621,8 +623,8 @@ class SchoolHttpClient {
     }
 
     final abort = Completer<void>();
-    Future<T> withinDeadline<T>(Future<T> operation) => operation.timeout(
-      remaining(),
+    Future<T> withinDeadline<T>(Future<T> operation, [Duration? cap]) => operation.timeout(
+      cap != null && cap < remaining() ? cap : remaining(),
       onTimeout: () {
         if (!abort.isCompleted) abort.complete();
         throw TimeoutException('连接学校服务超时', request.timeout);
@@ -684,12 +686,20 @@ class SchoolHttpClient {
         }
         late final http.StreamedResponse streamed;
         try {
-          streamed = await withinDeadline(_client!.send(httpRequest));
+          streamed = await withinDeadline(_client!.send(httpRequest), request.idleTimeout);
         } on TlsException catch (error) {
           await SchoolTlsDiagnostics.record(error, uri.host);
           rethrow;
         }
-        final bytes = await withinDeadline(streamed.stream.toBytes());
+        final idle = request.idleTimeout;
+        final stream = idle == null ? streamed.stream : http.ByteStream(
+          streamed.stream.timeout(idle, onTimeout: (sink) {
+            if (!abort.isCompleted) abort.complete();
+            sink.addError(TimeoutException('读取学校服务超时', idle));
+            sink.close();
+          }),
+        );
+        final bytes = await withinDeadline(stream.toBytes());
         remaining();
         final headers = Map<String, String>.unmodifiable(streamed.headers);
         if (studentId != null && request.captureSession) {
@@ -721,7 +731,7 @@ class SchoolHttpClient {
             statusCode: status,
             uri: streamed.request?.url ?? uri,
             headers: headers,
-            bytes: Uint8List.fromList(bytes),
+            bytes: bytes,
           );
         }
 

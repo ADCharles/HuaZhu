@@ -1,6 +1,7 @@
 import 'notices_content_cache.dart';
 import '../../app/business_updates.dart';
 import 'notice_aliases.dart';
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -12,8 +13,10 @@ import '../../data/app_models.dart';
 import '../../data/http_cookie_jar.dart';
 import '../../data/network_diagnostics.dart';
 import '../../data/school_http_client.dart';
+import '../../data/school_network_exception.dart';
 import '../../data/service_contract.dart';
 import '../../data/session_store.dart';
+import '../authentication/authentication_models.dart' show AuthenticationException;
 import 'notices_calendar_models.dart';
 
 class NoticesCalendarClient {
@@ -22,6 +25,7 @@ class NoticesCalendarClient {
     required this.sessions,
     this.preparePortalSession,
     this.recoverPortalSession,
+    this.recoverMobileSession,
   });
 
   Duration contentCacheLifetime = const Duration(minutes: 5);
@@ -31,6 +35,7 @@ class NoticesCalendarClient {
   final PersistentSessionStore sessions;
   final Future<void> Function(String studentId)? preparePortalSession;
   final Future<void> Function(String studentId)? recoverPortalSession;
+  final Future<void> Function(String studentId)? recoverMobileSession;
   final _noticeGenerations = <String, int>{};
   final _listVersions = <(String, NoticeSource), int>{};
 
@@ -122,7 +127,9 @@ class NoticesCalendarClient {
 
   void invalidateMobileNoticeAuthorization(String studentId) {}
 
-  NoticePreviewSource? previewSource(NoticeAttachment file, String studentId) => null;
+  NoticePreviewSource? previewSource(
+    NoticeAttachment file, String studentId, {required AuthMode authMode}
+  ) => null;
 
   static bool usesPortalDownload(Uri url) => false;
 

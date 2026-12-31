@@ -2,10 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:path_provider/path_provider.dart';
 import '../update/update_models.dart';
 
 class NoticesContentCache {
+  static Future<String> _digest(Uint8List bytes) async =>
+      bytes.length < 256 * 1024 ? sha256Bytes(bytes) : await compute(sha256Bytes, bytes);
   NoticesContentCache._({this.handbooks = false});
   final bool handbooks;
   static final handbookLibrary = NoticesContentCache._(handbooks: true);
@@ -38,7 +41,7 @@ class NoticesContentCache {
             'key': key,
             if (version != null) 'version': version,
             'at': at.toIso8601String(),
-            'sha256': sha256Bytes(bytes),
+            'sha256': await _digest(bytes),
           }),
           flush: true,
         );
@@ -116,7 +119,7 @@ class NoticesContentCache {
         return null;
       }
       final bytes = await data.readAsBytes();
-      if (sha256Bytes(bytes) != info['sha256'] ||
+      if (await _digest(bytes) != info['sha256'] ||
           (lifetime != null && !_fresh(at, lifetime))) {
         return null;
       }

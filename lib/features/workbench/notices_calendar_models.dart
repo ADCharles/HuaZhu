@@ -128,8 +128,7 @@ class NoticePage {
 }
 
 class NoticePreviewSource {
-  const NoticePreviewSource({required this.original, required this.pages, required this.image});
-  final Future<Uint8List> Function() original;
+  const NoticePreviewSource({required this.pages, required this.image});
   final Future<NoticePageWindow> Function(int start) pages;
   final Future<Uint8List> Function(Uri page) image;
 }
