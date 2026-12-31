@@ -118,18 +118,20 @@ class _ScoreDetailsPageState extends State<ScoreDetailsPage> {
 
   void _updateResults() {
     if (!identical(_snapshot, widget.snapshot)) {
-      if (_snapshot?.studentId != widget.snapshot.studentId) _rows = null;
+      if (_snapshot?.studentId != widget.snapshot.studentId) {
+        _rows = null;
+        _selectedFilter = 'all';
+      }
       _snapshot = widget.snapshot;
-      _terms = widget.snapshot.terms;
+      _terms = widget.snapshot.detailTerms;
       final years =
           _terms.map(_yearOf).where((year) => year.isNotEmpty).toSet().toList()
             ..sort((left, right) => right.compareTo(left));
       _filters = ['all', ...years.map((year) => 'year:$year'), ..._terms];
+      if (!_filters.contains(_selectedFilter)) _selectedFilter = 'all';
       _selection = null;
     }
-    final selectedFilter = _filters.contains(_selectedFilter)
-        ? _selectedFilter
-        : 'all';
+    final selectedFilter = _selectedFilter;
     final query = _query.trim().toLowerCase();
     if (_selection == (selectedFilter, query)) return;
     _selection = (selectedFilter, query);

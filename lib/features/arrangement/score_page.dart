@@ -97,6 +97,8 @@ class _ScoresPageState extends State<ScoresPage> {
   final _plannedScoreControllers = <String, TextEditingController>{};
   final _includeOverrides = <String, bool>{};
   final _plannedCourses = <String, PlannedCourse>{};
+  late List<String> _recordTerms;
+  late List<String> _courseFilters;
   String _selectedTerm = 'all';
   String _selectedPlannerTerm = '';
   String _visiblePlannerTerm = '';
@@ -136,7 +138,14 @@ class _ScoresPageState extends State<ScoresPage> {
   void initState() {
     super.initState();
     _selectedTerm = widget.selectedTerm;
+    _updateCourseFilters();
     _loadPlanner(widget.studentId);
+  }
+
+  void _updateCourseFilters() {
+    _recordTerms = widget.snapshot.recordTerms;
+    _courseFilters = ['all', ..._yearFilterValues(_recordTerms), ..._recordTerms];
+    if (!_courseFilters.contains(_selectedTerm)) _selectedTerm = 'all';
   }
 
   @override
@@ -144,27 +153,33 @@ class _ScoresPageState extends State<ScoresPage> {
     super.didUpdateWidget(oldWidget);
     // Merging detail results creates a new list even when every course
     // record is unchanged. Keep the directory mounted under the transition.
-    if (oldWidget.studentId != widget.studentId ||
-        oldWidget.snapshot.studentId != widget.snapshot.studentId ||
+    final accountChanged =
+        oldWidget.studentId != widget.studentId ||
+        oldWidget.snapshot.studentId != widget.snapshot.studentId;
+    if (accountChanged ||
         !listEquals(oldWidget.snapshot.records, widget.snapshot.records)) {
       _scoreDirectory = null;
       _courseSections.clear();
       _compactCourses = null;
       _completedByTerm = null;
       _recordsSource = null;
+      if (accountChanged ||
+          (!oldWidget.synced && oldWidget.snapshot.records.isEmpty)) {
+        _selectedTerm = widget.selectedTerm;
+      }
+      _updateCourseFilters();
     } else if (_showScoreDetails &&
         (!listEquals(oldWidget.registrations, widget.registrations) ||
-            oldWidget.selectedTerm != widget.selectedTerm ||
-            (!identical(oldWidget.snapshot, widget.snapshot) &&
-                !listEquals(oldWidget.snapshot.terms, widget.snapshot.terms)))) {
+            oldWidget.selectedTerm != widget.selectedTerm)) {
       _scoreDirectory = null;
     }
     if (oldWidget.studentId != widget.studentId) {
       _loadPlanner(widget.studentId);
     }
-    if (oldWidget.selectedTerm != widget.selectedTerm &&
-        _selectedTerm != widget.selectedTerm) {
-      _selectedTerm = widget.selectedTerm;
+    if (oldWidget.selectedTerm != widget.selectedTerm) {
+      _selectedTerm = _courseFilters.contains(widget.selectedTerm)
+          ? widget.selectedTerm
+          : 'all';
     }
   }
 
@@ -360,7 +375,6 @@ class _ScoresPageState extends State<ScoresPage> {
       return _scoreFrame(status);
     }
     final records = _effectiveRecords;
-    final terms = widget.snapshot.terms;
     final filtered = _filterRecords(records);
     final history = _summaryFor(records);
     final pending = _plannedEntries(widget.registrations);
@@ -479,7 +493,7 @@ class _ScoresPageState extends State<ScoresPage> {
         child: ValueListenableBuilder<String>(
           valueListenable: _courseQueryValue,
           builder: (context, _, _) =>
-              _buildCourseSection(context, terms, filtered),
+              _buildCourseSection(context, _courseFilters, filtered),
         ),
       ),
     );
@@ -819,9 +833,7 @@ class _ScoresPageState extends State<ScoresPage> {
   }
 
   List<ScoreSummary> _termSummaries(List<ScoreRecord> records) {
-    final terms = records.map((record) => record.term).toSet().toList()
-      ..sort((left, right) => right.compareTo(left));
-    return terms.map((term) {
+    return _recordTerms.map((term) {
       final summary = _summaryFor(records, term);
       return ScoreSummary(
         term: term,
@@ -1295,14 +1307,9 @@ class _ScoresPageState extends State<ScoresPage> {
 
   Widget _buildCourseSection(
     BuildContext context,
-    List<String> terms,
+    List<String> options,
     List<ScoreRecord> records,
   ) {
-    final options = <String>['all', ..._yearFilterValues(terms), ...terms];
-    if (!options.contains(_selectedTerm) &&
-        RegExp(r'^\d{4}\.[12]$').hasMatch(_selectedTerm)) {
-      options.add(_selectedTerm);
-    }
     final query = _courseQuery.trim().toLowerCase();
     final visibleRecords = query.isEmpty
         ? records

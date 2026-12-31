@@ -71,6 +71,107 @@ void main() {
     expect(status, findsNothing);
   });
 
+  testWidgets('成绩筛选只列本页有记录的学年和学期，忽略已失效的选择', (tester) async {
+    const snapshot = ScoreSnapshot(
+      records: [
+        ScoreRecord(term: '2026.1', courseName: '操作系统', credit: 3, finalScore: '86'),
+      ],
+      details: {
+        '2027.1': [],
+        '2026.2': [],
+        '2025.2': [
+          ScoreDetailRecord(term: '2025.2', courseName: '程序设计', finalScore: '90'),
+        ],
+      },
+    );
+    await _showPhone(
+      tester,
+      const ScoresPage(snapshot: snapshot, selectedTerm: '2026.2'),
+    );
+    expect(_filter(tester).items, ['all', 'year:2026', '2026.1']);
+    expect(_filter(tester).value, 'all');
+    expect(find.text('操作系统'), findsWidgets);
+    await _showPhone(
+      tester,
+      ScoreDetailsPage(snapshot: snapshot, onBack: () {}),
+    );
+    expect(_filter(tester).items, ['all', 'year:2025', '2025.2']);
+    expect(find.text('程序设计'), findsOneWidget);
+  });
+
+  testWidgets('详情缓存保留空学期，首次出分后显示，数据清空后移除筛选', (tester) async {
+    Widget page(bool published) => ScoreDetailsPage(
+      snapshot: ScoreSnapshot(details: {
+        '2026.2': [
+          if (published)
+            const ScoreDetailRecord(
+              term: '2026.2', courseName: '网络技术', finalScore: '93',
+            ),
+        ],
+      }),
+      onBack: () {},
+    );
+    await _showPhone(tester, page(false));
+    expect(find.byType(EcjtuSelectBox<String>), findsNothing);
+    expect(find.text('暂无成绩详情'), findsOneWidget);
+    await _showPhone(tester, page(true));
+    expect(_filter(tester).items, ['all', 'year:2026', '2026.2']);
+    _filter(tester).onChanged('2026.2');
+    await tester.pumpAndSettle();
+    expect(_filter(tester).value, '2026.2');
+    await _showPhone(tester, page(false));
+    expect(find.byType(EcjtuSelectBox<String>), findsNothing);
+    await _showPhone(tester, page(true));
+    expect(_filter(tester).value, 'all');
+  });
+
+  testWidgets('桌面成绩按总表更新学期，详情缓存不能重新添加空学期', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1440, 960);
+    addTearDown(tester.view.reset);
+    Future<void> show(bool hasGrade) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: EcjtuPageColumn(
+              child: ScoresPage(
+                selectedTerm: '2026.2',
+                snapshot: ScoreSnapshot(
+                  records: [
+                    const ScoreRecord(
+                      term: '2025.1',
+                      courseName: '英语',
+                      credit: 2,
+                      finalScore: '87',
+                    ),
+                    if (hasGrade)
+                      const ScoreRecord(
+                        term: '2026.2',
+                        courseName: '数学',
+                        credit: 3,
+                        finalScore: '92',
+                      ),
+                  ],
+                  details: const {'2026.2': []},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await show(true);
+    expect(_filter(tester).value, '2026.2');
+    await show(false);
+    expect(_filter(tester).items, ['all', 'year:2025', '2025.1']);
+    expect(_filter(tester).value, 'all');
+    await show(true);
+    expect(_filter(tester).value, 'all');
+    expect(_filter(tester).items, contains('2026.2'));
+  });
+
   final android = TargetPlatformVariant.only(TargetPlatform.android);
   testWidgets(
     'fast grade flings paint every visible term and reuse the planner on return',

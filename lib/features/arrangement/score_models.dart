@@ -132,14 +132,24 @@ class ScoreSnapshot {
   final List<CreditRequirement> creditRequirements;
   final String pageGpa;
 
-  List<String> get terms {
-    final values = <String>{
-      ...records.map((record) => record.term),
-      ...details.keys,
-    }.where((term) => term.isNotEmpty).toList();
-    values.sort((left, right) => right.compareTo(left));
-    return values;
-  }
+  // 空列表也表示已查过该学期，查询范围需要保留这些键。
+  List<String> get terms => _sortedTerms({
+    for (final record in records) record.term,
+    ...details.keys,
+  });
+
+  List<String> get recordTerms => _sortedTerms({
+    for (final record in records) record.term,
+  });
+
+  List<String> get detailTerms => _sortedTerms({
+    for (final entry in details.entries)
+      if (entry.value.isNotEmpty) entry.key,
+  });
+
+  static List<String> _sortedTerms(Set<String> terms) =>
+      terms.where((term) => term.isNotEmpty).toList()
+        ..sort((left, right) => right.compareTo(left));
 
   List<ScoreRecord> recordsFor(String? term) {
     if (term == null || term == 'all' || term.isEmpty) return records;

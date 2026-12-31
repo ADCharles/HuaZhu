@@ -1242,7 +1242,7 @@ class AiBridge {
       'updatedAt': account.updatedAt?.toUtc().toIso8601String(),
       'demoMode': account.demoMode,
       ..._scoreCoverage(account),
-      'terms': snapshot.terms,
+      'terms': snapshot.recordTerms,
       'total': records.length,
       'offset': offset,
       'nextOffset': offset + limit < records.length ? offset + limit : null,
