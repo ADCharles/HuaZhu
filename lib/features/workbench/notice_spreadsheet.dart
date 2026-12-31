@@ -623,12 +623,22 @@ class NoticeSpreadsheetState extends State<NoticeSpreadsheet> {
       );
     }
     final search = _searching ? _searchBar(glass) : null;
+    final pannable =
+        !glass.mobile && widget.horizontal != null && widget.vertical != null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         ?search,
         ?tabs,
-        Expanded(child: grid),
+        Expanded(
+          child: pannable
+              ? PreviewMousePan(
+                  horizontal: widget.horizontal!,
+                  vertical: widget.vertical!,
+                  child: grid,
+                )
+              : grid,
+        ),
       ],
     );
   }

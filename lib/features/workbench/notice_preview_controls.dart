@@ -1,4 +1,5 @@
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart'
     show InkWell, Theme, Tooltip, TooltipTriggerMode;
 
@@ -6,6 +7,54 @@ import '../../theme/ecjtu_glass.dart';
 import '../../widgets/mobile_chrome_button.dart';
 import '../../widgets/mobile_glass_search.dart';
 import '../../widgets/mobile_sheet_header.dart';
+
+class PreviewMousePan extends StatefulWidget {
+  const PreviewMousePan({
+    super.key,
+    required this.horizontal,
+    required this.vertical,
+    required this.child,
+  });
+
+  final ScrollController horizontal, vertical;
+  final Widget child;
+
+  @override
+  State<PreviewMousePan> createState() => _PreviewMousePanState();
+}
+
+class _PreviewMousePanState extends State<PreviewMousePan> {
+  bool _dragging = false;
+
+  void _drag(bool active) {
+    if (_dragging != active) setState(() => _dragging = active);
+  }
+
+  void _move(ScrollController controller, double delta) {
+    if (delta == 0 || !controller.hasClients) return;
+    final position = controller.position;
+    if (position.hasContentDimensions) position.pointerScroll(-delta);
+  }
+
+  @override
+  Widget build(BuildContext context) => MouseRegion(
+    cursor: _dragging ? SystemMouseCursors.grabbing : SystemMouseCursors.grab,
+    child: GestureDetector(
+      supportedDevices: const {PointerDeviceKind.mouse},
+      behavior: HitTestBehavior.opaque,
+      excludeFromSemantics: true,
+      dragStartBehavior: DragStartBehavior.down,
+      onPanStart: (_) => _drag(true),
+      onPanUpdate: (details) {
+        _move(widget.horizontal, details.delta.dx);
+        _move(widget.vertical, details.delta.dy);
+      },
+      onPanEnd: (_) => _drag(false),
+      onPanCancel: () => _drag(false),
+      child: widget.child,
+    ),
+  );
+}
 
 class PreviewActionGroup extends StatelessWidget {
   const PreviewActionGroup({

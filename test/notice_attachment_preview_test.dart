@@ -4,12 +4,17 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:two_dimensional_scrollables/two_dimensional_scrollables.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:huazhu/features/workbench/notice_document_pages.dart';
 import 'package:huazhu/data/demo_accounts.dart';
 import 'package:huazhu/theme/ecjtu_theme.dart';
 import 'package:huazhu/widgets/ai_controls_scope.dart';
+import 'package:huazhu/widgets/ecjtu_desktop_shell.dart';
+import 'package:huazhu/widgets/ecjtu_pane_surface.dart';
+import 'package:huazhu/widgets/ecjtu_scaled_surface.dart';
+import 'package:huazhu/widgets/ecjtu_scroll_behavior.dart';
 import 'package:huazhu/widgets/mobile_chrome_button.dart';
 import 'package:huazhu/widgets/mobile_glass_search.dart';
 import 'package:huazhu/widgets/mobile_sheet_header.dart';
@@ -121,6 +126,26 @@ void main() {
         await t.tap(find.byTooltip('切换表格缩放'));
         await t.pumpAndSettle();
         expect(t.getRect(find.text('年份')).right, lessThanOrEqualTo(size.width));
+      }
+      if (!phone) {
+        await t.tap(find.byTooltip('放大'));
+        await t.pumpAndSettle();
+        final table = t.widget<NoticeSpreadsheet>(
+          find.byType(NoticeSpreadsheet),
+        );
+        final x = table.horizontal!.offset;
+        final y = table.vertical!.offset;
+        final mouse = await t.startGesture(
+          t.getCenter(find.byType(TableView)),
+          kind: PointerDeviceKind.mouse,
+        );
+        await mouse.moveBy(const Offset(-12, -14));
+        await mouse.moveBy(const Offset(-32, -40));
+        await mouse.up();
+        await mouse.removePointer();
+        await t.pumpAndSettle();
+        expect(table.horizontal!.offset, greaterThan(x));
+        expect(table.vertical!.offset, greaterThan(y));
       }
       final origin = t.getCenter(find.byTooltip('查找'));
       if (phone) {
@@ -307,6 +332,128 @@ void main() {
       find.descendant(of: find.byType(TableView), matching: find.text('分组说明')),
       findsOneWidget,
     );
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('Windows document stays below the caption and pans in both axes', (
+    t,
+  ) async {
+    t.view.devicePixelRatio = 1.25;
+    t.view.physicalSize = const Size(1600, 1000);
+    addTearDown(t.view.reset);
+    const name = '附件：获奖名单.docx';
+    final scale = ValueNotifier(1.0);
+    addTearDown(scale.dispose);
+    final file = NoticeAttachment(
+      name: name,
+      url: Uri.https('example.invalid', '/file.docx'),
+    );
+    final source = NoticePreviewSource(
+      pages: (_) async => (
+        count: 5,
+        pages: {for (var i = 1; i <= 5; i++) i: file.url},
+      ),
+      image: (_) async => base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      ),
+    );
+    await t.pumpWidget(
+      MaterialApp(
+        theme: EcjtuTheme.dark.copyWith(platform: TargetPlatform.windows),
+        scrollBehavior: const EcjtuScrollBehavior(),
+        home: ValueListenableBuilder<double>(
+          valueListenable: scale,
+          builder: (_, value, child) =>
+              EcjtuScaledSurface(scale: value, child: child!),
+          child: EcjtuPaneSurface(
+            child: Scaffold(
+              body: Builder(
+                builder: (context) => Center(
+                  child: TextButton(
+                    onPressed: () => showNoticeAttachmentPreview(
+                      context,
+                      file,
+                      load: (_) => fail('unexpected original download'),
+                      download: (_) => fail('unexpected save'),
+                      source: source,
+                    ),
+                    child: const Text('预览'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.tap(find.text('预览'));
+    await t.pumpAndSettle();
+    final paper = find.byType(NoticeDocumentPages);
+    final surface = find
+        .descendant(of: find.byType(Dialog), matching: find.byType(Material))
+        .first;
+    for (final value in [1.0, .65, 1.4, 1.0]) {
+      scale.value = value;
+      await t.pumpAndSettle();
+      final bounds = t.getRect(surface);
+      expect(bounds.top, greaterThan(EcjtuDesktopMetrics.titleBarHeight));
+      expect(bounds.bottom, lessThan(800));
+      expect(t.getRect(find.text(name)).top, greaterThan(bounds.top));
+    }
+    await t.tap(find.byTooltip('放大'));
+    await t.pumpAndSettle();
+    expect(find.text('125%'), findsOneWidget);
+    final raster = find.descendant(of: paper, matching: find.byType(RawImage));
+    for (var i = 0; i < 100 && raster.evaluate().isEmpty; i++) {
+      await t.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await t.pump();
+    }
+    expect(raster, findsWidgets);
+    final view = t.widget<NoticeDocumentPages>(paper);
+    Offset offset() => Offset(view.horizontal.offset, view.vertical.offset);
+    final before = offset();
+    expect(before.dx, closeTo(view.horizontal.position.maxScrollExtent / 2, .1));
+    final titlePosition = t.getTopLeft(find.text(name));
+    final controlsPosition = t.getTopLeft(find.byTooltip('下一页'));
+    final mouse = await t.startGesture(
+      t.getCenter(paper) + const Offset(100, 90),
+      kind: PointerDeviceKind.mouse,
+    );
+    await mouse.moveBy(const Offset(-8, -10));
+    await mouse.moveBy(const Offset(-24, -45));
+    await t.pump();
+    expect(offset().dx, closeTo(before.dx + 32, 0.1));
+    expect(offset().dy, closeTo(before.dy + 55, 0.1));
+    expect(t.getTopLeft(find.text(name)), titlePosition);
+    expect(t.getTopLeft(find.byTooltip('下一页')), controlsPosition);
+    await mouse.moveBy(const Offset(300, 260));
+    await t.pump();
+    expect(offset(), Offset.zero);
+    await mouse.up();
+    await mouse.moveTo(t.getCenter(paper));
+    await t.pumpAndSettle();
+    expect(offset(), Offset.zero);
+    await mouse.removePointer();
+    await t.tap(find.byTooltip('还原缩放'));
+    await t.pumpAndSettle();
+    expect(find.text('100%'), findsOneWidget);
+    final verticalDrag = await t.startGesture(
+      t.getCenter(paper),
+      kind: PointerDeviceKind.mouse,
+    );
+    await verticalDrag.moveBy(const Offset(-80, -100));
+    await verticalDrag.up();
+    await verticalDrag.removePointer();
+    await t.pumpAndSettle();
+    expect(offset(), const Offset(0, 100));
+    await t.tap(find.byTooltip('下一页'));
+    await t.pumpAndSettle();
+    expect(find.text('2 / 5'), findsOneWidget);
+    await t.tap(find.bySemanticsLabel('关闭').hitTestable().first);
+    await t.pumpAndSettle();
+    expect(paper, findsNothing);
     expect(t.takeException(), isNull);
   });
 

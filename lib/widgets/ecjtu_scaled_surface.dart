@@ -4,6 +4,15 @@ class EcjtuFontScaleDrag {
   static bool active = false;
 }
 
+class _SurfaceScale extends InheritedWidget {
+  const _SurfaceScale(this.value, {required super.child});
+
+  final double value;
+
+  @override
+  bool updateShouldNotify(_SurfaceScale oldWidget) => value != oldWidget.value;
+}
+
 class EcjtuScaledSurface extends StatelessWidget {
   const EcjtuScaledSurface({
     super.key,
@@ -13,6 +22,9 @@ class EcjtuScaledSurface extends StatelessWidget {
 
   final double scale;
   final Widget child;
+
+  static double scaleOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_SurfaceScale>()?.value ?? 1;
 
   @override
   Widget build(BuildContext context) {
@@ -66,10 +78,13 @@ class EcjtuScaledSurface extends StatelessWidget {
               alignment: Alignment.topLeft,
               child: MediaQuery(
                 data: logicalMediaQuery,
-                child: SizedBox(
-                  width: logicalSize.width,
-                  height: logicalSize.height,
-                  child: child,
+                child: _SurfaceScale(
+                  effectiveScale,
+                  child: SizedBox(
+                    width: logicalSize.width,
+                    height: logicalSize.height,
+                    child: child,
+                  ),
                 ),
               ),
             ),

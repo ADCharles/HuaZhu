@@ -9,7 +9,9 @@ import 'package:flutter/services.dart';
 
 import '../../app/remote_features.dart';
 import '../../theme/ecjtu_glass.dart';
+import '../../widgets/ecjtu_desktop_shell.dart' show EcjtuDesktopMetrics;
 import '../../widgets/ecjtu_dialog.dart';
+import '../../widgets/ecjtu_scaled_surface.dart';
 import '../../widgets/mobile_sheet.dart';
 import '../../widgets/mobile_sheet_header.dart';
 import '../../widgets/mobile_chrome_button.dart';
@@ -85,8 +87,26 @@ Future<void> showNoticeAttachmentPreview(
 }) async {
   if (!canPreviewAttachment(file) || !RemoteFeatures.attachments) return;
   final mobile = EcjtuGlass.of(context).mobile;
-  Widget viewer(BuildContext _) =>
-      _AttachmentViewer(file: file, load: load, source: source, mobile: mobile);
+  Widget viewer(BuildContext context) {
+    final child = _AttachmentViewer(
+      file: file,
+      load: load,
+      source: source,
+      mobile: mobile,
+    );
+    if (mobile || Theme.of(context).platform != TargetPlatform.windows) {
+      return child;
+    }
+    // The window caption is painted above the scaled workspace navigator.
+    final caption =
+        EcjtuDesktopMetrics.titleBarHeight / EcjtuScaledSurface.scaleOf(context);
+    return Padding(
+      padding: EdgeInsets.only(
+        top: math.max(caption, MediaQuery.paddingOf(context).top),
+      ),
+      child: child,
+    );
+  }
   final result = mobile
       ? await showMobileSheet<_Download>(
           context: context,
@@ -240,9 +260,15 @@ class _AttachmentViewerState extends State<_AttachmentViewer> {
         at ?? (area.currentContext?.size?.center(Offset.zero) ?? Offset.zero);
     void adjust(ScrollController c, double anchor) {
       if (!c.hasClients) return;
-      final target = (c.offset + anchor) * factor - anchor;
+      // Pages are centered, including when they are narrower than the viewport.
+      final centered = c == horizontal && preview?.content is NoticeDocument;
+      double origin() => centered
+          ? (c.position.viewportDimension + c.position.maxScrollExtent) / 2
+          : 0;
+      final relative = (c.offset + anchor - origin()) * factor;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || !c.hasClients) return;
+        final target = relative + origin() - anchor;
         c.jumpTo(target.clamp(0, c.position.maxScrollExtent).toDouble());
       });
     }
@@ -311,18 +337,26 @@ class _AttachmentViewerState extends State<_AttachmentViewer> {
           ),
         ),
       );
-    if (content is NoticeDocument)
-      return _pinch(
-        NoticeDocumentPages(
-          key: pages,
-          document: content,
-          insets: insets,
-          zoom: zoom,
-          horizontal: horizontal,
-          vertical: vertical,
-          current: page,
-        ),
+    if (content is NoticeDocument) {
+      final viewer = NoticeDocumentPages(
+        key: pages,
+        document: content,
+        insets: insets,
+        zoom: zoom,
+        horizontal: horizontal,
+        vertical: vertical,
+        current: page,
       );
+      return _pinch(
+        widget.mobile
+            ? viewer
+            : PreviewMousePan(
+                horizontal: horizontal,
+                vertical: vertical,
+                child: viewer,
+              ),
+      );
+    }
     if (content is List<NoticeSheet>) return _table(content);
     return _pinch(
       SingleChildScrollView(
