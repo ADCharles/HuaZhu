@@ -494,6 +494,7 @@ extension _AppShellMobile on _AppShellState {
   }
 
   Future<void> _openWorkbenchLookup() async {
+    _prepareWorkbenchBrowser();
     final owner = _displayAccount?.studentId;
     final selected = await showMobileCatalog(
       context,

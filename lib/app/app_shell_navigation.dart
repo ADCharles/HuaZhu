@@ -490,6 +490,7 @@ extension _AppShellNavigation on _AppShellState {
       _showAccountManager = false;
     });
     void loadSelectedTab() {
+      if (next == AppTab.workbench) _prepareWorkbenchBrowser();
       if (!_desktopShell && next == AppTab.academic &&
           _mobileDetailTabs.contains(AppTab.academic)) {
         _ensureAcademicPageData();
@@ -575,20 +576,21 @@ extension _AppShellNavigation on _AppShellState {
       // destination replaces it or root navigation clears the presentation.
       if (_desktopShell) _physicsCalculatorId = null;
     });
-    // Only the engine is shared. Cookies, requests and pages still belong to
-    // the selected application and account.
-    if (Platform.isAndroid && BusinessAccess.browser && BusinessAccess.destination(destination.name) &&
+    if (Platform.isAndroid && BusinessAccess.destination(destination.name) &&
         (_showMobileApplications || _showCampusApplications || _showSmartWork)) {
-      SchedulerBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        unawaited(SchedulerBinding.instance.scheduleTask<void>(() {
-          if (mounted && !_showWebPage &&
-              (_showMobileApplications || _showCampusApplications || _showSmartWork)) {
-            unawaited(AuthenticatedWebPage.prepareAndroidProvider());
-          }
-        }, Priority.idle));
-      });
+      _prepareWorkbenchBrowser();
     }
+  }
+
+  void _prepareWorkbenchBrowser() {
+    if (!Platform.isAndroid) return;
+    // Only the process-wide provider is shared. The destination owns its session.
+    unawaited(SchedulerBinding.instance.scheduleTask<void>(() {
+      if (!mounted || _selected != AppTab.workbench || _showWebPage ||
+          _settings.offlineMode || _runtime.activeAccount == null ||
+          _runtime.isDemoAccount || !BusinessAccess.browser) return;
+      unawaited(AuthenticatedWebPage.prepareAndroidProvider());
+    }, Priority.idle));
   }
 
   void _openNoticeFromCalendar(String noticeId) {

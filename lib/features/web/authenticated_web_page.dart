@@ -186,9 +186,11 @@ class AuthenticatedWebPage extends StatefulWidget {
 class MobileWebPresentation {
   Completer<void>? _transition;
   bool _disposed = false;
+  bool _closing = false;
 
   void observe(BuildContext context, {required bool paused}) {
     final pane = context.getInheritedWidgetOfExactType<EcjtuPaneMotion>();
+    _closing = pane?.closing == true;
     if (pane != null &&
         pane.fullScreen &&
         !pane.blurHeader &&
@@ -206,6 +208,21 @@ class MobileWebPresentation {
       await _transition!.future;
     }
     return !_disposed;
+  }
+
+  Future<void> prepareForDisplay({
+    required bool Function() current,
+    Future<void> Function()? prepareSession,
+  }) async {
+    if (_disposed || !current()) return;
+    if (_closing && (!await waitUntilSettled() || !current())) return;
+    // Cookie I/O can overlap the slide. Attaching the platform view must wait
+    // for both the session and the last frame, including a reversed gesture.
+    try {
+      if (prepareSession != null) await prepareSession();
+    } finally {
+      if (current()) await waitUntilSettled();
+    }
   }
 
   void _finish() {
@@ -429,12 +446,17 @@ class _AuthenticatedWebPageState extends State<AuthenticatedWebPage> {
       });
     }
     _accountEnvironment = await WebViewRuntime.forAccount(_request.studentId);
-    // CookieManager and WebView share the same process-wide provider lock.
+    final needsSession = !_request.usesBrowserAcademicSession &&
+        _request.authorizationHosts?.isEmpty != true;
     if (provider != null) {
+      // CookieManager and WebView share the same process-wide provider lock.
       await provider;
-      // The request and the provider can start during entry. The first cookie
-      // calls and native view creation still need Android's platform thread.
-      if (!current() || !await _webPresentation.waitUntilSettled()) return;
+      return _webPresentation.prepareForDisplay(
+        current: current,
+        prepareSession: needsSession
+            ? () => widget.sessionBridge.prepare(_request)
+            : null,
+      );
     }
     if (!current()) return;
     if (Platform.isWindows) {
@@ -443,13 +465,8 @@ class _AuthenticatedWebPageState extends State<AuthenticatedWebPage> {
     if (Platform.isWindows &&
         WebPageRequest.isBrowserStart(_request.initialUrl)) {
       _browserStartScript = await widget.browserShortcuts?.startPageScript();
-    } else if (!_request.usesBrowserAcademicSession &&
-        _request.authorizationHosts?.isEmpty != true) {
+    } else if (needsSession) {
       await widget.sessionBridge.prepare(_request);
-      // A reverse gesture can begin while the cookie store is busy.
-      if (provider != null && current()) {
-        await _webPresentation.waitUntilSettled();
-      }
     }
   }
 
@@ -1866,9 +1883,6 @@ class _AuthenticatedWebPageState extends State<AuthenticatedWebPage> {
         unawaited(_updateHistoryState());
       },
       onLoadStop: (controller, url) {
-        if ((Platform.isAndroid || Platform.isIOS) && mounted && _ownsController(controller)) {
-          unawaited(_updateCampusAccent(controller));
-        }
         if (!mounted ||
             !_ownsController(controller) ||
             _replacingNavigation ||
@@ -1877,6 +1891,9 @@ class _AuthenticatedWebPageState extends State<AuthenticatedWebPage> {
             _isErrorPlaceholder(url) ||
             (!Platform.isWindows && url != null && !_matchesNavigation(url))) {
           return;
+        }
+        if (Platform.isAndroid || Platform.isIOS) {
+          unawaited(_updateCampusAccent(controller));
         }
         if (followingEntry && url != null) unawaited(restoreInterception(controller));
         _logPhysicsNavigation('finish', url);

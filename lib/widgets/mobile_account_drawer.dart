@@ -3,6 +3,7 @@ import '../app/remote_features.dart';
 import 'ios_glass.dart';
 import '../platform/ios_platform.dart';
 import 'dart:async';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:liquid_glass_widgets/kyant_backdrop.dart' show BackdropSampling;
 import 'mobile_glass_search.dart';
 import 'ecjtu_search_reveal.dart' show EcjtuSearchSymbol;
@@ -1256,10 +1257,14 @@ Future<PersonalLink?> showMobileCatalog(
   }
   // Subscribe before the first sheet layout so memory hits are already
   // available when the list chooses its first visible rows.
-  final feed = ValueNotifier<_CatalogSnapshot>((links: null, loading: catalog != null));
-  void finish() => feed.value = (links: feed.value.links, loading: false);
+  final feed = ValueNotifier<List<PersonalLink>?>(null);
+  final loading = ValueNotifier(catalog != null);
+  void finish() => loading.value = false;
   final subscription = catalog?.listen(
-    (links) => feed.value = (links: links, loading: true),
+    (links) {
+      feed.value = links;
+      loading.value = true;
+    },
     onError: (Object _) => finish(),
     onDone: finish,
   );
@@ -1269,6 +1274,7 @@ Future<PersonalLink?> showMobileCatalog(
       primary: primary,
       available: available,
       feed: feed,
+      loading: loading,
       history: history,
       recent: recent,
       adding: adding,
@@ -1281,11 +1287,10 @@ Future<PersonalLink?> showMobileCatalog(
     );
   } finally {
     unawaited(subscription?.cancel());
+    loading.dispose();
     feed.dispose();
   }
 }
-
-typedef _CatalogSnapshot = ({List<PersonalLink>? links, bool loading});
 
 class _CatalogSheet extends StatefulWidget {
   const _CatalogSheet({
@@ -1293,6 +1298,7 @@ class _CatalogSheet extends StatefulWidget {
     required this.primary,
     required this.available,
     required this.feed,
+    required this.loading,
     required this.history,
     required this.recent,
     required this.adding,
@@ -1302,7 +1308,8 @@ class _CatalogSheet extends StatefulWidget {
   final EcjtuGlass colors;
   final TextStyle primary;
   final Map<String, PersonalLink> available;
-  final ValueNotifier<_CatalogSnapshot> feed;
+  final ValueListenable<List<PersonalLink>?> feed;
+  final ValueListenable<bool> loading;
   final Future<void>? history;
   final PersonalSpace? recent;
   final bool adding;
@@ -1434,7 +1441,7 @@ class _CatalogSheetState extends State<_CatalogSheet> {
   @override
   Widget build(BuildContext context) {
     _settled = !BackdropSampling.pausedOf(context);
-    final (:loading, links: catalog) = widget.feed.value;
+    final catalog = widget.feed.value;
     final primary = widget.primary;
     return MobileSheetViewport(
       glassHeader: true,
@@ -1487,7 +1494,6 @@ class _CatalogSheetState extends State<_CatalogSheet> {
               builder: (_, query, _) => _list(
                 query.isEmpty ? idle : all,
                 query,
-                loading,
               ),
             );
           },
@@ -1499,7 +1505,6 @@ class _CatalogSheetState extends State<_CatalogSheet> {
   Widget _list(
     List<MapEntry<String, List<_CatalogItem>>> sections,
     String query,
-    bool loading,
   ) {
     final secondary = widget.primary.copyWith(color: widget.colors.muted, fontSize: 15);
     final heading = secondary.copyWith(fontWeight: FontWeight.w600);
@@ -1529,14 +1534,17 @@ class _CatalogSheetState extends State<_CatalogSheet> {
       itemBuilder: (context, index) {
         if (groups.isEmpty) {
           return Padding(
-            padding: EdgeInsets.all(loading ? 20 : 24),
-            child: Center(
-              child: loading
-                  ? progress
-                  : Text(
-                      widget.adding ? '暂无可添加的项目' : '没有找到匹配的应用',
-                      style: secondary,
-                    ),
+            padding: const EdgeInsets.all(24),
+            child: ValueListenableBuilder<bool>(
+              valueListenable: widget.loading,
+              builder: (_, loading, _) => Center(
+                child: loading
+                    ? progress
+                    : Text(
+                        widget.adding ? '暂无可添加的项目' : '没有找到匹配的应用',
+                        style: secondary,
+                      ),
+              ),
             ),
           );
         }
@@ -1547,7 +1555,23 @@ class _CatalogSheetState extends State<_CatalogSheet> {
             child: Row(
               children: [
                 Expanded(child: Text(group.name, style: heading)),
-                if (loading && index == 0) progress,
+                if (index == 0)
+                  Expanded(
+                    child: SizedBox(
+                      height: MediaQuery.textScalerOf(context).scale(heading.fontSize!) *
+                          heading.height!,
+                      child: ValueListenableBuilder<bool>(
+                        valueListenable: widget.loading,
+                        builder: (_, loading, _) => loading
+                            ? FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: AlignmentDirectional.centerEnd,
+                                child: progress,
+                              )
+                            : const SizedBox.shrink(),
+                      ),
+                    ),
+                  ),
               ],
             ),
           );
