@@ -19,6 +19,7 @@ class EcjtuSearchReveal extends StatefulWidget {
     this.focusNode,
     this.inline = false,
     this.fadeOnClose = true,
+    this.deferAndroidKeyboard = false,
     this.onCollapsed,
   });
   final bool visible;
@@ -26,6 +27,7 @@ class EcjtuSearchReveal extends StatefulWidget {
   final FocusNode? focusNode;
   final bool inline;
   final bool fadeOnClose;
+  final bool deferAndroidKeyboard;
   final VoidCallback? onCollapsed;
   @override
   State<EcjtuSearchReveal> createState() => _EcjtuSearchRevealState();
@@ -34,17 +36,21 @@ class EcjtuSearchReveal extends StatefulWidget {
 class _EcjtuSearchRevealState extends State<EcjtuSearchReveal>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   bool _pendingReveal = false;
+  bool _holdKeyboard = false;
   double _keyboard = 0;
 
   void _keepEditorVisible() {
     if (!widget.visible ||
         defaultTargetPlatform != TargetPlatform.android ||
-        _pendingReveal)
+        _pendingReveal) {
       return;
+    }
     _pendingReveal = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _pendingReveal = false;
-      if (!mounted || !widget.visible || !TickerMode.of(context)) return;
+      if (!mounted || !widget.visible || !TickerMode.valuesOf(context).enabled) {
+        return;
+      }
       final focused = FocusManager.instance.primaryFocus?.context;
       if (focused == null || !focused.mounted) return;
       var inside = false;
@@ -62,8 +68,9 @@ class _EcjtuSearchRevealState extends State<EcjtuSearchReveal>
           box is! RenderBox ||
           !box.hasSize ||
           box.size.height == 0 ||
-          !scroll.position.hasContentDimensions)
+          !scroll.position.hasContentDimensions) {
         return;
+      }
       scroll.position.ensureVisible(
         box,
         alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
@@ -95,13 +102,21 @@ class _EcjtuSearchRevealState extends State<EcjtuSearchReveal>
   @override
   void initState() {
     super.initState();
-    if (defaultTargetPlatform == TargetPlatform.android)
+    if (defaultTargetPlatform == TargetPlatform.android) {
       WidgetsBinding.instance.addObserver(this);
+    }
     _motion;
     _curve;
     _motion.addStatusListener((status) {
-      if (status == AnimationStatus.completed) _keepEditorVisible();
+      if (status == AnimationStatus.completed) {
+        if (_holdKeyboard) {
+          _focusAfterLayout();
+        } else {
+          _keepEditorVisible();
+        }
+      }
       if (status == AnimationStatus.dismissed && !widget.visible) {
+        if (_holdKeyboard) widget.focusNode?.unfocus();
         widget.onCollapsed?.call();
       }
     });
@@ -116,11 +131,27 @@ class _EcjtuSearchRevealState extends State<EcjtuSearchReveal>
       _motion.value = 1;
     } else {
       _motion.forward();
+      if (!_holdKeyboard) _focusAfterLayout();
     }
+  }
+
+  void _focusAfterLayout() {
+    if (widget.focusNode == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && widget.visible && !EcjtuIosSearchNavigation.supported) {
-        widget.focusNode?.requestFocus();
+      if (!mounted || !widget.visible || EcjtuIosSearchNavigation.supported) {
+        return;
       }
+      final focus = widget.focusNode;
+      if (focus == null || !focus.canRequestFocus) return;
+      if (_holdKeyboard &&
+          (!_motion.isCompleted ||
+              !TickerMode.valuesOf(context).enabled ||
+              ModalRoute.isCurrentOf(context) == false)) {
+        return;
+      }
+      if (!focus.hasFocus) focus.requestFocus();
+      // Focus is applied in a microtask. The IME may already be on screen.
+      if (_holdKeyboard) _keepEditorVisible();
     });
   }
 
@@ -128,11 +159,17 @@ class _EcjtuSearchRevealState extends State<EcjtuSearchReveal>
   void didUpdateWidget(EcjtuSearchReveal oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.visible == widget.visible) return;
+    _holdKeyboard = widget.deferAndroidKeyboard &&
+        defaultTargetPlatform == TargetPlatform.android &&
+        EcjtuMetrics.phoneLayout(context) &&
+        !MediaQuery.disableAnimationsOf(context);
     if (widget.visible) {
       _nativePainted = true;
       _show();
     } else {
-      widget.focusNode?.unfocus(disposition: UnfocusDisposition.scope);
+      if (!_holdKeyboard) {
+        widget.focusNode?.unfocus(disposition: UnfocusDisposition.scope);
+      }
       // UIKit reports the start of its actual dismissal independently of
       // the user's cancel request, including on an interactive reversal.
       if (!EcjtuIosSearchNavigation.supported) _motion.reverse();
@@ -210,14 +247,23 @@ class _EcjtuSearchRevealState extends State<EcjtuSearchReveal>
       );
     }
     final mobile = EcjtuMetrics.phoneLayout(context);
-    if (mobile && !widget.inline) {
+    if (mobile) {
+      final progress = reduced
+          ? (widget.visible ? kAlwaysCompleteAnimation : kAlwaysDismissedAnimation)
+          : _curve;
+      final editor = MobileSearchTransition(
+        animation: progress,
+        visible: widget.visible,
+        holdKeyboard: _holdKeyboard,
+        child: widget.child,
+      );
+      if (widget.inline) {
+        return FadeTransition(opacity: progress, child: editor);
+      }
       return AnimatedBuilder(
-        animation: _curve,
-        builder: (_, child) => MobileSearchSlot.reveal(
-          reduced ? (widget.visible ? 1 : 0) : _curve.value,
-          child!,
-        ),
-        child: MobileSearchSlot(active: widget.visible, child: widget.child),
+        animation: progress,
+        builder: (_, child) => MobileSearchSlot.reveal(progress.value, child!),
+        child: editor,
       );
     }
     return AnimatedBuilder(
@@ -246,7 +292,7 @@ class _EcjtuSearchRevealState extends State<EcjtuSearchReveal>
             child: FadeTransition(
               opacity: reduced
                   ? AlwaysStoppedAnimation(widget.visible ? 1 : 0)
-                  : !mobile && !widget.fadeOnClose && !widget.visible
+                  : !widget.fadeOnClose && !widget.visible
                   ? AlwaysStoppedAnimation(widget.inline ? 0 : 1)
                   : _curve,
               child: widget.child,

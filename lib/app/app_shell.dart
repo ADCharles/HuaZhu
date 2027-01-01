@@ -68,6 +68,7 @@ import 'ai_chat_window_binding.dart';
 import '../data/ai_network_attribution.dart';
 import '../data/ai_native_network.dart';
 import '../data/ai_calendar_request_policy.dart';
+import '../data/mobile_application_model.dart' show MobileApplication;
 import '../data/ai_notice_request_policy.dart';
 import '../widgets/ecjtu_image_cache.dart';
 import 'ai_app_approval.dart';
@@ -166,6 +167,7 @@ part 'app_shell_ai.dart';
 part 'app_shell_ai_browser.dart';
 part 'app_shell_ai_privacy.dart';
 part 'app_shell_ai_data.dart';
+part 'app_shell_ai_smart_work.dart';
 part 'app_shell_ai_pages.dart';
 part 'app_shell_ai_window.dart';
 part 'app_shell_desktop.dart';
@@ -689,6 +691,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   final _accountOverlayRevision = ValueNotifier<int>(0);
   final _profileProgress = ValueNotifier<double>(0);
   RawDialogRoute<void>? _profileRoute;
+  ModalRoute<dynamic>? _mobileSettingsRoute;
   RawDialogRoute<void>? _openingPersonal;
   Object? _personalLanding;
   late final Future<void> Function() _prepareExit;
@@ -758,9 +761,18 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (_aiPaneActive) await _closeAiPane();
   }
   static const _pinKey = 'mobile.ai.pinned';
+  static const _panelHeightKey = 'mobile.ai.height';
+  double _mobilePanelHeight = 242;
+  void _rememberMobileHeight(double height) {
+    if (height == _mobilePanelHeight) return;
+    _mobilePanelHeight = height;
+    unawaited(SharedPreferences.getInstance().then((p) => p.setDouble(_panelHeightKey, height)));
+  }
   Future<void> _loadMobilePin() async {
     final preferences = await SharedPreferences.getInstance();
     if (mounted) {
+      final saved = preferences.getDouble(_panelHeightKey);
+      if (saved != null && saved.isFinite && saved >= 144) _mobilePanelHeight = saved;
       _mobileAiPinned.value = preferences.getBool(_pinKey) ?? false;
       _mobileAiPinned.addListener(_saveMobilePin);
     }
@@ -812,6 +824,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   int _chatUnreadCount = 0;
   ((String, int), Future<void>)? _scoreDetailsRequest;
   ((String, int), Future<AiAccountSnapshot>)? _aiScoreRequest;
+  Completer<void>? _aiSyncChange;
   ((String, int), DateTime)? _scoreDetailsFetched;
   bool _scoreDetailsCacheInvalidated = false;
   bool _showAccountManager = false;
@@ -938,7 +951,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   String? _todayWechatWeekKey;
   int? _todayWechatWeekValue;
   (String, CalendarReadResult)? _calendarPreview;
-  final _aiCalendarDeliveries = <(String, CalendarReadResult)>[];
   final _calendarLoads = <String, Future<CalendarReadResult?>>{};
   (String, String, AppSettings, String)? _calendarScopeMemo;
   final _calendarFetchedAt = <String, ({DateTime at, int revision})>{};
@@ -1297,6 +1309,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _aiChatWindow?.dispose();
     _aiDraft.dispose();
     _aiChat?.dispose();
+    _aiSyncChange?.complete();
+    _aiSyncChange = null;
     if (identical(EcjtuImageCache.aiNetwork, _aiAttribution)) {
       EcjtuImageCache.aiNetwork = null;
     }
@@ -2105,6 +2119,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                               controller: chat,
                               draft: _aiDraft,
                               request: _mobileFloatRequest.value,
+                              initialHeight: _mobilePanelHeight,
+                              onResizeEnd: _rememberMobileHeight,
                               onClose: () {
                                 _mobileFloatRequest.value = -(_mobileFloatRequest.value.abs()+1);
                                 if (_mobileAiPinned.value) _mobileAiPinned.value = false;
@@ -2884,6 +2900,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     } else if (page == 'notices-calendar') {
       return NoticesCalendarPage(
         key: _noticesCalendarKey,
+        onOpenLink: (url) {
+          if (_blockOfflineNetworkAction()) return;
+          final account = _runtime.activeAccount;
+          if (account == null) return;
+          _showWebPageRequest(WebPageRequest.browserNavigation(url, account.studentId));
+        },
         studentId: _runtime.activeAccount?.studentId,
         isCalendarCurrent: _runtime.isDemoAccount
             ? null
@@ -3312,7 +3334,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
     if (_calendarScopeMemo?.$1 == studentId) _calendarScopeMemo = null;
     if (_calendarPreview?.$1.startsWith(prefix) == true) _calendarPreview = null;
-    _aiCalendarDeliveries.removeWhere((entry) => entry.$1.startsWith(prefix));
     _calendarLoads.removeWhere((key, _) => key.startsWith(prefix));
     _calendarResults.removeWhere((key, _) => key.startsWith(prefix));
     _calendarFetchedAt.removeWhere((key, _) => key.startsWith(prefix));
@@ -3479,6 +3500,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         );
       }
     });
+    _aiSyncChange?.complete();
+    _aiSyncChange = null;
     if (_accountOverlayOwner != null) {
       final changedAccount = _displayAccount?.studentId != _accountOverlayOwner;
       if (!_showAccountManager || changedAccount) {

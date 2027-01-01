@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'chat_activity_row.dart';
 import 'chat_controller.dart';
@@ -28,7 +29,9 @@ class _ActivitySurface extends StatelessWidget {
           ),
           shape: RoundedRectangleBorder(
             borderRadius: radius,
-            side: BorderSide(color: colors.outlineVariant.withValues(alpha: .48)),
+            side: BorderSide(
+              color: colors.outlineVariant.withValues(alpha: .48),
+            ),
           ),
           child: child,
         ),
@@ -49,6 +52,8 @@ class MobileAiActivity extends StatefulWidget {
     this.controller,
     this.draft,
     this.request = 0,
+    this.initialHeight = 242,
+    this.onResizeEnd,
   });
   final String title, status;
   final VoidCallback onReturn;
@@ -57,27 +62,36 @@ class MobileAiActivity extends StatefulWidget {
   final AiChatController? controller;
   final TextEditingController? draft;
   final int request;
+  final double initialHeight;
+  final ValueChanged<double>? onResizeEnd;
 
   @override
   State<MobileAiActivity> createState() => _MobileAiActivityState();
 }
 
 class _MobileAiActivityState extends State<MobileAiActivity> {
-  late bool expanded = widget.request > 0 && widget.controller?.busy != true;
+  late bool expanded = widget.request > 0;
   late bool shown = widget.request > 0 || widget.controller?.busy == true;
   late bool busy = widget.controller?.busy == true;
-  Offset anchor = const Offset(1, .12);
+  final anchor = ValueNotifier(const Offset(1, .12));
   final focus = FocusNode();
-  double panelHeight = 242;
+  late double panelHeight = widget.initialHeight;
+  List<AiChatEntry>? _displayed;
+  Widget? _messages;
+  ColorScheme? _palette;
+  Widget? _composer;
+  (bool, bool, Color)? _composerState;
 
   @override
   void didUpdateWidget(MobileAiActivity old) {
     super.didUpdateWidget(old);
     final running = widget.controller?.busy == true;
-    if (running && !busy) {
-      shown = true;
-      if (!focus.hasFocus) expanded = false;
+    if (running && !busy) shown = true;
+    if (old.controller != widget.controller || old.draft != widget.draft) {
+      _messages = _composer = null;
     }
+    if (old.initialHeight != widget.initialHeight)
+      panelHeight = widget.initialHeight;
     busy = running;
     if (old.request != widget.request) {
       shown = expanded = widget.request > 0;
@@ -87,6 +101,7 @@ class _MobileAiActivityState extends State<MobileAiActivity> {
 
   @override
   void dispose() {
+    anchor.dispose();
     focus.dispose();
     super.dispose();
   }
@@ -115,8 +130,18 @@ class _MobileAiActivityState extends State<MobileAiActivity> {
   Widget messages(AiChatController chat, ColorScheme colors) {
     final privacy = chat.privacyRequest;
     final action = chat.actionRequest;
+    final pending = privacy != null || action != null;
+    final visible = chat.mobileEntries;
+    if (!pending &&
+        _messages != null &&
+        colors == _palette &&
+        listEquals(visible, _displayed)) {
+      return _messages!;
+    }
+    _displayed = pending ? null : visible;
+    _palette = colors;
     final entries = <({AiChatEntry entry, int count})>[];
-    for (final entry in chat.mobileEntries) {
+    for (final entry in visible) {
       final last = entries.lastOrNull;
       if (last != null &&
           entry.kind == AiChatEntryKind.tool &&
@@ -135,8 +160,8 @@ class _MobileAiActivityState extends State<MobileAiActivity> {
         entries.add((entry: entry, count: 1));
       }
     }
-    final pending = privacy != null || action != null;
-    return ListView.builder(
+    return _messages = ListView.builder(
+      primary: false,
       reverse: true,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       itemCount: entries.length + (pending ? 1 : 0),
@@ -251,7 +276,7 @@ class _MobileAiActivityState extends State<MobileAiActivity> {
                             : math.min(
                                 panelHeight,
                                 keyboard > 0
-                                    ? math.max(144.0, bounds.maxHeight * .42)
+                                    ? bounds.maxHeight
                                     : bounds.maxHeight * .8,
                               ))
                       : 46.0,
@@ -260,215 +285,232 @@ class _MobileAiActivityState extends State<MobileAiActivity> {
                 final dx = bounds.maxWidth - width,
                     dy = bounds.maxHeight - bottom - height;
                 final open = expanded && height >= (chat == null ? 124 : 138);
-                return Stack(
-                  children: [
-                    Positioned(
-                      left: dx * anchor.dx,
-                      top: dy * anchor.dy,
+                return ValueListenableBuilder<Offset>(
+                  valueListenable: anchor,
+                  builder: (_, position, panel) => Transform.translate(
+                    offset: Offset(dx * position.dx, dy * position.dy),
+                    child: panel,
+                  ),
+                  child: Align(
+                    alignment: Alignment.topLeft,
+                    child: SizedBox(
                       width: width,
                       height: height,
-                      child: _ActivitySurface(
-                        expanded: open,
-                        child: Column(
-                          children: [
-                            GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onPanUpdate: (event) => setState(() {
-                                anchor = Offset(
-                                  dx == 0
-                                      ? anchor.dx
-                                      : (anchor.dx + event.delta.dx / dx).clamp(
-                                          0.0,
-                                          1.0,
-                                        ),
-                                  dy == 0
-                                      ? anchor.dy
-                                      : (anchor.dy + event.delta.dy / dy).clamp(
-                                          0.0,
-                                          1.0,
-                                        ),
-                                );
-                              }),
-                              child: SizedBox(
-                                height: math.min(48, height),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: InkWell(
-                                        onTap: toggle,
-                                        child: Row(
-                                          children: [
-                                            const SizedBox(width: 12),
-                                            Icon(
-                                              Icons.smart_toy_outlined,
-                                              size: 21,
-                                              color: colors.primary,
-                                            ),
-                                            const SizedBox(width: 8),
-                                            Expanded(
-                                              child: Text(
-                                                open &&
-                                                        chat != null &&
-                                                        widget.status
-                                                            .startsWith('正在')
-                                                    ? 'AI 助手'
-                                                    : widget.status,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  fontSize: 14,
-                                                  color: colors.onSurface,
+                      child: RepaintBoundary(
+                        child: _ActivitySurface(
+                          expanded: open,
+                          child: Column(
+                            children: [
+                              GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onPanUpdate: (event) {
+                                  final point = anchor.value;
+                                  anchor.value = Offset(
+                                    dx <= 0
+                                        ? point.dx
+                                        : (point.dx + event.delta.dx / dx)
+                                              .clamp(0.0, 1.0),
+                                    dy <= 0
+                                        ? point.dy
+                                        : (point.dy + event.delta.dy / dy)
+                                              .clamp(0.0, 1.0),
+                                  );
+                                },
+                                child: SizedBox(
+                                  height: math.min(48, height),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: InkWell(
+                                          onTap: toggle,
+                                          child: Row(
+                                            children: [
+                                              const SizedBox(width: 12),
+                                              Icon(
+                                                Icons.smart_toy_outlined,
+                                                size: 21,
+                                                color: colors.primary,
+                                              ),
+                                              const SizedBox(width: 8),
+                                              Expanded(
+                                                child: Text(
+                                                  widget.status,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontSize: 14,
+                                                    color: colors.onSurface,
+                                                  ),
                                                 ),
                                               ),
-                                            ),
-                                            Icon(
-                                              open
-                                                  ? Icons.expand_more
-                                                  : Icons.expand_less,
-                                              size: 18,
-                                            ),
-                                            const SizedBox(width: 8),
-                                          ],
+                                              Icon(
+                                                open
+                                                    ? Icons.expand_more
+                                                    : Icons.expand_less,
+                                                size: 18,
+                                              ),
+                                              const SizedBox(width: 8),
+                                            ],
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                    if (open && chat != null)
-                                      IconButton(
-                                        tooltip: '返回 AI',
-                                        onPressed: widget.onReturn,
-                                        icon: const Icon(
-                                          Icons.open_in_full_rounded,
-                                          size: 18,
+                                      if (open && chat != null)
+                                        IconButton(
+                                          tooltip: '返回 AI',
+                                          onPressed: widget.onReturn,
+                                          icon: const Icon(
+                                            Icons.open_in_full_rounded,
+                                            size: 18,
+                                          ),
                                         ),
-                                      ),
-                                    if (open &&
-                                        widget.onPin != null &&
-                                        width >= 266)
-                                      IconButton(
-                                        tooltip: widget.pinned
-                                            ? '取消常驻悬浮窗'
-                                            : '常驻悬浮窗',
-                                        onPressed: widget.onPin,
-                                        icon: Icon(
-                                          widget.pinned
-                                              ? Icons.push_pin
-                                              : Icons.push_pin_outlined,
-                                          size: 19,
+                                      if (open &&
+                                          widget.onPin != null &&
+                                          width >= 266)
+                                        IconButton(
+                                          tooltip: widget.pinned
+                                              ? '取消常驻悬浮窗'
+                                              : '常驻悬浮窗',
+                                          onPressed: widget.onPin,
+                                          icon: Icon(
+                                            widget.pinned
+                                                ? Icons.push_pin
+                                                : Icons.push_pin_outlined,
+                                            size: 19,
+                                          ),
                                         ),
-                                      ),
-                                    if (open &&
-                                        width >= 214 &&
-                                        widget.onClose != null)
-                                      IconButton(
-                                        tooltip: '关闭小窗',
-                                        onPressed: widget.onClose,
-                                        icon: const Icon(Icons.close, size: 20),
-                                      ),
-                                  ],
+                                      if (open &&
+                                          width >= 214 &&
+                                          widget.onClose != null)
+                                        IconButton(
+                                          tooltip: '关闭小窗',
+                                          onPressed: widget.onClose,
+                                          icon: const Icon(
+                                            Icons.close,
+                                            size: 20,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
                                 ),
                               ),
-                            ),
-                            if (open) ...[
-                              if (chat == null && height >= 124)
-                                Text(
-                                  widget.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              if (chat == null && height >= 124)
-                                TextButton(
-                                  onPressed: widget.onReturn,
-                                  child: const Text('返回 AI'),
-                                ),
-                              if (chat != null) ...[
-                                Expanded(child: messages(chat, colors)),
-                                if (widget.draft != null)
-                                  SizedBox(
-                                    height: 46,
-                                    child: Row(
-                                      children: [
-                                        const SizedBox(width: 12),
-                                        Expanded(
-                                          child: TextField(
-                                            controller: widget.draft,
-                                            focusNode: focus,
-                                            textInputAction:
-                                                TextInputAction.send,
-                                            onSubmitted: (_) => send(),
-                                            decoration: const InputDecoration(
-                                              isDense: true,
-                                              filled: false,
-                                              hintText: '回复 AI',
-                                              border: InputBorder.none,
-                                            ),
-                                          ),
-                                        ),
-                                        if (chat.busy && width >= 245)
-                                          IconButton(
-                                            tooltip: '停止生成',
-                                            onPressed: chat.cancel,
-                                            icon: const Icon(
-                                              Icons.stop_circle_outlined,
-                                            ),
-                                          ),
-                                        IconButton(
-                                          tooltip: '发送',
-                                          onPressed: send,
-                                          icon: Icon(
-                                            Icons.arrow_circle_up_rounded,
-                                            color: colors.primary,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
+                              if (open) ...[
+                                if (chat == null && height >= 124)
+                                  Text(
+                                    widget.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                   ),
-                                if (keyboard == 0)
-                                  GestureDetector(
-                                    key: const ValueKey('ai-panel-resize'),
-                                    behavior: HitTestBehavior.opaque,
-                                    onVerticalDragUpdate: (event) =>
-                                        setState(() {
-                                          final top = dy * anchor.dy;
-                                          panelHeight =
-                                              (height + event.delta.dy).clamp(
-                                                144.0,
-                                                math.max(
-                                                  144.0,
-                                                  bounds.maxHeight * .8,
+                                if (chat == null && height >= 124)
+                                  TextButton(
+                                    onPressed: widget.onReturn,
+                                    child: const Text('返回 AI'),
+                                  ),
+                                if (chat != null) ...[
+                                  Expanded(child: messages(chat, colors)),
+                                  if (widget.draft != null)
+                                    Builder(
+                                      builder: (context) {
+                                        final state = (chat.busy, width >= 245, colors.primary);
+                                        if (_composerState != state ||
+                                            _composer == null) {
+                                          _composerState = state;
+                                          _composer = SizedBox(
+                                            height: 46,
+                                            child: Row(
+                                              children: [
+                                                const SizedBox(width: 12),
+                                                Expanded(
+                                                  child: TextField(
+                                                    controller: widget.draft,
+                                                    focusNode: focus,
+                                                    textInputAction:
+                                                        TextInputAction.send,
+                                                    onSubmitted: (_) => send(),
+                                                    decoration:
+                                                        const InputDecoration(
+                                                          isDense: true,
+                                                          filled: false,
+                                                          hintText: '回复 AI',
+                                                          border:
+                                                              InputBorder.none,
+                                                        ),
+                                                  ),
                                                 ),
+                                                if (chat.busy && width >= 245)
+                                                  IconButton(
+                                                    tooltip: '停止生成',
+                                                    onPressed: chat.cancel,
+                                                    icon: const Icon(
+                                                      Icons
+                                                          .stop_circle_outlined,
+                                                    ),
+                                                  ),
+                                                IconButton(
+                                                  tooltip: '发送',
+                                                  onPressed: send,
+                                                  icon: Icon(
+                                                    Icons
+                                                        .arrow_circle_up_rounded,
+                                                    color: colors.primary,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          );
+                                        }
+                                        return _composer!;
+                                      },
+                                    ),
+                                  if (keyboard == 0)
+                                    GestureDetector(
+                                      key: const ValueKey('ai-panel-resize'),
+                                      behavior: HitTestBehavior.opaque,
+                                      onVerticalDragEnd: (_) =>
+                                          widget.onResizeEnd?.call(panelHeight),
+                                      onVerticalDragUpdate: (event) =>
+                                          setState(() {
+                                            final top = dy * anchor.value.dy;
+                                            panelHeight =
+                                                (height + event.delta.dy).clamp(
+                                                  144.0,
+                                                  math.max(
+                                                    144.0,
+                                                    bounds.maxHeight * .8,
+                                                  ),
+                                                );
+                                            final travel =
+                                                bounds.maxHeight - panelHeight;
+                                            if (travel > 0)
+                                              anchor.value = Offset(
+                                                anchor.value.dx,
+                                                (top / travel).clamp(0.0, 1.0),
                                               );
-                                          final travel =
-                                              bounds.maxHeight - panelHeight;
-                                          if (travel > 0)
-                                            anchor = Offset(
-                                              anchor.dx,
-                                              (top / travel).clamp(0.0, 1.0),
-                                            );
-                                        }),
-                                    child: SizedBox(
-                                      height: 18,
-                                      width: double.infinity,
-                                      child: Center(
-                                        child: Container(
-                                          height: 4,
-                                          width: 40,
-                                          decoration: BoxDecoration(
-                                            color: colors.outline,
-                                            borderRadius: BorderRadius.circular(
-                                              2,
+                                          }),
+                                      child: SizedBox(
+                                        height: 18,
+                                        width: double.infinity,
+                                        child: Center(
+                                          child: Container(
+                                            height: 4,
+                                            width: 40,
+                                            decoration: BoxDecoration(
+                                              color: colors.outline,
+                                              borderRadius:
+                                                  BorderRadius.circular(2),
                                             ),
                                           ),
                                         ),
                                       ),
                                     ),
-                                  ),
+                                ],
                               ],
                             ],
-                          ],
+                          ),
                         ),
                       ),
                     ),
-                  ],
+                  ),
                 );
               },
             ),

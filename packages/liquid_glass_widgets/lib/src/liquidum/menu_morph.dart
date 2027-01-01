@@ -10,6 +10,35 @@ import '../../utils/liquidum_spring.dart';
 /// Liquidum's vertical launch spring opens the menu. On return the center
 /// follows the contracting bounds all the way to the trigger.
 class LiquidumMenuMorph {
+  // The small circle becomes visible while the menu is still contracting.
+  // Its horizontal travel settles before the vertical recoil. Both are in
+  // units of the trigger diameter, mirrored for menus above the button.
+  static const returnDuration = .54;
+  static ({Offset shift, double scale}) buttonReturn({
+    required Offset travel,
+    required double diameter,
+    required double seconds,
+    double start = 1,
+    double distanceFactor = 1,
+  }) {
+    if (seconds <= .10 || seconds >= returnDuration || start <= 0) {
+      return (shift: Offset.zero, scale: seconds <= .10 ? 0.0 : 1.0);
+    }
+    final t = math.max(0.0, seconds - .158);
+    final enter = ((seconds - .10) / .058).clamp(0.0, 1.0);
+    final exit = ((returnDuration - seconds) / .08).clamp(0.0, 1.0);
+    final amplitude = diameter * distanceFactor * start.clamp(0.0, 1.0) * enter * exit;
+    final x = math.exp(-10.5 * t) *
+        (.173 * math.cos(7.28 * t) - .067 * math.sin(7.28 * t));
+    final y = math.exp(-10.23 * t) *
+        (.113 * math.cos(7.95 * t) + .464 * math.sin(7.95 * t));
+    final growth = math.max(0.0, seconds - .128);
+    return (
+      shift: Offset(travel.dx.sign * x, -travel.dy.sign * y) * amplitude,
+      scale: 1 - math.exp(-29 * growth) * exit,
+    );
+  }
+
   static const _returnOmega = 12.85;
 
   static SpringDescription spring(bool closing, double speed) {

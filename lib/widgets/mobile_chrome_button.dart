@@ -642,8 +642,48 @@ class _ChromePress extends StatefulWidget {
   State<_ChromePress> createState() => _ChromePressState();
 }
 
-class _ChromePressState extends State<_ChromePress> {
+class _ChromePressState extends State<_ChromePress> with WidgetsBindingObserver {
   bool pressed = false;
+  PointerDownEvent? _active;
+
+  void _track(PointerDownEvent event) {
+    if (_active != null) return;
+    _active = event;
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  void _untrack(PointerEvent event) {
+    if (_active?.pointer != event.pointer) return;
+    _active = null;
+    WidgetsBinding.instance.removeObserver(this);
+  }
+
+  void _cancelPress() {
+    final down = _active;
+    if (down == null) return;
+    _untrack(down);
+    // Both the glow and the stretch track the pointer below this button.
+    // Cancel the gesture as a whole if the host lost its up event.
+    WidgetsBinding.instance.cancelPointer(down.pointer);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) _cancelPress();
+  }
+
+  @override
+  void didChangeViewFocus(ui.ViewFocusEvent event) {
+    if (event.viewId == _active?.viewId && event.state == ui.ViewFocusState.unfocused) {
+      _cancelPress();
+    }
+  }
+
+  @override
+  void deactivate() {
+    _cancelPress();
+    super.deactivate();
+  }
 
   void _press(bool next) {
     if (pressed != next) setState(() => pressed = next);
@@ -717,20 +757,25 @@ class _ChromePressState extends State<_ChromePress> {
         ? child
         : KeyedSubtree(key: widget.surfaceKey, child: child);
     if (sceneButton) {
-      return Semantics(
-        button: true,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: widget.onTap,
-          child: Padding(
-            padding: EdgeInsets.all(widget.overContent ? 4.5 : 0),
-            child: surface(
-              MobileChromeFeedback(
-                menu: widget.menu,
-                child: MobileActionSurface(
-                  width: 44,
-                  trailingAperture: widget.trailingAperture,
-                  child: Center(child: icon),
+      return Listener(
+        onPointerDown: _track,
+        onPointerUp: _untrack,
+        onPointerCancel: _untrack,
+        child: Semantics(
+          button: true,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onTap,
+            child: Padding(
+              padding: EdgeInsets.all(widget.overContent ? 4.5 : 0),
+              child: surface(
+                MobileChromeFeedback(
+                  menu: widget.menu,
+                  child: MobileActionSurface(
+                    width: 44,
+                    trailingAperture: widget.trailingAperture,
+                    child: Center(child: icon),
+                  ),
                 ),
               ),
             ),
@@ -739,9 +784,12 @@ class _ChromePressState extends State<_ChromePress> {
       );
     }
     final button = Listener(
-      onPointerDown: !native ? null : (_) => _press(true),
-      onPointerUp: (_) => _press(false),
-      onPointerCancel: (_) => _press(false),
+      onPointerDown: !native ? null : (event) {
+        _track(event);
+        _press(true);
+      },
+      onPointerUp: (event) { _untrack(event); _press(false); },
+      onPointerCancel: (event) { _untrack(event); _press(false); },
       child: Padding(
         padding: EdgeInsets.all(widget.overContent ? 4.5 : 0),
         child: surface(KyantControl.button(

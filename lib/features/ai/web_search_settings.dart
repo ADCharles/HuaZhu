@@ -5,6 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../../data/serialized_secure_storage.dart';
 
+import 'attachment_models.dart';
 import 'provider_models.dart';
 import 'provider_web_search.dart';
 
@@ -62,10 +63,15 @@ class WebSearchSettings {
   int limitFor(WebSearchEngine engine) => engine == WebSearchEngine.native
       ? 0
       : (counts[engine] ?? 5).clamp(1, engine.maxResults);
+  // The timeout for the whole search includes all sources and a final grace
+  // period. Keep their sum representable by Duration's signed microseconds.
+  static final maxTimeoutSeconds =
+      (0x7fffffffffffffff ~/ Duration.microsecondsPerSecond - 5) ~/
+      WebSearchEngine.values.length;
   int timeoutFor(WebSearchEngine engine) =>
       (timeouts[engine] ?? (engine == WebSearchEngine.native ? 45 : 15)).clamp(
         1,
-        180,
+        maxTimeoutSeconds,
       );
 
   WebSearchSettings withLimits(
@@ -81,7 +87,10 @@ class WebSearchSettings {
           }),
     timeouts: seconds == null
         ? timeouts
-        : Map.unmodifiable({...timeouts, engine: seconds.clamp(1, 180)}),
+        : Map.unmodifiable({
+            ...timeouts,
+            engine: seconds.clamp(1, maxTimeoutSeconds),
+          }),
   );
   final String endpoint;
   final Map<WebSearchEngine, String> keys;
@@ -116,6 +125,33 @@ class WebSearchSettings {
   ProviderWebSearch? overrideFor(AiProviderConfig config) =>
       overrides[_scope(config)];
 
+  AiSearchMode get legacyMode {
+    if (sources.isEmpty) return AiSearchMode.disabled;
+    final index = sources.indexOf(WebSearchEngine.native);
+    if (index < 0) return AiSearchMode.externalOnly;
+    return index == 0 ? AiSearchMode.modelFirst : AiSearchMode.externalFirst;
+  }
+
+  WebSearchSettings forModel(AiProviderConfig config) {
+    final caps = config.modelCapabilities;
+    final mode = caps.searchMode;
+    if (mode == null) return this;
+    if (mode == AiSearchMode.disabled) return copyWith(sources: const []);
+    const native = WebSearchEngine.native;
+    final adapter = adaptersFor(
+      config.protocol,
+    ).where((item) => item.name == caps.searchAdapter).firstOrNull;
+    return withOverride(config, adapter).copyWith(
+      sources: [
+        if (mode == AiSearchMode.modelFirst || mode == AiSearchMode.modelOnly)
+          native,
+        if (mode != AiSearchMode.modelOnly)
+          ...sources.where((item) => item != native),
+        if (mode == AiSearchMode.externalFirst) native,
+      ],
+    );
+  }
+
   static const _viaResponses = {
     ProviderWebSearch.openAI,
     ProviderWebSearch.grok,
@@ -144,14 +180,22 @@ class WebSearchSettings {
     if (!manualRouting && ProviderWebSearch.match(candidate) != null) {
       return candidate;
     }
-    if (!chat) return null;
     // 只替换同一服务的协议后缀，保留原始模型别名、网关路径和鉴权范围。
     final responses = candidate.copyWith(
       protocol: AiProviderProtocol.responses,
     );
-    return _viaResponses.contains(ProviderWebSearch.match(responses))
-        ? responses
-        : null;
+    if (chat && _viaResponses.contains(ProviderWebSearch.match(responses))) {
+      return responses;
+    }
+    if (override != null) return null;
+    for (final option in [candidate, if (chat) responses]) {
+      final wire = ProviderWebSearch.match(option, forLookup: true);
+      if (wire != null &&
+          (option == candidate || _viaResponses.contains(wire))) {
+        return option.copyWith(nativeSearchAdapter: wire.name);
+      }
+    }
+    return null;
   }
 
   WebSearchSettings withOverride(

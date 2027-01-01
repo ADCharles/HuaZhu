@@ -2630,7 +2630,7 @@ class SettingsPageState extends State<SettingsPage>
   }
 
   bool get _fullDeveloperModeAvailable =>
-      AppEdition.isDevelopment && _settings.fullDeveloperMode;
+      AppEdition.supportsFullDeveloperMode && _settings.fullDeveloperMode;
 
   Widget _fullDeveloperModeEntry() => AiProtectedControls(
     child: _AboutSettingsActionRow(
@@ -2648,6 +2648,9 @@ class SettingsPageState extends State<SettingsPage>
       MaterialPageRoute(
         builder: (routeContext) => AiProtectedControls(
           child: DeveloperModePage(
+            showRetiredMobileApps: _settings.showRetiredMobileApps,
+            onRetiredMobileAppsChanged: (value) =>
+                _update(_settings.copyWith(showRetiredMobileApps: value)),
             inspectAiCatalog: widget.inspectAiCatalog,
             onOpenExistingControls: () => _showExperimentalFeatures(
               presentationContext: routeContext,

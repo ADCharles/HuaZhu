@@ -43,7 +43,8 @@ class _ScoreDetailsPageState extends State<ScoreDetailsPage> {
   String _selectedFilter = 'all';
   final _searchNames = Expando<String>();
   String _query = '';
-  bool _searchOpen = false;
+  final _searchOpen = ValueNotifier<bool>(false);
+  final _searchFocus = FocusNode();
   bool _searchClosing = false;
   bool _loading = false;
   String? _error;
@@ -55,10 +56,22 @@ class _ScoreDetailsPageState extends State<ScoreDetailsPage> {
   (String, String)? _selection;
   _ScoreDetailRows? _rows;
   _ScoreDetailsHeader? _header;
+  late final _title = RepaintBoundary(
+    child: EcjtuSubpageTitle(
+      title: '成绩详情',
+      backTitle: '返回成绩',
+      onBack: () {
+        _anchorSearch(false);
+        widget.onBack();
+      },
+    ),
+  );
 
   @override
   void dispose() {
     _scroll.dispose();
+    _searchOpen.dispose();
+    _searchFocus.dispose();
     super.dispose();
   }
 
@@ -184,11 +197,11 @@ class _ScoreDetailsPageState extends State<ScoreDetailsPage> {
     return true;
   }
 
-  _ScoreDetailsHeader _buildHeader() {
+  _ScoreDetailsHeader _buildHeader(bool open) {
     final previous = _header;
     if (previous != null &&
         previous.selectedFilter == _selection!.$1 &&
-        previous.searchOpen == _searchOpen &&
+        previous.searchOpen == open &&
         previous.searchClosing == _searchClosing &&
         previous.query == _query &&
         listEquals(previous.filters, _filters)) {
@@ -197,33 +210,31 @@ class _ScoreDetailsPageState extends State<ScoreDetailsPage> {
     return _header = _ScoreDetailsHeader(
       filters: _filters,
       selectedFilter: _selection!.$1,
-      searchOpen: _searchOpen,
+      searchOpen: open,
+      searchFocus: _searchFocus,
       searchClosing: _searchClosing,
       onSearchDismissed: () {
         _updateQuery('');
         setState(() => _searchClosing = false);
       },
       query: _query,
-      onBack: () {
-        _anchorSearch(false);
-        widget.onBack();
-      },
+      title: _title,
       onFilterChanged: (value) {
         _anchorSearch(_query.trim().isNotEmpty);
         setState(() => _selectedFilter = value);
       },
       onSearchToggle: () {
         if (_searchClosing) return;
-        if (_searchOpen) {
-          _anchorSearch(false);
+        final opening = !_searchOpen.value;
+        if (!opening) {
+          if (EcjtuIosSearchNavigation.supported) {
+            _anchorSearch(false);
+            _searchClosing = true;
+          } else {
+            _updateQuery('');
+          }
         }
-        setState(() {
-          _searchOpen = !_searchOpen;
-          _searchClosing =
-              !_searchOpen && EcjtuIosSearchNavigation.supported;
-          if (!_searchOpen && !EcjtuIosSearchNavigation.supported)
-            _query = '';
-        });
+        _searchOpen.value = opening;
       },
       onQueryChanged: _updateQuery,
     );
@@ -237,7 +248,10 @@ class _ScoreDetailsPageState extends State<ScoreDetailsPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _buildHeader(),
+          ValueListenableBuilder<bool>(
+            valueListenable: _searchOpen,
+            builder: (_, open, _) => _buildHeader(open),
+          ),
           if (rows != null || _loading)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 3),
@@ -265,6 +279,8 @@ class _ScoreDetailsPageState extends State<ScoreDetailsPage> {
         ],
       ),
     );
+    Widget? viewport;
+    double? lastBottom;
     return LayoutBuilder(
       builder: (context, constraints) {
         if (!constraints.hasBoundedHeight) {
@@ -277,8 +293,11 @@ class _ScoreDetailsPageState extends State<ScoreDetailsPage> {
         final size = constraints.biggest;
         final metrics = EcjtuMetrics.columnForContext(context, size);
         final bottom = metrics.bottomPadding + EcjtuMobileInsets.bottomOf(context);
+        // Let the existing viewport absorb keyboard height changes.
+        if (viewport != null && lastBottom == bottom) return viewport!;
+        lastBottom = bottom;
         final anchor = _searchOffset;
-        return EcjtuPageSlivers(
+        return viewport = EcjtuPageSlivers(
           controller: _scroll,
           contentFrameMaxWidth: 1580,
           scrollCacheExtent: const ScrollCacheExtent.viewport(.5),
@@ -312,10 +331,11 @@ class _ScoreDetailsHeader extends StatelessWidget {
     required this.filters,
     required this.selectedFilter,
     required this.searchOpen,
+    required this.searchFocus,
     required this.searchClosing,
     required this.onSearchDismissed,
     required this.query,
-    required this.onBack,
+    required this.title,
     required this.onFilterChanged,
     required this.onSearchToggle,
     required this.onQueryChanged,
@@ -324,27 +344,29 @@ class _ScoreDetailsHeader extends StatelessWidget {
   final List<String> filters;
   final String selectedFilter;
   final bool searchOpen, searchClosing;
+  final FocusNode searchFocus;
   final VoidCallback onSearchDismissed;
   final String query;
-  final VoidCallback onBack;
+  final Widget title;
   final ValueChanged<String> onFilterChanged;
   final VoidCallback onSearchToggle;
   final ValueChanged<String> onQueryChanged;
 
   @override
   Widget build(BuildContext context) {
-    final size = MediaQuery.sizeOf(context);
+    final size = Size.fromWidth(MediaQuery.widthOf(context));
     final filterFontSize = EcjtuMetrics.fontSmallFor(size);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        EcjtuSubpageTitle(title: '成绩详情', backTitle: '返回成绩', onBack: onBack),
+        title,
         const SizedBox(height: 16),
         LayoutBuilder(
           builder: (context, constraints) {
             final inline =
                 !EcjtuMetrics.phoneLayout(context) && constraints.maxWidth >= (filters.length > 1 ? 360 : 260);
             final field = _ScoreDetailsSearchField(
+              focusNode: searchFocus,
               value: query,
               onChanged: onQueryChanged,
               active: searchOpen,
@@ -369,6 +391,8 @@ class _ScoreDetailsHeader extends StatelessWidget {
                       Expanded(
                         child: EcjtuSearchReveal(
                           visible: searchOpen,
+                          focusNode: searchFocus,
+                          deferAndroidKeyboard: true,
                           fadeOnClose: false,
                           inline: true,
                           child: field,
@@ -395,6 +419,8 @@ class _ScoreDetailsHeader extends StatelessWidget {
                 if (!inline)
                   EcjtuSearchReveal(
                     visible: searchOpen,
+                    focusNode: searchFocus,
+                    deferAndroidKeyboard: true,
                     fadeOnClose: false,
                     child: Padding(
                       padding: const EdgeInsets.only(top: 10),
@@ -430,12 +456,15 @@ class _ScoreDetailsSearchButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (EcjtuMetrics.phoneLayout(context) || EcjtuIosSearchNavigation.supported) {
-      return EcjtuSearchAction(
-        active: active,
-        label: '搜索课程',
-        locked: locked,
-        retainWhenActive: retainWhenActive,
-        onPressed: onPressed,
+      return TextFieldTapRegion(
+        enabled: Theme.of(context).platform == TargetPlatform.android,
+        child: EcjtuSearchAction(
+          active: active,
+          label: '搜索课程',
+          locked: locked,
+          retainWhenActive: retainWhenActive,
+          onPressed: onPressed,
+        ),
       );
     }
     final dark = Theme.of(context).brightness == Brightness.dark;
@@ -498,6 +527,7 @@ class _ScoreDetailsSearchButton extends StatelessWidget {
 
 class _ScoreDetailsSearchField extends StatefulWidget {
   const _ScoreDetailsSearchField({
+    required this.focusNode,
     required this.value,
     required this.onChanged,
     required this.active,
@@ -505,6 +535,7 @@ class _ScoreDetailsSearchField extends StatefulWidget {
     this.onDismissed,
   });
 
+  final FocusNode focusNode;
   final String value;
   final bool active;
   final VoidCallback? onClosed, onDismissed;
@@ -523,7 +554,7 @@ class _ScoreDetailsSearchFieldState extends State<_ScoreDetailsSearchField> {
       focusNode: _focus,
     ),
   );
-  final _focus = FocusNode();
+  FocusNode get _focus => widget.focusNode;
   late final TextEditingController _controller = TextEditingController(
     text: widget.value,
   );
@@ -532,16 +563,10 @@ class _ScoreDetailsSearchFieldState extends State<_ScoreDetailsSearchField> {
   void initState() {
     super.initState();
     _controller.addListener(_onEditingChanged);
-    if (widget.active && !EcjtuIosSearchNavigation.supported) _focusAfterLayout();
-  }
-
-  void _focusAfterLayout() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && widget.active) _focus.requestFocus();
-    });
   }
 
   void _onEditingChanged() {
+    if (!widget.active) return;
     final editing = _controller.value;
     if (editing.composing.isValid && !editing.composing.isCollapsed) {
       final composing = editing.composing.textInside(editing.text);
@@ -553,14 +578,8 @@ class _ScoreDetailsSearchFieldState extends State<_ScoreDetailsSearchField> {
   @override
   void didUpdateWidget(covariant _ScoreDetailsSearchField oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.active != widget.active) {
-      if (widget.active && !EcjtuIosSearchNavigation.supported) {
-        _focusAfterLayout();
-      } else {
-        _focus.unfocus();
-      }
-    }
-    if (oldWidget.value != widget.value && _controller.text != widget.value) {
+    if ((oldWidget.active != widget.active || oldWidget.value != widget.value) &&
+        _controller.text != widget.value) {
       _controller.value = TextEditingValue(
         text: widget.value,
         selection: TextSelection.collapsed(offset: widget.value.length),
@@ -570,7 +589,6 @@ class _ScoreDetailsSearchFieldState extends State<_ScoreDetailsSearchField> {
 
   @override
   void dispose() {
-    _focus.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -748,7 +766,7 @@ class _ScoreDetailCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final size = MediaQuery.sizeOf(context);
+    final size = Size.fromWidth(MediaQuery.widthOf(context));
     final titleFontSize = EcjtuMetrics.fontSmallFor(size);
     final dark = Theme.of(context).brightness == Brightness.dark;
     final fields = _fields(record);
@@ -809,7 +827,7 @@ class _ScoreDetailFields extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final size = MediaQuery.sizeOf(context);
+    final size = Size.fromWidth(MediaQuery.widthOf(context));
     final dark = Theme.of(context).brightness == Brightness.dark;
     final labelStyle = TextStyle(
       color: EcjtuColors.mutedFor(context),

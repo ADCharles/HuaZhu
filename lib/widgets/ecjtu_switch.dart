@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as liquid;
 import '../platform/ios_platform.dart';
 import 'package:flutter/material.dart';
@@ -6,19 +8,51 @@ import '../theme/ecjtu_theme.dart';
 import 'ecjtu_ios_switch.dart';
 import '../theme/ecjtu_control_palette.dart';
 
-class EcjtuSwitch extends StatelessWidget {
+class EcjtuSwitch extends StatefulWidget {
   const EcjtuSwitch({super.key, required this.value, required this.onChanged});
 
   final bool value;
-  final ValueChanged<bool>? onChanged;
+  final FutureOr<void> Function(bool)? onChanged;
+
+  @override
+  State<EcjtuSwitch> createState() => _EcjtuSwitchState();
+}
+
+class _EcjtuSwitchState extends State<EcjtuSwitch> {
+  bool? _pendingValue;
+  int _revision = 0;
 
   void _request(bool next) {
-    if (next != value) onChanged?.call(next);
+    if (!mounted || next == (_pendingValue ?? widget.value)) return;
+    final result = widget.onChanged?.call(next);
+    if (result is! Future<void> || !mounted) return;
+
+    // The lens takes its destination from the first frame after release.
+    // A later preference write must not replace a more recent gesture.
+    final revision = ++_revision;
+    setState(() => _pendingValue = next);
+    unawaited(
+      result.whenComplete(() {
+        if (mounted && revision == _revision) {
+          setState(() => _pendingValue = null);
+        }
+      }),
+    );
+  }
+
+  @override
+  void didUpdateWidget(EcjtuSwitch oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.onChanged == null && _pendingValue != null) {
+      _revision++;
+      _pendingValue = null;
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final change = onChanged == null ? null : _request;
+    final value = widget.value;
+    final change = widget.onChanged;
     final dark = Theme.of(context).brightness == Brightness.dark;
     if (IosPlatform.usesNativeTabs) {
       return EcjtuIosSwitch(value: value, onChanged: change, dark: dark);
@@ -38,7 +72,8 @@ class EcjtuSwitch extends StatelessWidget {
           rimLight: 1,
           chromaticAberration: .06,
         ),
-        value: value, onChanged: change,
+        value: _pendingValue ?? value,
+        onChanged: change == null ? null : _request,
         activeColor: palette?.activeTrack ?? (dark ? EcjtuColors.darkPrimary : EcjtuColors.primary),
         inactiveColor: palette?.inactiveTrack,
         thumbShadow: const [],

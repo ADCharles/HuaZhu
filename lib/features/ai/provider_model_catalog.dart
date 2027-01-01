@@ -8,6 +8,14 @@ class AiProviderModelCatalog {
     : _preferences = preferences ?? SharedPreferences.getInstance;
   static const preferencesKey = 'ecjtu.ai.model.catalog.v1';
   final Future<SharedPreferences> Function() _preferences;
+  late final Future<void> _upgrade = _clearLegacyCatalog();
+  Future<void> _clearLegacyCatalog() async {
+    try {
+      final prefs = await _preferences();
+      if (prefs.containsKey(preferencesKey)) await prefs.remove(preferencesKey);
+    } catch (_) {}
+  }
+
   final _memory = <String, List<String>>{};
 
   String _identity(AiProviderConfig config) => sha256Bytes(
@@ -36,51 +44,15 @@ class AiProviderModelCatalog {
   }
 
   Future<List<String>> load(AiProviderConfig config) async {
-    final key = _identity(config);
-    final hit = _memory[key];
-    if (hit != null) return hit;
-    try {
-      final raw = (await _preferences()).getString(preferencesKey);
-      if (raw != null && raw.length <= 512 * 1024) {
-        final json = jsonDecode(raw);
-        if (json is Map && json[key] is List) {
-          return _memory[key] = _normalize(json[key] as List, config);
-        }
-      }
-    } catch (_) {}
-    return const [];
+    await _upgrade;
+    return _memory[_identity(config)] ?? const [];
   }
 
   Future<List<String>> remember(
     AiProviderConfig config,
     Iterable<String> models,
   ) async {
-    final key = _identity(config);
-    final value = _memory[key] = _normalize(models, config);
-    try {
-      final prefs = await _preferences();
-      final raw = prefs.getString(preferencesKey);
-      final existing = raw == null || raw.length > 512 * 1024
-          ? null
-          : jsonDecode(raw);
-      final records = <String, Object?>{};
-      if (existing is Map) {
-        for (final entry in existing.entries) {
-          if (entry.key is String &&
-              RegExp(r'^[a-f0-9]{64}$').hasMatch(entry.key as String) &&
-              entry.value is List &&
-              (entry.value as List).length <= 1000) {
-            records[entry.key as String] = entry.value;
-          }
-        }
-      }
-      records.remove(key);
-      records[key] = value;
-      while (records.length > 16) {
-        records.remove(records.keys.first);
-      }
-      await prefs.setString(preferencesKey, jsonEncode(records));
-    } catch (_) {}
-    return value;
+    await _upgrade;
+    return _memory[_identity(config)] = _normalize(models, config);
   }
 }

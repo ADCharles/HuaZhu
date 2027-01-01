@@ -158,6 +158,7 @@ class GlassPopover extends StatefulWidget {
     this.showTriggerGhost = true,
     this.sourceBoundsKey,
     this.sourceForeground,
+    this.sourceReturnDistanceFactor = 1,
     this.sourceShadow,
     this.inScene = false,
     this.arrowEdge,
@@ -191,6 +192,8 @@ class GlassPopover extends StatefulWidget {
     this.controller,
   })  : assert(trigger != null || triggerBuilder != null,
             'Either trigger or triggerBuilder must be provided'),
+        assert(sourceReturnDistanceFactor >= 0 &&
+            sourceReturnDistanceFactor < double.infinity),
         popoverBorderRadius = popoverBorderRadius ?? (showArrow ? 32.0 : 24.0),
         screenPadding = screenPadding ??
             (showArrow ? const EdgeInsets.all(10) : const EdgeInsets.all(12)),
@@ -297,6 +300,9 @@ class GlassPopover extends StatefulWidget {
 
   /// The glyph of a glass trigger. The morph surface supplies its only rim.
   final Widget? sourceForeground;
+
+  /// Scales the glyph and lens travel together, without changing their size or timing.
+  final double sourceReturnDistanceFactor;
   final List<BoxShadow>? sourceShadow;
   final bool inScene;
 

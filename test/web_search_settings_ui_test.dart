@@ -1,9 +1,19 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:huazhu/features/ai/ai_chat_settings_port.dart';
+import 'package:huazhu/features/ai/ai_privacy.dart';
+import 'package:huazhu/features/ai/attachment_models.dart';
 import 'package:huazhu/features/ai/chat_settings_dialog.dart';
+import 'package:huazhu/features/ai/chat_ui_widgets.dart';
+import 'package:huazhu/features/ai/chat_web_search.dart';
+import 'package:huazhu/features/ai/provider_client.dart';
 import 'package:huazhu/features/ai/provider_models.dart';
 import 'package:huazhu/features/ai/provider_web_search.dart';
+import 'package:huazhu/features/ai/web_search_client.dart';
 import 'package:huazhu/features/ai/web_search_settings.dart';
 import 'package:huazhu/theme/ecjtu_theme.dart';
 import 'package:huazhu/widgets/ecjtu_widgets.dart';
@@ -12,18 +22,44 @@ import 'package:huazhu/widgets/mobile_sheet.dart';
 import 'ai_chat_settings_test_helpers.dart';
 
 class _Port extends Fake implements AiChatSettingsPort, AiChatServicesPort {
-  _Port(this.config);
+  _Port(this.config, {this.editModel = false});
 
   final AiProviderConfig config;
+  final bool editModel;
+  AiModelProfile? saved;
+  Map<String, AiModelProfile>? profiles;
+  List<String> get models => editModel ? [config.model, 'other'] : const [];
 
   @override
   Future<AiChatSettingsSnapshot> read() async => AiChatSettingsSnapshot(
     configuration: config,
-    hasApiKey: false,
-    availableModels: const [],
+    hasApiKey: editModel,
+    availableModels: models,
+    configuredModels: models,
     multiAccountInteractionAvailable: false,
-    supportsServices: true,
+    supportsServices: !editModel,
   );
+
+  @override
+  Future<List<String>> loadConfiguredModels(
+    AiProviderConfig configuration,
+  ) async => models;
+  @override
+  Future<AiModelProfile> loadModelProfile(
+    AiProviderConfig configuration,
+  ) async => const AiModelProfile();
+  @override
+  Future<void> save(
+    AiProviderConfig configuration, {
+    String? apiKey,
+    AiModelCapabilities? modelCapabilities,
+    AiModelProfile? modelProfile,
+    List<String>? configuredModels,
+    Map<String, AiModelProfile>? modelProfiles,
+  }) async {
+    saved = modelProfile;
+    profiles = modelProfiles;
+  }
 }
 
 class _Store extends Fake implements WebSearchStore {
@@ -64,6 +100,39 @@ const _relay = AiProviderConfig(
   model: 'custom-name',
 );
 
+http.Response _searchResult(WebSearchEngine source) {
+  final link = _relay.baseUrl;
+  if (source == WebSearchEngine.bing) {
+    return http.Response(
+      '<rss><channel><item><title>Flutter</title><link>$link</link>'
+      '</item></channel></rss>',
+      200,
+    );
+  }
+  final page = {'title': 'Flutter', 'url': link};
+  final results = {'results': [page]};
+  final body = switch (source) {
+    WebSearchEngine.brave => {'web': results},
+    WebSearchEngine.serper => {
+      'organic': [
+        {'title': 'Flutter', 'link': link},
+      ],
+    },
+    WebSearchEngine.bocha => {
+      'code': 200,
+      'data': {
+        'webPages': {
+          'value': [
+            {'name': 'Flutter', 'url': link},
+          ],
+        },
+      },
+    },
+    _ => results,
+  };
+  return http.Response(jsonEncode(body), 200);
+}
+
 Finder _field(String name) => find.byKey(ValueKey('ai-web-search-$name'));
 Finder _source(WebSearchEngine source) => _field('source-${source.name}');
 bool _enabled(WidgetTester tester, Finder field) =>
@@ -80,26 +149,17 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
   await tester.pumpAndSettle();
 }
 
-Future<void> _chooseAdapter(
-  WidgetTester tester,
-  ProviderWebSearch? provider,
-) async {
-  final select = tester.widget<EcjtuSelectBox<String>>(_field('adapter'));
-  final name = provider?.name ?? '';
-  expect(select.items, contains(name));
-  select.onChanged(name);
-  await tester.pumpAndSettle();
-}
-
 Future<void> _open(
   WidgetTester tester,
   _Store store, {
   AiProviderConfig config = _deepSeek,
   bool phone = false,
+  WebSearchClient? client,
 }) async {
   final dialog = AiChatSettingsDialog(
     port: _Port(config),
     webSearchStore: store,
+    webSearchClient: client,
   );
   if (phone) {
     tester.view.devicePixelRatio = 1;
@@ -135,109 +195,289 @@ void main() {
   const tavily = WebSearchEngine.tavily;
   const deepseek = WebSearchEngine.deepseek;
 
-  testWidgets('默认全部关闭，内置和外部可同时启用，关闭自动切换时保留顺序', (tester) async {
-    final store = _Store();
-    await _open(tester, store);
-    expect(find.text('自动切换搜索源'), findsOneWidget);
-    expect(_enabled(tester, _field('automatic')), isFalse);
-    for (final source in WebSearchEngine.values) {
-      expect(_enabled(tester, _source(source)), isFalse);
-    }
-    expect(find.byType(TextFormField), findsNothing);
-    await _tap(tester, _source(native));
-    expect(find.byType(TextFormField), findsNothing);
-    expect(find.text('高级设置'), findsNothing);
-    await _tap(tester, _field('details-native'));
-    expect(find.textContaining('已识别为 DeepSeek'), findsOneWidget);
-    expect(_field('adapter'), findsNothing);
-    expect(_field('timeout-native'), findsNothing);
-    await _tap(tester, _source(bing));
-    expect(find.byType(TextFormField), findsNothing);
-    await _tap(tester, _field('details-bing'));
-    expect(find.textContaining('无需密钥'), findsOneWidget);
-    await _tap(tester, _field('up-bing'));
-    expect(
-      tester.getTopLeft(_source(bing)).dy,
-      lessThan(tester.getTopLeft(_source(native)).dy),
+  testWidgets('旧外部源默认启用仅用外部，两个模型分别保存搜索方式与禁用状态', (tester) async {
+    final store = _Store(_saved);
+    final port = _Port(_relay, editModel: true);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: EcjtuTheme.light.copyWith(platform: TargetPlatform.windows),
+        home: AiChatSettingsDialog(
+          port: port,
+          webSearchStore: store,
+          onBack: () {},
+        ),
+      ),
     );
-    await _tap(tester, _field('automatic'));
-    expect(find.textContaining('按顺序尝试'), findsOneWidget);
-    await _tap(tester, _field('automatic'));
-    expect(find.textContaining('只使用排在第一位'), findsOneWidget);
+    await tester.pumpAndSettle();
+    Future<void> choose(String name) async {
+      tester
+          .widget<AiChatCompactAction>(
+            find.byKey(ValueKey('ai-model-advanced-$name')),
+          )
+          .onPressed!();
+      await tester.pumpAndSettle();
+    }
+
+    final field = find.byKey(const ValueKey('ai-model-web-search'));
+    final mode = find.byKey(const ValueKey('ai-model-search-mode'));
+    final adapter = find.byKey(const ValueKey('ai-model-search-adapter'));
+    EcjtuSelectBox<AiSearchMode> selector() =>
+        tester.widget<EcjtuSelectBox<AiSearchMode>>(mode);
+    Future<void> change(AiSearchMode next) async {
+      selector().onChanged(next);
+      await tester.pumpAndSettle();
+      expect(selector().value, next);
+    }
+
+    await choose(_relay.model);
+    expect(_enabled(tester, field), isTrue);
+    expect(selector().value, AiSearchMode.externalOnly);
+    expect(selector().items, [
+      AiSearchMode.modelFirst,
+      AiSearchMode.externalFirst,
+      AiSearchMode.modelOnly,
+      AiSearchMode.externalOnly,
+    ]);
+    expect(adapter, findsNothing);
+    await change(AiSearchMode.modelOnly);
+    tester.widget<EcjtuSelectBox<String>>(adapter).onChanged('grok');
+    await tester.pumpAndSettle();
+    await change(AiSearchMode.externalOnly);
+    expect(adapter, findsNothing);
+    await change(AiSearchMode.externalFirst);
+    expect(tester.widget<EcjtuSelectBox<String>>(adapter).value, 'grok');
+
+    await choose('other');
+    expect(_enabled(tester, field), isTrue);
+    expect(selector().value, AiSearchMode.externalOnly);
+    expect(adapter, findsNothing);
+    tester.widget<EcjtuSwitch>(field).onChanged!(false);
+    await tester.pumpAndSettle();
+    expect(mode, findsNothing);
+    tester.widget<EcjtuSwitch>(field).onChanged!(true);
+    await tester.pumpAndSettle();
+    expect(selector().value, AiSearchMode.modelFirst);
+    tester.widget<EcjtuSwitch>(field).onChanged!(false);
+    await tester.pumpAndSettle();
+    expect(_enabled(tester, field), isFalse);
+    expect(adapter, findsNothing);
+    await choose(_relay.model);
+    expect(_enabled(tester, field), isTrue);
+    expect(selector().value, AiSearchMode.externalFirst);
+    await _tap(tester, find.text('保存'));
+    expect(
+      port.saved?.modelCapabilities.searchMode,
+      AiSearchMode.externalFirst,
+    );
+    expect(port.saved?.modelCapabilities.searchAdapter, 'grok');
+    final other = port.profiles!['other']!;
+    expect(other.modelCapabilities.searchMode, AiSearchMode.disabled);
+    expect(store.value.forModel(port.saved!.applyTo(_relay)).sources, [
+      deepseek,
+      bing,
+      native,
+    ]);
+    final disabled = other.applyTo(_relay.copyWith(model: 'other'));
+    expect(store.value.forModel(disabled).sources, isEmpty);
     expect(store.writes, 0);
-    await _tap(tester, find.text('保存'));
-    expect(store.value.sources, [bing, native]);
-    expect(store.value.automatic, isFalse);
-    expect(store.value.keys, isEmpty);
-    await _tap(tester, _source(bing));
-    await _tap(tester, _source(native));
-    await _tap(tester, find.text('保存'));
-    expect(store.value.sources, isEmpty);
+    expect(store.value.sources, _saved.sources);
   });
 
-  testWidgets('来源依次验证，折叠和排序保留各自密码，空白保留已存密钥', (tester) async {
+  test('仅用外部时即使允许自动切换且外部结果为空，也不调用内置搜索', () async {
+    final config = _relay.copyWith(
+      apiKey: 'mock-model-key',
+      modelCapabilities: const AiModelCapabilities(
+        searchMode: AiSearchMode.externalOnly,
+        searchAdapter: 'grok',
+      ),
+    );
+    final saved = _saved.copyWith(sources: [native, deepseek], automatic: true);
+    expect(saved.forModel(config).sources, [deepseek]);
+    final noExternal = await ChatWebSearch.open(
+      _Store(saved.copyWith(sources: [native])),
+      config,
+      enabled: true,
+    );
+    expect(noExternal.enabled, isFalse);
+    expect(noExternal.directConfig, isNull);
+    final route = await ChatWebSearch.open(_Store(saved), config, enabled: true);
+    expect(route.routed, isTrue);
+    expect(route.directConfig, isNull);
+    final requests = <http.Request>[];
+    var modelCalls = 0;
+    final result = await route.run(
+      query: 'Flutter',
+      config: config,
+      cancellation: AiChatCancellation(),
+      privacy: AiPrivacyPolicy(),
+      provider: AiProviderClient(
+        clientFactory: () => MockClient((request) async {
+          modelCalls++;
+          return http.Response('', 503);
+        }),
+      ),
+      client: WebSearchClient(
+        client: MockClient((request) async {
+          requests.add(request);
+          return http.Response('{"results":[]}', 200);
+        }),
+      ),
+    );
+    expect(requests.single.url.host, 'api.deepseek.com');
+    expect((result['structuredContent'] as Map)['total'], 0);
+    expect(modelCalls, 0);
+  });
+
+  final hosts = {
+    bing: 'www.bing.com',
+    deepseek: 'api.deepseek.com',
+    tavily: 'api.tavily.com',
+    WebSearchEngine.brave: 'api.search.brave.com',
+    WebSearchEngine.exa: 'api.exa.ai',
+    WebSearchEngine.serper: 'google.serper.dev',
+    WebSearchEngine.bocha: 'api.bocha.cn',
+    WebSearchEngine.searxng: _relay.endpoint.host,
+  };
+  for (final source in WebSearchEngine.values.where((s) => s != native)) {
+    testWidgets('${source.label} 未启用也能单独测试，返回后隐藏结果且不保存', (tester) async {
+      final saved = _saved.copyWith(
+        automatic: true,
+        sources: [
+          native,
+          if (source != deepseek) deepseek,
+          if (source != bing) bing,
+        ],
+        keys: Map.of(_saved.keys)..remove(source),
+      );
+      final store = _Store(saved);
+      final requests = <http.Request>[];
+      final mock = MockClient((request) async {
+        requests.add(request);
+        return _searchResult(source);
+      });
+      addTearDown(mock.close);
+      await _open(tester, store, client: WebSearchClient(client: mock));
+      final name = source.name;
+      final probe = _field('test-$name');
+      await _tap(tester, _field('details-$name'));
+      expect(_enabled(tester, _source(source)), isFalse);
+      final key = 'temporary-$name';
+      if (source.needsKey || source.needsEndpoint) {
+        await _tap(tester, probe);
+        final error = source.needsKey
+            ? '请填写 ${source.label} 的 API 密钥'
+            : '请填写有效的 SearXNG 服务地址';
+        expect(find.text(error), findsOneWidget);
+        expect(requests, isEmpty);
+        expect(store.writes, 0);
+        await tester.enterText(
+          _field(source.needsKey ? 'key-$name' : 'endpoint'),
+          source.needsKey ? ' $key ' : _relay.baseUrl,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text(error), findsNothing);
+      }
+      await _tap(tester, probe);
+      final request = requests.single;
+      expect(request.url.host, hosts[source]);
+      if (source.needsEndpoint) {
+        expect(request.url.path, '${Uri.parse(_relay.baseUrl).path}/search');
+      }
+      final headers = request.headers;
+      if (source.needsKey) {
+        final header = switch (source) {
+          WebSearchEngine.brave => 'X-Subscription-Token',
+          WebSearchEngine.exa || WebSearchEngine.serper => 'x-api-key',
+          _ => 'Authorization',
+        };
+        expect(
+          headers[header],
+          header == 'Authorization' ? 'Bearer $key' : key,
+        );
+        expect(headers.values.where((v) => v.contains(key)), hasLength(1));
+      }
+      final payload = '${request.url} ${request.body}';
+      expect(payload, isNot(contains(key)));
+      for (final secret in saved.keys.values) {
+        expect('$headers $payload', isNot(contains(secret)));
+      }
+      expect(_enabled(tester, _source(source)), isFalse);
+      expect(find.textContaining('搜索成功 · 1 条结果'), findsOneWidget);
+      expect(store.writes, 0);
+      await _tap(
+        tester,
+        find.byWidgetPredicate((w) => w is EcjtuBackAction && w.label == '返回AI'),
+      );
+      expect(_field('details-$name'), findsOneWidget);
+      expect(probe, findsNothing);
+      expect(find.textContaining('搜索成功'), findsNothing);
+      expect(requests, hasLength(1));
+      expect(store.writes, 0);
+      expect(store.value, same(saved));
+    });
+  }
+
+  testWidgets('服务目录顺序固定，详情启停不滚动，排序独立操作', (tester) async {
+    final store = _Store(_saved);
+    await _open(tester, store);
+    expect(_field('details-native'), findsNothing);
+    expect(find.textContaining('已识别'), findsNothing);
+    expect(find.byType(EcjtuSwitch), findsOneWidget);
+    final orderBefore = tester.getTopLeft(_field('details-bing'));
+    await _tap(tester, _field('automatic'));
+    await _tap(tester, _field('order'));
+    expect(find.byType(EcjtuSwitch), findsNothing);
+    expect(_field('rank-deepseek'), findsOneWidget);
+    expect(_field('rank-bing'), findsOneWidget);
+    final list = tester.widget<ReorderableListView>(_field('order-list'));
+    list.onReorderItem!(1, 0);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(_field('rank-bing')).dy,
+      lessThan(tester.getTopLeft(_field('rank-deepseek')).dy),
+    );
+    await _tap(tester, find.text('保存'));
+    expect(store.value.sources, [bing, deepseek]);
+    expect(store.value.automatic, isTrue);
+    expect(tester.getTopLeft(_field('details-bing')), orderBefore);
+    await _tap(tester, _field('details-bing'));
+    final before = tester.getCenter(_source(bing));
+    await _tap(tester, _source(bing));
+    expect(tester.getCenter(_source(bing)), before);
+    expect(_field('key-bing'), findsNothing);
+    expect(_field('order-list'), findsNothing);
+    await _tap(tester, find.text('保存'));
+    expect(store.value.sources, [deepseek]);
+    expect(store.value.keys, _saved.keys);
+  });
+
+  testWidgets('单独编辑服务，密钥不回显，空白保留，移除可撤销', (tester) async {
     final store = _Store(_saved);
     await _open(tester, store);
     await _tap(tester, _field('details-deepseek'));
-    final password = tester.widget<EditableText>(
-      find.descendant(
-        of: _field('key-deepseek'),
-        matching: find.byType(EditableText),
-      ),
+    expect(
+      tester
+          .widget<EditableText>(
+            find.descendant(
+              of: _field('key-deepseek'),
+              matching: find.byType(EditableText),
+            ),
+          )
+          .obscureText,
+      isTrue,
     );
-    expect(password.obscureText, isTrue);
-    expect(password.controller.text, isEmpty);
     expect(find.text('original'), findsNothing);
     await tester.enterText(_field('key-deepseek'), '   ');
-    await _tap(tester, _source(tavily));
-    expect(_input(tester, 'key-tavily'), isEmpty);
-    expect(find.byType(TextFormField), findsOneWidget);
-    expect(_field('count-tavily'), findsNothing);
-    expect(_field('timeout-tavily'), findsNothing);
-    await _tap(tester, _source(WebSearchEngine.brave));
-    expect(_field('key-tavily'), findsNothing);
-    await tester.enterText(_field('key-brave'), 'second');
     await _tap(tester, find.text('保存'));
-    expect(store.writes, 0);
-    expect(find.textContaining('请填写 Tavily'), findsOneWidget);
-    await tester.enterText(_field('key-tavily'), '  first  ');
-    await _tap(tester, _field('down-tavily'));
-    expect(_input(tester, 'key-tavily'), '  first  ');
-    await _tap(tester, _field('details-brave'));
-    expect(_input(tester, 'key-brave'), 'second');
-    await _tap(tester, find.text('保存'));
-    expect(store.value.sources, [
-      deepseek,
-      bing,
-      WebSearchEngine.brave,
-      tavily,
-    ]);
-    expect(store.value.keys, {
-      ..._saved.keys,
-      tavily: 'first',
-      WebSearchEngine.brave: 'second',
-    });
-    await _tap(tester, _field('details-brave'));
-    expect(_input(tester, 'key-brave'), isEmpty);
-  });
-
-  testWidgets('删除可撤销，取消还原优先级，保存仅移除对应来源和密钥', (tester) async {
-    final store = _Store(_saved);
-    await _open(tester, store);
+    expect(store.value.keys, _saved.keys);
     await _tap(tester, _field('details-deepseek'));
     await _tap(tester, _field('delete-deepseek'));
     expect(_enabled(tester, _source(deepseek)), isFalse);
     await _tap(tester, _field('delete-deepseek'));
     expect(_enabled(tester, _source(deepseek)), isTrue);
-    await _tap(tester, _field('up-bing'));
     await _tap(tester, _field('delete-deepseek'));
     await _tap(tester, find.text('取消'));
-    expect(store.writes, 0);
-    expect(_enabled(tester, _source(deepseek)), isTrue);
-    expect(
-      tester.getTopLeft(_source(deepseek)).dy,
-      lessThan(tester.getTopLeft(_source(bing)).dy),
-    );
+    expect(store.value.keys, _saved.keys);
     await _tap(tester, _field('details-deepseek'));
     await _tap(tester, _field('delete-deepseek'));
     await _tap(tester, find.text('保存'));
@@ -245,150 +485,74 @@ void main() {
     expect(store.value.keys, {WebSearchEngine.exa: 'other'});
   });
 
-  testWidgets('SearXNG 验证服务地址并保留其他来源密钥', (tester) async {
+  testWidgets('SearXNG 地址校验与密钥分开', (tester) async {
     final store = _Store(_saved);
     await _open(tester, store);
+    await _tap(tester, _field('details-searxng'));
     await _tap(tester, _source(WebSearchEngine.searxng));
     expect(_field('key-searxng'), findsNothing);
-    expect(find.byType(TextFormField), findsOneWidget);
-    expect(_field('timeout-searxng'), findsNothing);
-    expect(find.textContaining('JSON'), findsOneWidget);
-    await tester.enterText(
-      _field('endpoint'),
-      'https://example.invalid/?q=demo',
-    );
+    await tester.enterText(_field('endpoint'), 'invalid');
     await _tap(tester, find.text('保存'));
     expect(store.writes, 0);
     expect(find.textContaining('有效的 SearXNG'), findsOneWidget);
-    const address = 'https://example.invalid/searxng';
-    await tester.enterText(_field('endpoint'), address);
-    await _tap(tester, _field('details-bing'));
-    expect(_field('endpoint'), findsNothing);
+    await tester.enterText(_field('endpoint'), _relay.baseUrl);
     await _tap(tester, find.text('保存'));
-    expect(store.value.endpoint, address);
+    expect(store.value.endpoint, _relay.baseUrl);
     expect(store.value.keys, _saved.keys);
   });
 
-  testWidgets('等待秒数和结果条数按来源校验和保存，内置只设置等待秒数', (tester) async {
-    final store = _Store(
-      _saved.copyWith(keys: {..._saved.keys, tavily: 'sample'}),
-    );
+  testWidgets('搜索源分别校验并保存条数、超时，保留旧的内置优先级', (tester) async {
+    final store = _Store(_saved.copyWith(sources: [native, deepseek, bing]));
     await _open(tester, store);
-    await _tap(tester, _source(native));
-    await _tap(tester, _field('details-native'));
-    await _tap(tester, _field('advanced-native'));
-    expect(_input(tester, 'timeout-native'), '45');
-    expect(_field('count-native'), findsNothing);
-    await tester.enterText(_field('timeout-native'), '181');
-    await _tap(tester, find.text('保存'));
-    expect(find.textContaining('1 至 180'), findsOneWidget);
-    await tester.enterText(_field('timeout-native'), '180');
-    await _tap(tester, _source(tavily));
-    expect(_field('key-tavily'), findsNothing);
     await _tap(tester, _field('details-tavily'));
-    expect(_field('timeout-tavily'), findsNothing);
-    await _tap(tester, _field('advanced-tavily'));
-    expect(_input(tester, 'count-tavily'), '5');
-    expect(_input(tester, 'timeout-tavily'), '15');
-    await tester.enterText(_field('timeout-tavily'), '1');
+    await _tap(tester, _source(tavily));
+    await _tap(tester, find.text('保存'));
+    expect(find.textContaining('请填写 Tavily'), findsOneWidget);
+    await tester.enterText(_field('key-tavily'), ' sample ');
+    await tester.enterText(_field('timeout-tavily'), '0');
+    await _tap(tester, find.text('保存'));
+    expect(store.writes, 0);
+    await tester.enterText(_field('timeout-tavily'), '240');
     await tester.enterText(_field('count-tavily'), '${tavily.maxResults + 1}');
-    await _tap(tester, _field('advanced-tavily'));
-    expect(_field('count-tavily'), findsNothing);
-    await _tap(tester, _field('details-deepseek'));
-    expect(_field('count-deepseek'), findsNothing);
-    await _tap(tester, _field('advanced-deepseek'));
-    await tester.enterText(_field('count-deepseek'), '${deepseek.maxResults}');
     await _tap(tester, find.text('保存'));
     expect(find.textContaining('1 至 ${tavily.maxResults}'), findsOneWidget);
-    expect(store.writes, 0);
     await tester.enterText(_field('count-tavily'), '${tavily.maxResults}');
     await _tap(tester, find.text('保存'));
-    expect(store.value.timeoutFor(native), 180);
-    expect(store.value.timeoutFor(tavily), 1);
+    expect(store.value.sources, [native, deepseek, bing, tavily]);
+    expect(store.value.keyFor(tavily), 'sample');
+    expect(store.value.timeoutFor(tavily), 240);
     expect(store.value.limitFor(tavily), tavily.maxResults);
-    expect(store.value.limitFor(deepseek), deepseek.maxResults);
-    expect(store.value.limitFor(bing), 5);
+    expect(store.value.limitFor(deepseek), 5);
+    expect(store.value.timeoutFor(native), 45);
   });
 
-  for (final (model, brand) in [
-    ('openai/gpt-4o', 'OpenAI'),
-    ('xai/grok-4.7', 'Grok'),
-  ]) {
-    testWidgets('Chat 中转站自动识别 $model，手选适配收在高级中', (tester) async {
-      final config = _relay.copyWith(
-        protocol: AiProviderProtocol.chatCompletions,
-        model: model,
-      );
-      final store = _Store();
-      await _open(tester, store, config: config);
-      await _tap(tester, _source(native));
-      expect(find.text('高级设置'), findsNothing);
-      await _tap(tester, _field('details-native'));
-      expect(find.textContaining('已识别为 $brand'), findsOneWidget);
-      expect(_field('adapter'), findsNothing);
-      await _tap(tester, _field('advanced-native'));
-      expect(find.text('自动识别'), findsOneWidget);
-      await _tap(tester, find.text('保存'));
-      expect(store.value.overrideFor(config), isNull);
-      expect(
-        store.value.nativeConfigFor(config)?.protocol,
-        AiProviderProtocol.responses,
-      );
-    });
-  }
-
   for (final protocol in AiProviderProtocol.values) {
-    testWidgets('未识别的 ${protocol.name} 只列兼容适配，手选和还原按模型隔离', (tester) async {
+    test('${protocol.name} 兼容配置按模型隔离，手选与还原', () {
       final config = _relay.copyWith(protocol: protocol);
       final other = config.copyWith(model: 'another');
       final compatible = WebSearchSettings.adaptersFor(protocol);
       final initial = _saved.withOverride(other, compatible.first);
-      final store = _Store(initial);
-      await _open(tester, store, config: config);
-      await _tap(tester, _source(native));
-      await _tap(tester, _field('details-native'));
-      expect(find.textContaining('未识别当前模型'), findsOneWidget);
-      expect(_field('adapter'), findsNothing);
-      await _tap(tester, _field('advanced-native'));
-      final select = tester.widget<EcjtuSelectBox<String>>(_field('adapter'));
-      expect(select.items, ['', ...compatible.map((p) => p.name)]);
-      expect(
-        select.items.map(select.labelBuilder).toSet(),
-        hasLength(select.items.length),
-      );
-      final provider = protocol != AiProviderProtocol.anthropicMessages
-          ? ProviderWebSearch.grok
-          : compatible.last;
-      await _chooseAdapter(tester, provider);
-      expect(store.value.overrideFor(config), isNull);
-      await _tap(tester, find.text('保存'));
-      expect(store.value.overrideFor(config), provider);
-      if (provider == ProviderWebSearch.grok) {
-        final target = store.value.nativeConfigFor(config)!;
-        expect(target.protocol, AiProviderProtocol.responses);
-        expect(target.model, config.model);
-        expect(target.endpoint.host, config.endpoint.host);
-        expect(ProviderWebSearch.match(target), provider);
-      }
-      expect(store.value.overrideFor(other), compatible.first);
-      await _tap(tester, _field('details-native'));
-      expect(_field('adapter'), findsNothing);
-      await _tap(tester, _field('advanced-native'));
-      await _chooseAdapter(tester, null);
-      await _tap(tester, find.text('保存'));
-      expect(store.value.overrideFor(config), isNull);
-      expect(store.value.overrideFor(other), compatible.first);
+      final provider = protocol == AiProviderProtocol.anthropicMessages
+          ? compatible.last
+          : ProviderWebSearch.grok;
+      final manual = initial.withOverride(config, provider);
+      final target = manual.nativeConfigFor(config)!;
+      expect(target.model, config.model);
+      expect(target.endpoint.host, config.endpoint.host);
+      expect(ProviderWebSearch.match(target), provider);
+      final restored = manual.withOverride(config, null);
+      expect(restored.overrideFor(config), isNull);
+      expect(restored.overrideFor(other), compatible.first);
     });
   }
-
   testWidgets('读取失败禁止覆盖，保存失败可带原草稿重试', (tester) async {
     final store = _Store(_saved)..failRead = true;
     await _open(tester, store);
     expect(_field('automatic'), findsNothing);
     expect(find.text('无法读取本机的联网搜索设置'), findsOneWidget);
     expect(find.textContaining('private storage error'), findsNothing);
-    final save = tester.widget<OutlinedButton>(
-      find.widgetWithText(OutlinedButton, '保存'),
+    final save = tester.widget<AiChatAction>(
+      find.byWidgetPredicate((w) => w is AiChatAction && w.label == '保存'),
     );
     expect(save.onPressed, isNull);
     expect(store.writes, 0);
@@ -397,7 +561,10 @@ void main() {
     expect(store.reads, 2);
     await _tap(tester, _field('details-deepseek'));
     expect(_input(tester, 'key-deepseek'), isEmpty);
-    expect(find.text('已保存 · 留空保留'), findsOneWidget);
+    expect(
+      find.descendant(of: _field('key-deepseek'), matching: find.text('已保存')),
+      findsOneWidget,
+    );
     await tester.enterText(_field('key-deepseek'), 'replacement');
     store.failWrite = true;
     await _tap(tester, find.text('保存'));
@@ -411,51 +578,50 @@ void main() {
     expect(store.writes, 1);
   });
 
-  testWidgets('手机读取失败后重试，返回目录丢弃改动', (tester) async {
+  testWidgets('手机目录重试后返回丢弃改动，启停不移动服务行', (tester) async {
     final store = _Store(_saved)..failRead = true;
-    await _open(tester, store, phone: true, config: const AiProviderConfig());
+    await _open(tester, store, phone: true);
     expect(find.byTooltip('保存'), findsNothing);
     store.failRead = false;
     await _tap(tester, find.text('重试'));
-    expect(find.byTooltip('保存'), findsOneWidget);
-    await _tap(tester, _source(native));
-    await _tap(tester, _field('details-native'));
-    expect(find.textContaining('「模型服务」'), findsOneWidget);
+    await _tap(tester, _field('details-deepseek'));
+    final position = tester.getTopLeft(_source(deepseek));
+    await _tap(tester, _source(deepseek));
+    expect(tester.getTopLeft(_source(deepseek)), position);
+    await _tap(tester, find.byTooltip('返回设置'));
+    expect(_field('details-deepseek'), findsOneWidget);
     await _tap(tester, find.byTooltip('返回设置'));
     expect(store.writes, 0);
+    expect(find.text('AI设置'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('联网搜索')).dy,
+      lessThan(tester.getTopLeft(find.text('对话偏好')).dy),
+    );
     await selectAiSettingsSection(tester, AiChatSettingsSection.webSearch);
-    expect(_enabled(tester, _source(native)), isFalse);
+    await _tap(tester, _field('details-deepseek'));
+    expect(_enabled(tester, _source(deepseek)), isTrue);
     expect(store.value.keys, _saved.keys);
   });
 
-  testWidgets('手机窄屏大字可排序、自动切换并在键盘上方保存', (tester) async {
+  testWidgets('手机窄屏大字、键盘和保存后的返回层级', (tester) async {
     final store = _Store();
     await _open(tester, store, phone: true);
     await _tap(tester, _field('automatic'));
-    await _tap(tester, _source(bing));
+    await _tap(tester, _field('details-deepseek'));
     await _tap(tester, _source(deepseek));
-    await _tap(tester, _field('up-deepseek'));
-    expect(_field('count-deepseek'), findsNothing);
-    await _tap(tester, _field('advanced-deepseek'));
     await tester.enterText(_field('count-deepseek'), '7');
-    await _tap(tester, _field('advanced-deepseek'));
-    expect(_field('count-deepseek'), findsNothing);
     await tester.enterText(_field('key-deepseek'), 'mobile');
     tester.view.viewInsets = const FakeViewPadding(bottom: 260);
     await tester.pumpAndSettle();
     expect(_input(tester, 'key-deepseek'), 'mobile');
     await _tap(tester, find.byTooltip('保存'));
-    expect(store.value.sources, [deepseek, bing]);
+    expect(store.value.sources, [deepseek]);
     expect(store.value.automatic, isTrue);
     expect(store.value.keyFor(deepseek), 'mobile');
     expect(store.value.limitFor(deepseek), 7);
     tester.view.viewInsets = FakeViewPadding.zero;
     await tester.pumpAndSettle();
-    expect(
-      find.byKey(const ValueKey('ai-settings-nav-webSearch')),
-      findsOneWidget,
-    );
-    await selectAiSettingsSection(tester, AiChatSettingsSection.webSearch);
+    expect(_field('details-deepseek'), findsOneWidget);
     await _tap(tester, _field('details-deepseek'));
     expect(_input(tester, 'key-deepseek'), isEmpty);
     expect(store.writes, 1);

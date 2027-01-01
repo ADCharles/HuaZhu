@@ -243,9 +243,7 @@ class AiProviderStorage implements AiProviderStore, AiProviderServicesStore {
       }
       final credential = _credentialKey(config);
       final oldKey = await _readCredential(credential);
-      final sameEndpoint =
-          previous?.configuration.endpoint == config.endpoint &&
-          previous?.configuration.protocol == config.protocol;
+      final sameEndpoint = previous?.configuration.sameServiceAddress(config) == true;
       final key = apiKey?.trim() ?? (sameEndpoint ? oldKey : '');
       if (key.isNotEmpty &&
           jsonEncode({

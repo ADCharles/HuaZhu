@@ -3,19 +3,24 @@ part of 'chat_settings_dialog.dart';
 class _WebSearchDraft {
   WebSearchSettings? value;
   WebSearchSettings? _saved;
+  AiChatCancellation? test;
+  String? report;
   String? error;
   WebSearchEngine? invalid;
-  bool advanced = false;
-  WebSearchEngine? expanded;
+  WebSearchEngine? current;
+  bool ordering = false;
+  bool get hasDetail => current != null || ordering;
+  String get pageTitle => ordering ? '搜索顺序' : current?.label ?? '联网搜索';
+  List<WebSearchEngine> get external => value!.sources
+      .where((engine) => engine != WebSearchEngine.native)
+      .toList();
+
   final times = <WebSearchEngine, TextEditingController>{};
   final counts = <WebSearchEngine, TextEditingController>{};
   final endpoint = TextEditingController();
   final _edits = <WebSearchEngine, TextEditingController>{};
   final removed = <WebSearchEngine, int>{};
-  final anchors = {
-    for (final source in WebSearchEngine.values) source: GlobalKey(),
-  };
-  final status = GlobalKey();
+  final _disabledPositions = <WebSearchEngine, int>{};
 
   TextEditingController inputFor(WebSearchEngine engine) =>
       _edits.putIfAbsent(engine, TextEditingController.new);
@@ -23,16 +28,16 @@ class _WebSearchDraft {
   void reset(WebSearchSettings saved) {
     value = _saved = saved;
     endpoint.text = saved.endpoint;
-    advanced = false;
-    expanded = null;
+    open(null);
     for (final entry in times.entries) {
       entry.value.text = '${saved.timeoutFor(entry.key)}';
     }
     for (final entry in counts.entries) {
       entry.value.text = '${saved.limitFor(entry.key)}';
     }
-    clearError();
+    clearFeedback();
     removed.clear();
+    _disabledPositions.clear();
     for (final input in _edits.values) {
       input.clear();
     }
@@ -42,42 +47,53 @@ class _WebSearchDraft {
     if (_saved case final saved?) reset(saved);
   }
 
-  void clearError() {
+  void stopTest() {
+    test?.cancel();
+    test = null;
+    report = null;
+  }
+
+  void clearFeedback() {
+    stopTest();
     invalid = null;
     error = null;
   }
 
-  void expand(WebSearchEngine? source) {
-    expanded = source;
-    advanced = false;
+  void open(WebSearchEngine? source, {bool order = false}) {
+    current = source;
+    ordering = order;
   }
 
   void enable(WebSearchEngine source, bool enabled) {
-    final sources = [...value!.sources]..remove(source);
+    final sources = [...value!.sources];
+    final index = sources.indexOf(source);
+    if (enabled == (index >= 0)) return;
     if (enabled) {
-      removed.remove(source);
-      sources.add(source);
-      final missingKey =
-          source.needsKey &&
-          value!.keyFor(source).isEmpty &&
-          (_edits[source]?.text.trim().isEmpty ?? true);
-      final missingAddress =
-          source.needsEndpoint &&
-          !value!.copyWith(endpoint: endpoint.text.trim()).readyFor(source);
-      expand(missingKey || missingAddress ? source : null);
-    } else if (expanded == source) {
-      expand(null);
+      final previous =
+          removed.remove(source) ?? _disabledPositions.remove(source);
+      sources.insert(
+        previous == null || previous < 0
+            ? sources.length
+            : math.min(previous, sources.length),
+        source,
+      );
+    } else {
+      _disabledPositions[source] = index;
+      sources.removeAt(index);
     }
     value = value!.copyWith(sources: sources);
   }
 
-  void move(WebSearchEngine source, int delta) {
-    final sources = [...value!.sources];
-    final index = sources.indexOf(source);
-    final target = index + delta;
-    if (index < 0 || target < 0 || target >= sources.length) return;
-    sources.insert(target, sources.removeAt(index));
-    value = value!.copyWith(sources: sources);
+  void move(int from, int to) {
+    final list = external;
+    list.insert(to, list.removeAt(from));
+    var position = 0;
+    value = value!.copyWith(
+      sources: [
+        for (final item in value!.sources)
+          if (item == WebSearchEngine.native) item else list[position++],
+      ],
+    );
   }
 
   void toggleRemoval(WebSearchEngine source) {
@@ -93,30 +109,33 @@ class _WebSearchDraft {
     value = value!.copyWith(sources: sources);
   }
 
-  WebSearchSettings? _invalid(
-    WebSearchEngine source,
-    String message, {
-    bool limits = false,
-  }) {
-    advanced = limits;
+  WebSearchSettings? _invalid(WebSearchEngine source, String message) {
     invalid = source;
     error = message;
     return null;
   }
 
-  WebSearchSettings? buildSettings() {
-    final current = value!;
+  WebSearchSettings? buildSettings({WebSearchEngine? only}) {
+    final current = only == null
+        ? value!
+        : value!.copyWith(
+            sources: [only],
+            automatic: false,
+            keys: {if (only.needsKey) only: value!.keyFor(only)},
+          );
     final keys = Map.of(current.keys);
     for (final entry in _edits.entries) {
       final text = entry.value.text.trim();
-      if (text.isNotEmpty) keys[entry.key] = text;
+      if (text.isNotEmpty && (only == null || only == entry.key)) {
+        keys[entry.key] = text;
+      }
     }
     keys.removeWhere((source, _) => removed.containsKey(source));
     var next = current.copyWith(
       keys: Map.unmodifiable(keys),
-      endpoint: endpoint.text.trim(),
+      endpoint: only == null || only.needsEndpoint ? endpoint.text.trim() : '',
     );
-    for (final source in {...current.sources, ...times.keys}) {
+    for (final source in {...current.sources, if (only == null) ...times.keys}) {
       final active = current.sources.contains(source);
       if (active && !next.readyFor(source)) {
         return _invalid(
@@ -128,9 +147,11 @@ class _WebSearchDraft {
       }
       if (!times.containsKey(source)) continue;
       final seconds = int.tryParse(times[source]!.text.trim(), radix: 10);
-      if (seconds == null || seconds < 1 || seconds > 180) {
+      if (seconds == null ||
+          seconds < 1 ||
+          seconds > WebSearchSettings.maxTimeoutSeconds) {
         if (active) {
-          return _invalid(source, '等待时间请填 1 至 180 秒', limits: true);
+          return _invalid(source, '请填写有效的超时秒数');
         }
         continue;
       }
@@ -139,11 +160,7 @@ class _WebSearchDraft {
         count = int.tryParse(counts[source]!.text.trim(), radix: 10);
         if (count == null || count < 1 || count > source.maxResults) {
           if (active) {
-            return _invalid(
-              source,
-              '结果条数请填 1 至 ${source.maxResults}',
-              limits: true,
-            );
+            return _invalid(source, '结果条数请填 1 至 ${source.maxResults}');
           }
           continue;
         }
@@ -154,13 +171,14 @@ class _WebSearchDraft {
         next = next.withLimits(source, count: newCount, seconds: newTime);
       }
     }
-    if (!next.readyFor(WebSearchEngine.searxng)) {
+    if (only == null && !next.readyFor(WebSearchEngine.searxng)) {
       next = next.copyWith(endpoint: current.endpoint);
     }
     return next;
   }
 
   void dispose() {
+    stopTest();
     value = _saved = null;
     endpoint.dispose();
     for (final input in [...times.values, ...counts.values]) {
@@ -174,32 +192,16 @@ class _WebSearchDraft {
 }
 
 extension _WebSearchSettingsPage on _AiChatSettingsDialogState {
-  void _revealSearchRow(GlobalKey key) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final target = key.currentContext;
-      if (!mounted ||
-          _section != AiChatSettingsSection.webSearch ||
-          target == null) {
-        return;
-      }
-      Scrollable.ensureVisible(
-        target,
-        alignment: .4,
-        duration: MediaQuery.disableAnimationsOf(target)
-            ? Duration.zero
-            : const Duration(milliseconds: 180),
-        curve: Curves.easeOut,
-      );
-    });
-  }
+  bool get _searchDetailOpen =>
+      _section == AiChatSettingsSection.webSearch &&
+      _webSearch?.hasDetail == true;
 
   Widget _webSearchPage(BuildContext context, {required bool nested}) {
     final draft = _webSearch!;
     final value = draft.value;
     if (value == null) {
-      if (draft.error == null) {
+      if (draft.error == null)
         return const Center(child: SheetActivityIndicator());
-      }
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -212,7 +214,9 @@ extension _WebSearchSettingsPage on _AiChatSettingsDialogState {
       );
     }
     final colors = EcjtuGlass.of(context);
-    final theme = Theme.of(context);
+    final order = draft.external;
+    final current = draft.current;
+    final size = nested ? 16.0 : 14.0;
     Widget group(List<Widget> rows) => nested
         ? _group(context, rows)
         : EcjtuCard(
@@ -232,376 +236,463 @@ extension _WebSearchSettingsPage on _AiChatSettingsDialogState {
               ],
             ),
           );
-    final automatic = _row(
-      '自动切换搜索源',
-      EcjtuSwitch(
-        key: const ValueKey('ai-web-search-automatic'),
-        value: value.automatic,
-        onChanged: _saving
-            ? null
-            : (enabled) => _editWebSearch(() {
-                draft.value = value.copyWith(automatic: enabled);
-              }),
+
+    Widget link(
+      String key,
+      String title,
+      String trailing,
+      VoidCallback action,
+    ) => Semantics(
+      button: true,
+      child: InkWell(
+        key: ValueKey('ai-web-search-$key'),
+        onTap: _saving ? null : () => _editWebSearch(action),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: nested ? 52 : 46),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Text(
+                      title,
+                      style: TextStyle(fontSize: size, color: colors.text),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                if (trailing.isNotEmpty)
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: math.min(
+                        240,
+                        MediaQuery.sizeOf(context).width * .36,
+                      ),
+                    ),
+                    child: Text(
+                      trailing,
+                      textAlign: TextAlign.end,
+                      style: TextStyle(fontSize: size - 2, color: colors.muted),
+                    ),
+                  ),
+                const SizedBox(width: 8),
+                Icon(
+                  CupertinoIcons.chevron_right,
+                  size: 15,
+                  color: colors.muted,
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
-      detail: value.automatic ? '不可用时按顺序尝试下一个。' : '只使用排在第一位的搜索源。',
-      minWidth: 48,
-      showBottomBorder: false,
     );
+
     return _settingsScroll(
+      pageKey: PageStorageKey(('web-search', draft.pageTitle)),
       nested: nested,
       beforeModels: const [],
       buildModel: null,
       footer: const [],
       children: [
         if (nested) const SizedBox(height: 22),
-        KeyedSubtree(key: draft.status, child: group([automatic])),
-        if (draft.error != null && draft.invalid == null)
-          _searchDetail(context, draft.error!, error: true),
-        if (nested)
-          _heading(context, '搜索顺序')
-        else
-          Padding(
-            padding: const EdgeInsets.fromLTRB(0, 16, 0, 10),
-            child: Text('搜索顺序', style: theme.textTheme.titleSmall),
+        if (draft.ordering)
+          group([_searchOrder(context, draft, size)])
+        else if (current != null)
+          ..._searchService(context, current, draft, group, size)
+        else ...[
+          group([
+            _row(
+              '自动切换搜索源',
+              EcjtuSwitch(
+                key: const ValueKey('ai-web-search-automatic'),
+                value: value.automatic,
+                onChanged: _saving
+                    ? null
+                    : (on) => _editWebSearch(() {
+                        draft.value = draft.value!.copyWith(automatic: on);
+                      }),
+              ),
+              minWidth: 63,
+              showBottomBorder: false,
+            ),
+            link(
+              'order',
+              '搜索顺序',
+              order.isEmpty ? '未启用搜索源' : '${order.length} 个搜索源',
+              () => draft.open(null, order: true),
+            ),
+          ]),
+          _heading(context, '外部搜索服务'),
+          group([
+            for (final source in WebSearchEngine.values)
+              if (source != WebSearchEngine.native)
+                link(
+                  'details-${source.name}',
+                  source.label,
+                  order.contains(source) ? '已启用' : '',
+                  () => draft.open(source),
+                ),
+          ]),
+        ],
+        if (current != null) ...[
+          const SizedBox(height: 18),
+          _serviceAction(
+            'ai-web-search-test-${current.name}',
+            draft.test == null ? CupertinoIcons.search : CupertinoIcons.stop_circle,
+            draft.test == null ? '测试搜索' : '取消测试',
+            _saving ? null : _testSearchSource,
           ),
-        group([
-          for (final source in {...value.sources, ...WebSearchEngine.values})
-            _webSearchRow(context, draft, source, nested: nested),
-        ]),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-          child: _searchDetail(context, '本机所有账号共用，保存后下次发消息时生效。'),
-        ),
+        ],
+        if (draft.report != null || draft.error != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+            child: Semantics(liveRegion: true, child: Text(
+              draft.error ?? draft.report!,
+              style: TextStyle(
+                fontSize: size - 2,
+                color: draft.error != null ? Theme.of(context).colorScheme.error : colors.muted,
+              ),
+            )),
+          ),
       ],
     );
   }
 
-  Widget _searchDetail(
-    BuildContext context,
-    String text, {
-    bool error = false,
-  }) => Padding(
-    padding: const EdgeInsets.only(top: 6),
-    child: Text(
-      text,
-      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-        fontSize: 14,
-        height: 1.4,
-        color: error
-            ? Theme.of(context).colorScheme.error
-            : EcjtuGlass.of(context).muted,
-      ),
-    ),
-  );
-
-  Widget _webSearchRow(
+  Widget _searchOrder(
     BuildContext context,
     _WebSearchDraft draft,
-    WebSearchEngine source, {
-    required bool nested,
-  }) {
-    final value = draft.value!;
-    final index = value.sources.indexOf(source);
-    final enabled = index != -1;
-    final deleting = draft.removed.containsKey(source);
-    final expanded = draft.expanded == source;
-    final name = source.name;
-    final label = source.label;
-    final anchor = draft.anchors[source]!;
+    double size,
+  ) {
     final colors = EcjtuGlass.of(context);
-    final hasKey = value.keyFor(source).isNotEmpty;
-    void change(VoidCallback edit) {
-      _editWebSearch(edit);
-      _revealSearchRow(anchor);
-    }
-
-    Widget move(int delta) {
-      final up = delta < 0;
-      final target = index + delta;
-      return AiChatCompactAction(
-        key: ValueKey('ai-web-search-${up ? 'up' : 'down'}-$name'),
-        tooltip: '${up ? '上移' : '下移'}$label',
-        glyph: Icon(up ? CupertinoIcons.arrow_up : CupertinoIcons.arrow_down),
-        onPressed: _saving || target < 0 || target >= value.sources.length
-            ? null
-            : () => change(() => draft.move(source, delta)),
+    final order = draft.external;
+    if (order.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.all(16),
+        child: Text(
+          '尚未启用搜索服务',
+          style: TextStyle(color: colors.muted, fontSize: size - 1),
+        ),
       );
     }
-
-    final remove = AiChatCompactAction(
-      key: ValueKey('ai-web-search-delete-$name'),
-      tooltip: '${deleting ? '保留' : '删除'}$label 密钥',
-      glyph: Icon(
-        deleting ? CupertinoIcons.arrow_uturn_left : CupertinoIcons.trash,
+    return ReorderableListView.builder(
+      key: const ValueKey('ai-web-search-order-list'),
+      padding: EdgeInsets.zero,
+      primary: false,
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      buildDefaultDragHandles: false,
+      itemCount: order.length,
+      onReorderItem: (from, to) {
+        if (!_saving && from != to) _editWebSearch(() => draft.move(from, to));
+      },
+      proxyDecorator: (child, _, animation) => Material(
+        color: Theme.of(context).cardColor,
+        borderRadius: BorderRadius.circular(14),
+        elevation: 3,
+        child: child,
       ),
-      onPressed: _saving
-          ? null
-          : () => change(() => draft.toggleRemoval(source)),
-    );
-    return Padding(
-      key: anchor,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
+      itemBuilder: (context, i) {
+        final source = order[i];
+        return Padding(
+          key: ValueKey('ai-web-search-rank-${source.name}'),
+          padding: const EdgeInsetsDirectional.only(start: 16, end: 4),
+          child: Row(
             children: [
+              SizedBox(
+                width: 32,
+                child: Text(
+                  '${i + 1}',
+                  style: TextStyle(fontSize: size - 1, color: colors.muted),
+                ),
+              ),
               Expanded(
-                child: Semantics(
-                  expanded: expanded,
-                  button: true,
-                  child: InkWell(
-                    key: ValueKey('ai-web-search-details-$name'),
-                    onTap: _saving
-                        ? null
-                        : () {
-                            _editWebSearch(
-                              () => draft.expand(expanded ? null : source),
-                            );
-                            if (!expanded) _revealSearchRow(anchor);
-                          },
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 34),
-                      child: Row(
-                        children: [
-                          Icon(
-                            expanded
-                                ? CupertinoIcons.chevron_down
-                                : CupertinoIcons.chevron_right,
-                            color: colors.muted,
-                            size: 14,
-                          ),
-                          const SizedBox(width: 8),
-                          if (enabled)
-                            Padding(
-                              padding: const EdgeInsets.only(right: 8),
-                              child: Text(
-                                '${index + 1}',
-                                style: TextStyle(
-                                  color: colors.accent,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                          Expanded(
-                            child: Text(
-                              label,
-                              style: TextStyle(
-                                fontSize: nested ? 16 : 14,
-                                color: colors.text,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 15),
+                  child: Text(
+                    source.label,
+                    style: TextStyle(fontSize: size, color: colors.text),
                   ),
                 ),
               ),
-              if (enabled && value.sources.length > 1) ...[move(-1), move(1)],
-              const SizedBox(width: 8),
-              Semantics(
-                label: label,
-                child: EcjtuSwitch(
-                  key: ValueKey('ai-web-search-source-$name'),
-                  value: enabled,
-                  onChanged: _saving
-                      ? null
-                      : (on) {
-                          _editWebSearch(() => draft.enable(source, on));
-                          if (on) _revealSearchRow(anchor);
-                        },
-                ),
-              ),
-            ],
-          ),
-          if (expanded) ...[
-            if (deleting)
-              Row(
-                children: [
-                  Expanded(child: _searchDetail(context, '保存后删除密钥。')),
-                  remove,
-                ],
-              )
-            else if (source == WebSearchEngine.native)
-              _searchDetail(context, _nativeSearchStatus(draft, nested: nested))
-            else if (source == WebSearchEngine.bing)
-              _searchDetail(context, '网页搜索无需密钥，部分网络可能无法访问。')
-            else if (source.needsEndpoint) ...[
-              const SizedBox(height: 8),
-              TextFormField(
-                key: const ValueKey('ai-web-search-endpoint'),
-                controller: draft.endpoint,
-                enabled: !_saving,
-                onChanged: _onWebSearchInput,
-                autocorrect: false,
-                keyboardType: TextInputType.url,
-                decoration: const InputDecoration(
-                  labelText: '服务地址',
-                  hintText: 'https://search.example.com',
-                ),
-                contextMenuBuilder: buildEcjtuPlatformTextContextMenu,
-              ),
-              _searchDetail(context, '服务需开启 JSON 格式。'),
-            ] else if (!deleting && source.needsKey)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: TextFormField(
-                        key: ValueKey('ai-web-search-key-$name'),
-                        controller: draft.inputFor(source),
-                        enabled: !_saving,
-                        onChanged: _onWebSearchInput,
-                        obscureText: true,
-                        autocorrect: false,
-                        enableSuggestions: false,
-                        enableIMEPersonalizedLearning: false,
-                        autofillHints: null,
-                        decoration: InputDecoration(
-                          hintText: hasKey ? '已保存 · 留空保留' : '输入 API 密钥',
-                        ),
-                        contextMenuBuilder: buildEcjtuPlatformTextContextMenu,
-                      ),
+              if (order.length > 1)
+                ReorderableDragStartListener(
+                  key: ValueKey('ai-web-search-drag-${source.name}'),
+                  index: i,
+                  enabled: !_saving,
+                  child: SizedBox.square(
+                    dimension: 48,
+                    child: Icon(
+                      CupertinoIcons.line_horizontal_3,
+                      color: colors.muted,
+                      size: 21,
+                      semanticLabel: '调整${source.label}顺序',
                     ),
-                    if (hasKey) remove,
-                  ],
+                  ),
                 ),
-              ),
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: AiChatCompactAction(
-                  key: ValueKey('ai-web-search-advanced-$name'),
-                  tooltip: '$label 高级设置',
-                  label: '高级设置',
-                  outlined: true,
-                  trailingIcon: draft.advanced
-                      ? Icons.expand_less
-                      : Icons.expand_more,
-                  onPressed: _saving
-                      ? null
-                      : () => change(() => draft.advanced = !draft.advanced),
-                ),
-              ),
-            ),
-            if (draft.advanced) ...[
-              if (source == WebSearchEngine.native)
-                _nativeSearchAdapter(context, draft),
-              _searchLimits(draft, source),
             ],
-            if (draft.invalid == source && draft.error != null)
-              _searchDetail(context, draft.error!, error: true),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _searchLimits(_WebSearchDraft draft, WebSearchEngine source) {
-    final value = draft.value!;
-    Widget field(String key, String label, TextEditingController controller) =>
-        Expanded(
-          child: TextFormField(
-            key: ValueKey('ai-web-search-$key-${source.name}'),
-            controller: controller,
-            enabled: !_saving,
-            keyboardType: TextInputType.number,
-            onChanged: _onWebSearchInput,
-            decoration: InputDecoration(
-              labelText: label,
-              isDense: true,
-              floatingLabelBehavior: FloatingLabelBehavior.always,
-            ),
-            contextMenuBuilder: buildEcjtuPlatformTextContextMenu,
           ),
         );
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 10),
-      child: Row(
-        children: [
-          field(
-            'timeout',
-            '等待秒数',
-            draft.times.putIfAbsent(
-              source,
-              () => TextEditingController(text: '${value.timeoutFor(source)}'),
-            ),
-          ),
-          if (source != WebSearchEngine.native) ...[
-            const SizedBox(width: 12),
-            field(
-              'count',
-              '结果条数',
-              draft.counts.putIfAbsent(
-                source,
-                () => TextEditingController(text: '${value.limitFor(source)}'),
-              ),
-            ),
-          ],
-        ],
-      ),
+      },
     );
   }
 
-  String _adapterName(ProviderWebSearch provider) =>
-      provider == ProviderWebSearch.grok ? 'Grok（xAI）' : provider.label;
-
-  String _nativeSearchStatus(_WebSearchDraft draft, {required bool nested}) {
-    final config = _snapshot!.configuration;
-    if (config.baseUrl.trim().isEmpty) {
-      final section = nested && _snapshot!.supportsServices
-          ? '模型服务'
-          : AiChatSettingsSection.configuration.label;
-      return '请先在「$section」添加服务。';
-    }
-    if (config.model.trim().isEmpty) return '请先在对话中选择模型。';
-    final selected = draft.value!.overrideFor(config);
-    final automatic = const WebSearchSettings().nativeConfigFor(config);
-    final provider =
-        selected ??
-        (automatic == null ? null : ProviderWebSearch.match(automatic));
-    if (provider == null) {
-      return '未识别当前模型，可在高级设置中手动选择适配。';
-    }
-    final label = _adapterName(provider);
-    return selected == null
-        ? '${config.model} · 已识别为 $label'
-        : '${config.model} · $label';
+  List<Widget> _searchService(
+    BuildContext context,
+    WebSearchEngine source,
+    _WebSearchDraft draft,
+    Widget Function(List<Widget>) group,
+    double size,
+  ) {
+    final colors = EcjtuGlass.of(context);
+    final value = draft.value!;
+    final deleting = draft.removed.containsKey(source);
+    final name = source.name;
+    final hasKey = value.keyFor(source).isNotEmpty;
+    final inputStyle = TextStyle(fontSize: size, color: colors.text);
+    final secondary = inputStyle.copyWith(color: colors.muted);
+    Widget field(
+      String key,
+      TextEditingController controller, {
+      String? hint,
+      bool secret = false,
+      String? unit,
+    }) => TextFormField(
+      key: ValueKey('ai-web-search-$key'),
+      controller: controller,
+      enabled: !_saving,
+      onChanged: _onWebSearchInput,
+      obscureText: secret,
+      autocorrect: false,
+      enableSuggestions: false,
+      enableIMEPersonalizedLearning: !secret,
+      autofillHints: null,
+      style: inputStyle,
+      textAlign: TextAlign.end,
+      textAlignVertical: TextAlignVertical.center,
+      keyboardType: unit != null
+          ? TextInputType.number
+          : secret ? TextInputType.visiblePassword : TextInputType.url,
+      decoration: InputDecoration(
+        hintText: hint,
+        hintStyle: secondary,
+        suffix: unit == null ? null : Padding(
+          padding: const EdgeInsetsDirectional.only(start: 5),
+          child: Text(unit, style: secondary),
+        ),
+        border: InputBorder.none,
+        enabledBorder: InputBorder.none,
+        focusedBorder: InputBorder.none,
+        disabledBorder: InputBorder.none,
+        filled: false,
+        contentPadding: EdgeInsets.zero,
+        isDense: true,
+      ),
+      contextMenuBuilder: buildEcjtuPlatformTextContextMenu,
+    );
+    Widget line(String label, Widget editor, {Widget? action}) => Padding(
+      padding: EdgeInsetsDirectional.only(start: 16, end: action == null ? 16 : 6),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minHeight: CupertinoSheetRoute.hasParentSheet(context) ? 48 : 44),
+        child: Row(children: [
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .35),
+            child: Text(label, style: inputStyle),
+          ),
+          const SizedBox(width: 12),
+          Expanded(child: editor),
+          if (action != null) action,
+        ]),
+      ),
+    );
+    Widget number(
+      String key,
+      String title,
+      String unit,
+      TextEditingController input,
+    ) => line(title, field('$key-$name', input, unit: unit));
+    return [
+      group([
+        _row(
+          '启用搜索',
+          EcjtuSwitch(
+            key: ValueKey('ai-web-search-source-$name'),
+            value: value.sources.contains(source),
+            onChanged: _saving
+                ? null
+                : (on) => _editWebSearch(() => draft.enable(source, on)),
+          ),
+          minWidth: 63,
+          showBottomBorder: false,
+        ),
+        if (source.needsEndpoint)
+          line('服务地址', field('endpoint', draft.endpoint, hint: '输入网址'))
+        else if (source.needsKey)
+          line(
+            'API 密钥',
+            deleting ? Text('保存后删除密钥', textAlign: TextAlign.end, style: secondary)
+              : field('key-$name', draft.inputFor(source), secret: true, hint: hasKey ? '已保存' : '输入密钥'),
+            action: !hasKey ? null : AiChatCompactAction(
+              key: ValueKey('ai-web-search-delete-$name'),
+              tooltip: '${deleting ? '保留' : '删除'}${source.label} 密钥',
+              glyph: Icon(deleting ? CupertinoIcons.arrow_uturn_left : CupertinoIcons.trash),
+              onPressed: _saving ? null : () => _editWebSearch(() => draft.toggleRemoval(source)),
+            ),
+          ),
+      ]),
+      _heading(context, '请求设置'),
+      group([
+        number(
+          'count',
+          '搜索结果',
+          '条',
+          draft.counts.putIfAbsent(
+            source,
+            () => TextEditingController(text: '${value.limitFor(source)}'),
+          ),
+        ),
+        number(
+          'timeout',
+          '超时时间',
+          '秒',
+          draft.times.putIfAbsent(
+            source,
+            () => TextEditingController(text: '${value.timeoutFor(source)}'),
+          ),
+        ),
+      ]),
+    ];
   }
 
-  Widget _nativeSearchAdapter(BuildContext context, _WebSearchDraft draft) {
-    final config = _snapshot!.configuration;
-    if (config.baseUrl.trim().isEmpty || config.model.trim().isEmpty) {
-      return const SizedBox.shrink();
-    }
-    final compatible = {
-      for (final provider in WebSearchSettings.adaptersFor(config.protocol))
-        provider.name: provider,
-    };
-    if (compatible.isEmpty) return const SizedBox.shrink();
-    final selected = compatible[draft.value!.overrideFor(config)?.name];
-    final protocol =
-        draft.value!.nativeConfigFor(config)?.protocol ?? config.protocol;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _searchDetail(context, '搜索适配 · ${protocol.label}'),
-        const SizedBox(height: 6),
-        _selectField<String>(
-          key: const ValueKey('ai-web-search-adapter'),
-          value: selected?.name ?? '',
-          items: ['', ...compatible.keys],
-          labelBuilder: (name) =>
-              name.isEmpty ? '自动识别' : _adapterName(compatible[name]!),
-          enabled: !_saving,
-          onChanged: (name) => _editWebSearch(() {
-            draft.value = draft.value!.withOverride(config, compatible[name]);
-          }),
-        ),
-      ],
+  Widget _modelSearchOptions() {
+    // Old profiles share a search order. Only read it for models that still
+    // inherit that order, and keep external credentials out of the editor.
+    return ValueListenableBuilder(
+      valueListenable: _capabilities,
+      builder: (context, caps, _) => FutureBuilder<WebSearchSettings>(
+        future: caps.searchMode == null
+            ? _legacySearch ??= widget.webSearchStore.load().then(
+                (settings) => settings.copyWith(keys: const {}),
+                onError: (_) => const WebSearchSettings(),
+              )
+            : null,
+        builder: (context, snapshot) {
+          final saved = snapshot.data ?? const WebSearchSettings();
+          final mode = caps.searchMode ?? saved.legacyMode;
+          final enabled = mode != AiSearchMode.disabled;
+          final editable =
+              !_saving &&
+              !_loadingModelProfile &&
+              !_testingConversation &&
+              (caps.searchMode != null || snapshot.hasData) &&
+              caps.toolsEnabled;
+          final config = _draft();
+          final compatible = {
+            for (final provider in WebSearchSettings.adaptersFor(
+              config.protocol,
+            ))
+              provider.name: provider,
+          };
+          final id = caps.searchMode == null
+              ? saved.overrideFor(config)?.name
+              : caps.searchAdapter;
+          final adapter = compatible[id]?.name ?? '';
+          void change(AiSearchMode next, [String? wire]) {
+            _capabilities.value = caps.copyWith(
+              searchMode: next,
+              searchAdapter: wire ?? adapter,
+            );
+          }
+
+          Widget option(String label, Widget child) => Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 3),
+            child: Row(
+              children: [
+                Expanded(
+                  flex: 2,
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 14,
+                      color: EcjtuGlass.of(context).muted,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(flex: 3, child: child),
+              ],
+            ),
+          );
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _row(
+                '联网搜索',
+                EcjtuSwitch(
+                  key: const ValueKey('ai-model-web-search'),
+                  value: enabled && caps.toolsEnabled,
+                  onChanged: !editable
+                      ? null
+                      : (on) => change(
+                          on
+                              ? AiSearchMode.modelFirst
+                              : AiSearchMode.disabled,
+                        ),
+                ),
+                minWidth: 63,
+                showBottomBorder: !enabled,
+              ),
+              if (enabled && caps.toolsEnabled) ...[
+                option(
+                  '搜索方式',
+                  _selectField<AiSearchMode>(
+                    key: const ValueKey('ai-model-search-mode'),
+                    value: mode,
+                    items: const [
+                      AiSearchMode.modelFirst,
+                      AiSearchMode.externalFirst,
+                      AiSearchMode.modelOnly,
+                      AiSearchMode.externalOnly,
+                    ],
+                    labelBuilder: (item) => switch (item) {
+                      AiSearchMode.disabled => '关闭',
+                      AiSearchMode.modelFirst => '内置优先',
+                      AiSearchMode.externalFirst => '外部优先',
+                      AiSearchMode.modelOnly => '仅用内置',
+                      AiSearchMode.externalOnly => '仅用外部',
+                    },
+                    enabled: editable,
+                    onChanged: change,
+                  ),
+                ),
+                if (mode != AiSearchMode.externalOnly && (adapter.isNotEmpty ||
+                    ProviderWebSearch.isRelay(
+                      Uri.tryParse(config.baseUrl)?.host ?? '',
+                    ) ||
+                    const WebSearchSettings().nativeConfigFor(config) == null))
+                  option(
+                    '搜索接口',
+                    _selectField<String>(
+                      key: const ValueKey('ai-model-search-adapter'),
+                      value: adapter,
+                      items: ['', ...compatible.keys],
+                      labelBuilder: (name) => name.isEmpty
+                          ? '跟随服务'
+                          : compatible[name] == ProviderWebSearch.grok
+                          ? 'Grok'
+                          : compatible[name]!.label,
+                      enabled: editable,
+                      onChanged: (name) => change(mode, name),
+                    ),
+                  ),
+                const SizedBox(height: 8),
+              ],
+            ],
+          );
+        },
+      ),
     );
   }
 }

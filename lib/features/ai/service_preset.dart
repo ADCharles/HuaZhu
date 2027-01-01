@@ -96,26 +96,8 @@ class ServicePreset {
   ];
   static final _addresses = {for (final p in values) p.address: p};
   static final _hosts = {for (final p in values) Uri.parse(p.address).host: p};
-  static String addressFor(String address, AiProviderProtocol protocol) {
-    const deep = 'https://api.deepseek.com';
-    final base = address.trim().replaceFirst(RegExp(r'/+$'), '');
-    if (const {
-      deep,
-      '$deep/v1',
-      '$deep/anthropic',
-      '$deep/anthropic/v1',
-    }.contains(base)) {
-      return protocol == AiProviderProtocol.anthropicMessages
-          ? '$deep/anthropic'
-          : deep;
-    }
-    const glm = 'https://open.bigmodel.cn/api';
-    if (base == '$glm/paas/v4' && protocol == AiProviderProtocol.responses)
-      return '$glm/v1';
-    if (base == '$glm/v1' && protocol == AiProviderProtocol.chatCompletions)
-      return '$glm/paas/v4';
-    return address;
-  }
+  static String addressFor(String address, AiProviderProtocol protocol) =>
+      AiProviderConfig.addressFor(address, protocol);
 
   static ServicePreset? lookup(String address) {
     final trimmed = address.trim();

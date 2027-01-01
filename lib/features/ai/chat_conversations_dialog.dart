@@ -821,7 +821,7 @@ class _ConversationListPageState extends State<AiChatConversationListPage> {
                 left: EcjtuMobileHeader.sideInset, bottom: 16 + MediaQuery.paddingOf(context).bottom,
                 child: group([
                   action(CupertinoIcons.search, '搜索对话', enabled && !widget.loading ? _search : null),
-                  if (widget.onSettings != null) action(CupertinoIcons.gear, 'AI 设置', widget.onSettings),
+                  if (widget.onSettings != null) action(CupertinoIcons.gear, 'AI设置', widget.onSettings),
                   if (running && onStop != null) action(CupertinoIcons.stop_circle, '停止', onStop),
                 ]),
               ),

@@ -67,7 +67,10 @@ enum ProviderWebSearch {
         ],
       };
 
-  static ProviderWebSearch? match(AiProviderConfig config) {
+  static ProviderWebSearch? match(
+    AiProviderConfig config, {
+    bool forLookup = false,
+  }) {
     final Uri endpoint;
     try {
       endpoint = config.endpoint;
@@ -80,7 +83,10 @@ enum ProviderWebSearch {
     final protocol = config.protocol;
     final path = endpoint.path;
     final model = config.model.trim();
-    if (model.isEmpty) return null;
+    if (model.isEmpty ||
+        (forLookup && _nonChatModel.hasMatch(model.toLowerCase()))) {
+      return null;
+    }
     final adapter = config.nativeSearchAdapter;
     if (adapter != null) {
       return compatible(
@@ -93,7 +99,19 @@ enum ProviderWebSearch {
           _officialHosts.any((name) => host.startsWith('$name.'))) {
         return null;
       }
-      return _relaySearch(protocol, model);
+      final known = _relaySearch(protocol, model);
+      if (known != null || !forLookup) return known;
+      // A relay can give the deployment an arbitrary name. Use its configured
+      // wire format for a keyword-only lookup; never rewrite the deployment ID.
+      final id = model.toLowerCase().split('/').last;
+      if (id.startsWith('deepseek-') && id.contains('flash')) {
+        return deepSeekFlash;
+      }
+      if (protocol == AiProviderProtocol.anthropicMessages) return anthropic;
+      if (protocol != AiProviderProtocol.responses) return null;
+      if (id.startsWith('grok-')) return grok;
+      if (id.startsWith('kimi-')) return kimi;
+      return openAI;
     }
     if (endpoint.scheme != 'https' || endpoint.port != 443) return null;
     final chat = protocol == AiProviderProtocol.chatCompletions;
@@ -111,25 +129,31 @@ enum ProviderWebSearch {
         return deepSeekFlash;
       }
       if (!chat && model == 'deepseek-v4-pro') return deepSeekPro;
+      if (forLookup && model.contains('flash')) return deepSeekFlash;
+      if (forLookup && !chat) return deepSeekPro;
     }
     if (path == '/v1${protocol.path}') {
       switch (host) {
         case 'api.openai.com':
           if (chat && model == 'gpt-5-search-api') return openAI;
-          if (responses && _openAIModels.contains(model)) return openAI;
+          if (responses && (forLookup || _openAIModels.contains(model)))
+            return openAI;
         case 'api.x.ai':
         case 'api.grok.com':
           if (responses &&
-              (_grokModels.contains(model) ||
+              (forLookup ||
+                  _grokModels.contains(model) ||
                   host == 'api.grok.com' && model == 'grok-5-beta')) {
             return grok;
           }
         case 'us.api.grok.com':
-          if (responses && const {'grok-4.6', 'grok-4.7'}.contains(model)) {
+          if (responses &&
+              (forLookup || const {'grok-4.6', 'grok-4.7'}.contains(model))) {
             return grok;
           }
         case 'api.anthropic.com':
-          if (messages && _claudeModels.contains(model)) return anthropic;
+          if (messages && (forLookup || _claudeModels.contains(model)))
+            return anthropic;
         case 'tokenhub.tencentmaas.com':
           if (!chat && model == 'deepseek/deepseek-flash') return deepSeekFlash;
           if (!chat &&
@@ -140,7 +164,8 @@ enum ProviderWebSearch {
               }.contains(model)) {
             return deepSeekPro;
           }
-          if ((!messages &&
+          if (forLookup ||
+              (!messages &&
                   const {'hy3', 'hy4', 'hy4-flash'}.contains(model)) ||
               (!responses &&
                   const {
@@ -160,7 +185,8 @@ enum ProviderWebSearch {
           }
         case 'api.moonshot.cn':
         case 'api.moonshot.ai':
-          if (responses && _kimiModels.contains(model)) return kimi;
+          if (responses && (forLookup || _kimiModels.contains(model)))
+            return kimi;
       }
     }
     if ((_dashScopeHosts.contains(host) || _maasHost.hasMatch(host)) &&
@@ -168,7 +194,8 @@ enum ProviderWebSearch {
             (messages
                 ? '/apps/anthropic/v1/messages'
                 : '/compatible-mode/v1${protocol.path}')) {
-      if (_qwenModels.hasMatch(model) ||
+      if (forLookup ||
+          _qwenModels.hasMatch(model) ||
           responses && model == 'qwen3.8-omni-flash' ||
           _dashScopeDeepSeek.contains(model) ||
           !chat && _dashScopeExternal.contains(model) ||
@@ -187,7 +214,7 @@ enum ProviderWebSearch {
         !_nonChatModel.hasMatch(model)) {
       return openRouter;
     }
-    if (_glmModels.contains(model)) {
+    if (forLookup || _glmModels.contains(model)) {
       if (chat && path == '/api/paas/v4/chat/completions') {
         if (host == 'open.bigmodel.cn') return glm;
         if (host == 'api.z.ai') return zai;
@@ -195,7 +222,7 @@ enum ProviderWebSearch {
       if (responses &&
           host == 'open.bigmodel.cn' &&
           path == '/api/v1/responses' &&
-          model.startsWith('glm-5.')) {
+          (forLookup || model.startsWith('glm-5.'))) {
         return glm;
       }
     }
@@ -204,10 +231,10 @@ enum ProviderWebSearch {
             (messages
                 ? '/api/compatible/v1/messages'
                 : '/api/v3${protocol.path}') &&
-        _doubaoModels.contains(model)) {
+        (forLookup || _doubaoModels.contains(model))) {
       return doubao;
     }
-    if (chat && _geminiModels.contains(model)) {
+    if (chat && (forLookup || _geminiModels.contains(model))) {
       final location = _vertexPath.firstMatch(path)?[1];
       if (location != null &&
           host ==

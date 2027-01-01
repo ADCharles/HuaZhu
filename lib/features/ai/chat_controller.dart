@@ -880,6 +880,9 @@ class AiChatController extends ChangeNotifier {
     if (actionRequest != null) return '等待确认';
     for (final entry in _entries.reversed) {
       if (entry.kind == AiChatEntryKind.user) break;
+      if (entry.kind == AiChatEntryKind.reasoning && entry.isPending) {
+        return '正在思考';
+      }
       if (entry.kind == AiChatEntryKind.tool && entry.isPending) {
         return entry.text.split(' · ').first;
       }

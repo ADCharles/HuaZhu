@@ -528,8 +528,9 @@ class CalendarPageState extends State<CalendarPage> {
           measure(_weekdayLabel, 30, FontWeight.w600) +
           18;
       final actionWidth =
-          measure('←  昨天', 16, FontWeight.w600) +
-          measure('明天  →', 16, FontWeight.w600) +
+          measure('昨天', 16, FontWeight.w600) +
+          measure('明天', 16, FontWeight.w600) +
+          2 * (_DayJumpButton.arrowSize(false) + _DayJumpButton.gap) +
           measure('选择日期', 16, FontWeight.w500) +
           24 +
           36;
@@ -723,14 +724,14 @@ class CalendarPageState extends State<CalendarPage> {
           : WrapAlignment.start,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        _DayJumpButton(label: '←  昨天', onPressed: () => _shiftDate(-1)),
+        _DayJumpButton(previous: true, onPressed: () => _shiftDate(-1)),
         _DateChooser(
           value: widget.viewedDate,
           availableYears: widget.availableYears,
           onLoadYears: widget.onLoadYears,
           onChanged: _changeDate,
         ),
-        _DayJumpButton(label: '明天  →', onPressed: () => _shiftDate(1)),
+        _DayJumpButton(previous: false, onPressed: () => _shiftDate(1)),
       ],
     );
     final actions = Column(
@@ -1475,9 +1476,11 @@ class _CalendarStateBox extends StatelessWidget {
 }
 
 class _DayJumpButton extends StatelessWidget {
-  const _DayJumpButton({required this.label, required this.onPressed});
+  const _DayJumpButton({required this.previous, required this.onPressed});
 
-  final String label;
+  final bool previous;
+  static const gap = 6.0;
+  static double arrowSize(bool phone) => phone ? 16.0 : 18.0;
   final VoidCallback onPressed;
 
   @override
@@ -1506,7 +1509,19 @@ class _DayJumpButton extends StatelessWidget {
           height: 1.2,
         ),
       ),
-      child: Text(label),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        textDirection: previous ? TextDirection.ltr : TextDirection.rtl,
+        children: [
+          Transform.flip(
+            flipX: previous,
+            child: Icon(Icons.arrow_forward_rounded,
+                size: arrowSize(phone), textDirection: TextDirection.ltr),
+          ),
+          const SizedBox(width: gap),
+          Text(previous ? '昨天' : '明天'),
+        ],
+      ),
     );
   }
 }

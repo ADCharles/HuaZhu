@@ -6,6 +6,11 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/cupertino.dart' show CupertinoButton, CupertinoSwitch;
+import '../widgets/ecjtu_mobile_shell.dart' show EcjtuMobileNavigationBar;
+import '../widgets/ecjtu_navigation.dart' show EcjtuSlidingSegments;
+import '../widgets/ecjtu_switch.dart';
+import '../widgets/ecjtu_ios_icon_button.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
@@ -100,6 +105,13 @@ class AiLocalControls {
   static final _callbackZoneKey = Object();
   Element? _activeSurface;
 
+  List<Map<String, Object?>> get _navigation => [
+    for (final c in _controls)
+      if (c.type == 'navigation_tab')
+        {'label': c.label, 'selected': c.constraints['selected'],
+          'controlId': c.id, 'revision': _revision},
+  ];
+
   Widget workspace({required Widget child}) =>
       AiControlsScope(wrapDialog: wrapDialog, child: child);
 
@@ -160,6 +172,7 @@ class AiLocalControls {
       'available': _root != null,
       'revision': _revision,
       'actionId': actionId,
+      if (_navigation.isNotEmpty) 'navigation': _navigation,
       'controls': [
         for (final control in _controls) control.describe(_revision),
       ],
@@ -169,7 +182,8 @@ class AiLocalControls {
   Map<String, Object?> readPage({int limit = 100}) {
     _discover();
     final root = _activeSurface;
-    final texts = <String>[];
+    final navigation = _navigation;
+    final texts = <String>[for (final item in navigation) item['label'] as String];
     final viewport = root == null ? null : _bounds(root.findRenderObject());
     if (root != null && viewport != null) {
       void visit(Element element) {
@@ -179,6 +193,7 @@ class AiLocalControls {
             _hidden(element.widget))
           return;
         final widget = element.widget;
+        if (widget is EcjtuMobileNavigationBar) return;
         if (widget is TextField || widget is EditableText) return;
         if (widget is Text || widget is RichText) {
           if (!_visible(element, viewport)) return;
@@ -198,6 +213,7 @@ class AiLocalControls {
       'available': root != null,
       'revision': _revision,
       'texts': texts,
+      if (navigation.isNotEmpty) 'navigation': navigation,
       'images': _pageImages().keys.indexed
           .map(
             (item) => {
@@ -400,7 +416,7 @@ class AiLocalControls {
             dialog.epoch == _nonce &&
                 dialog.admitted &&
                 _workspaceOrigin(dialog.origin) &&
-                !_containsProtected(element)
+                !_containsProtected(element, dialog: true)
             ? element
             : null;
         surfaceViewport = bounds;
@@ -419,14 +435,15 @@ class AiLocalControls {
         if (_supported(widget)) {
           // Own the subtree, including disabled controls' internal gestures.
           if (!_visible(element, surfaceViewport!)) return;
-          if (widget is Scrollable || !_containsProtected(element)) {
+          if (widget is Scrollable || _typedControl(widget) || !_containsProtected(element)) {
             final texts = _childrenTexts(element);
             final label = _label(element, texts);
             final nodes = _buildControls(element, label, texts);
             final ids = _ids[element] ??= {};
             for (final control in nodes) {
               control.id = ids.putIfAbsent(
-                control.operation,
+                control.type == 'navigation_tab' || control.type == 'segment'
+                    ? '${control.type}:${control.label}' : control.operation,
                 () => 'lc_${_nonce}_${(++_serial).toRadixString(16)}',
               );
               found.add(control);
@@ -467,11 +484,23 @@ class AiLocalControls {
     return true;
   }
 
+  // Read the public Flutter binding once, independently of its native or
+  // painted implementation. Never traverse the underlying platform view.
+  static bool _typedControl(Widget widget) =>
+      widget is EcjtuMobileNavigationBar ||
+      widget is EcjtuSlidingSegments ||
+      widget is EcjtuSwitch ||
+      widget is EcjtuIosIconButton;
+
   static bool _supported(Widget widget) =>
+      _typedControl(widget) ||
+      widget is CupertinoButton ||
+      widget is CupertinoSwitch ||
+      widget is ChoiceChip || widget is FilterChip ||
       widget is ButtonStyleButton ||
       widget is IconButton ||
       widget is MobileChromeButton ||
-      widget is InkWell ||
+      widget is InkResponse ||
       (widget is GestureDetector && widget.onTap != null) ||
       widget is Checkbox ||
       widget is Switch ||
@@ -556,10 +585,13 @@ class AiLocalControls {
       (widget is IgnorePointer && widget.ignoring) ||
       (widget is AbsorbPointer && widget.absorbing);
 
-  static bool _containsProtected(Element owner) {
+  static bool _containsProtected(Element owner, {bool dialog = false}) {
     var blocked = false;
     void visit(Element child) {
       if (blocked) return;
+      // The opted-in settings sheet isolates sensitive sections during traversal.
+      final widget = child.widget;
+      if (dialog && widget is SettingsPage && widget.allowAiControls) return;
       if (_blocked(child.widget)) {
         blocked = true;
         return;
@@ -663,7 +695,12 @@ class AiLocalControls {
       ButtonStyleButton() => widget.child,
       IconButton() => widget.icon,
       MobileChromeButton() => widget.icon,
-      InkWell() => widget.child,
+      InkResponse() => widget.child,
+      CupertinoButton() => widget.child,
+      ChoiceChip() => widget.label,
+      FilterChip() => widget.label,
+      EcjtuMobileNavigationBar() || EcjtuSlidingSegments() ||
+      EcjtuSwitch() || EcjtuIosIconButton() || CupertinoSwitch() => null,
       GestureDetector() => widget.child,
       TextField(contextMenuBuilder: buildEcjtuPlatformTextContextMenu) ||
       Checkbox() ||
@@ -738,6 +775,7 @@ class AiLocalControls {
     final widget = element.widget;
     String? own;
     if (widget is IconButton) own = widget.tooltip;
+    if (widget is EcjtuIosIconButton) own = widget.label;
     if (widget is EcjtuSelectBox) own = _selectLabel(widget, widget.value);
     if (widget is TextField) {
       own = widget.decoration?.labelText ?? widget.decoration?.hintText;
@@ -954,6 +992,47 @@ class AiLocalControls {
           ),
       ];
     }
+    if (widget is EcjtuMobileNavigationBar || widget is EcjtuSlidingSegments) {
+      final (items, selected, change) = widget is EcjtuSlidingSegments
+          ? (widget.items, widget.selectedIndex, widget.onChanged)
+          : ((widget as EcjtuMobileNavigationBar).destinations.map((d) => d.label).toList(),
+              widget.selectedIndex, widget.onSelected);
+      if (items.toSet().length != items.length) return const [];
+      return [
+        for (final (i, item) in items.indexed)
+          if (item.isNotEmpty && item == _safeLabel(item))
+          _Control(
+            element: element,
+            type: widget is EcjtuMobileNavigationBar ? 'navigation_tab' : 'segment',
+            label: item,
+            texts: [item],
+            enabled: true,
+            operation: 'click',
+            constraints: {'selected': i == selected,
+              if (widget is EcjtuMobileNavigationBar) 'group': '底部导航'},
+            bindings: [change],
+            validate: (value) { if (value != null) _invalid(); },
+            apply: (_) => _call(change, [i]),
+          ),
+      ];
+    }
+    if (widget is EcjtuIosIconButton && widget.menu.isNotEmpty && widget.onSelected != null) {
+      final (choices, selected, change) = (widget.menu, widget.selectedIndex, widget.onSelected!);
+      final valid = choices.isNotEmpty && choices.toSet().length == choices.length &&
+          choices.every((v) => v.isNotEmpty && v == _safeLabel(v));
+      if (!valid) return const [];
+      return [
+        node('select', true, (value) {
+          if (!choices.contains(value)) _invalid();
+        }, (value) => _call(change, [choices.indexOf(value!)]),
+          constraints: {
+            'choices': choices,
+            if (selected >= 0 && selected < choices.length)
+              'value': choices[selected],
+          },
+          bindings: [change]),
+      ];
+    }
     if (widget is EcjtuSelectBox) {
       final choices = <String>[];
       var valid = widget.items.isNotEmpty;
@@ -980,13 +1059,20 @@ class AiLocalControls {
         ),
       ];
     }
-    if (widget is Checkbox || widget is Switch) {
-      final Function? callback = widget is Checkbox
-          ? widget.onChanged
-          : (widget as Switch).onChanged;
+    if (widget is Checkbox || widget is Switch || widget is EcjtuSwitch ||
+        widget is CupertinoSwitch || widget is FilterChip || widget is ChoiceChip) {
+      final (Function? callback, bool? current) = switch (widget) {
+        Checkbox() => (widget.onChanged, widget.value),
+        Switch() => (widget.onChanged, widget.value),
+        EcjtuSwitch() => (widget.onChanged, widget.value),
+        CupertinoSwitch() => (widget.onChanged, widget.value),
+        FilterChip() => (widget.onSelected, widget.selected),
+        ChoiceChip() => (widget.onSelected, widget.selected),
+        _ => throw StateError('Unsupported boolean control'),
+      };
       return [
         node(
-          widget is Checkbox ? 'checkbox' : 'switch',
+          widget is Checkbox ? 'checkbox' : (widget is ChoiceChip || widget is FilterChip) ? 'chip' : 'switch',
           callback != null,
           (value) {
             if (value != 'true' && value != 'false') _invalid();
@@ -994,6 +1080,7 @@ class AiLocalControls {
           (value) => _call(callback!, [value == 'true']),
           constraints: {
             'choices': const ['true', 'false'],
+            'value': current,
           },
         ),
       ];
@@ -1054,7 +1141,13 @@ class AiLocalControls {
     } else if (widget is MobileChromeButton) {
       callback = widget.onTap;
       type = 'icon_button';
-    } else if (widget is InkWell) {
+    } else if (widget is CupertinoButton) {
+      callback = widget.onPressed;
+      type = 'button';
+    } else if (widget is EcjtuIosIconButton) {
+      callback = widget.onPressed;
+      type = 'icon_button';
+    } else if (widget is InkResponse) {
       callback = widget.onTap;
       type = 'inkwell';
     } else {

@@ -6,6 +6,21 @@ import 'package:liquid_glass_widgets/src/liquidum/menu_morph.dart';
 import 'package:liquid_glass_widgets/utils/glass_morph_controller.dart';
 
 void main() {
+  test('button return mirrors with the anchor and scales only the travel', () {
+    for (final ms in [0, 132, 158, 208, 283, 419, 518, 540]) {
+      final normal = LiquidumMenuMorph.buttonReturn(
+        travel: const Offset(-84, 76), diameter: 44, seconds: ms / 1000,
+      );
+      final mirrored = LiquidumMenuMorph.buttonReturn(
+        travel: const Offset(-84, -76), diameter: 44, seconds: ms / 1000,
+        distanceFactor: .5,
+      );
+      expect(mirrored.shift.dx, closeTo(normal.shift.dx * .5, 1e-6));
+      expect(mirrored.shift.dy, closeTo(-normal.shift.dy * .5, 1e-6));
+      expect(mirrored.scale, normal.scale);
+    }
+  });
+
   test('wide popovers contract in both axes, including a one-action menu', () {
     for (final size in [
       const Size(212, 60),

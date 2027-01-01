@@ -39,7 +39,6 @@ class AiChatContextIndicator extends StatelessWidget {
             '缓存数据已报告 ${t.cacheRequests}/${t.requestCount} 次请求',
         ],
       ];
-      final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
       Widget trigger(VoidCallback toggle) => AiChatCompactAction(
           tooltip: '上下文：已用 $used / $limit tokens · $percent%',
           glyph: SizedBox.square(
@@ -67,10 +66,12 @@ class AiChatContextIndicator extends StatelessWidget {
       return ComposerPopover(
         opensSheet: true,
         width: 278,
-        height: 106 + (26 + lines.length * 23) * scale,
+        height: null,
         trigger: (_, toggle) => trigger(toggle),
         content: (_, close) => ListView(
           key: const ValueKey('ai-context-details'),
+          primary: false,
+          shrinkWrap: true,
           padding: const EdgeInsets.fromLTRB(20, 17, 20, 6),
           children: [
             Row(

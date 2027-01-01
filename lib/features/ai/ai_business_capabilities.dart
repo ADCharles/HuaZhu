@@ -55,7 +55,7 @@ class AiBusinessCapabilities {
     'schedule_range': {
       'title': '日期范围课程',
       'description':
-          '按日历缓存读取范围内每日课程（包括实验），noClassDates 为已确认无课日期，缺失日期以 missingCalendarDates 标明；教务投影仅作参考，不代表完整每日安排。earlyOnly 筛选第一节课。',
+          '按日历查询范围内每日课程（包括实验），在线时补查缺失或过期的日期，noClassDates 为已确认无课日期，缺失日期以 missingCalendarDates 标明；教务投影仅作参考，不代表完整每日安排。earlyOnly 筛选第一节课。',
       'filters': ['fromDate', 'toDate', 'earlyOnly', 'limit'],
     },
     'curriculum': {
@@ -74,7 +74,7 @@ class AiBusinessCapabilities {
     },
     'retakes': {
       'title':'补考安排',
-      'description':'查询补考，retakes.refresh 后从此处读取结果。',
+      'description':'按学期或日期查询补考安排，缺失或过期时自动获取。',
       'filters':['term','fromDate','toDate','limit'],
     },
     'exams': {
@@ -84,7 +84,7 @@ class AiBusinessCapabilities {
     },
     'experiments': {
       'title': '实验安排',
-      'description': '已有实验记录，可按学期及完成状态筛选。',
+      'description': '按学期及完成状态查询实验安排，缺失或过期时自动获取。',
       'filters': ['term', 'completed', 'limit'],
     },
     'messages': {
@@ -106,7 +106,7 @@ class AiBusinessCapabilities {
     'smart_work': {
       'title': '智慧学工',
       'description':
-          '学籍信息、家庭信息、宿舍信息、学籍异动、体测成绩、我的奖学金、综测信息及已缓存的个人业务记录；不指定 section 时列出业务目录。',
+          '学籍信息、家庭信息、宿舍信息、学籍异动、体测成绩、我的奖学金、综测信息及个人业务记录；不指定 section 时列出业务目录。',
       'filters': ['section', 'query', 'term', 'limit'],
     },
     'electricity': {
@@ -129,7 +129,7 @@ class AiBusinessCapabilities {
     },
     'notice_detail': {
       'title': '通知详情',
-      'description': '按通知列表中的 id 读取已缓存正文、附件名称；缓存为空时可发现获取/打开通知的动作。',
+      'description': '按通知列表中的 id 获取正文、图片编号和附件名称。',
       'filters': ['id'],
     },
     'school_calendar': {
@@ -140,13 +140,13 @@ class AiBusinessCapabilities {
     },
     'apps': {
       'title': '移动应用',
-      'description': '已有应用目录。',
+      'description': '按名称或分类查移动应用目录，缺失或过期时自动获取。',
       'filters': ['query', 'limit'],
       'requiredAuthSystem': 'mobile',
     },
     'page': {
       'title': '当前页面',
-      'description': '应用当前页面状态。',
+      'description': '当前页面、可见文字及导航选中项。navigation 是当前可操作的底部导航，切换时按 controlId 和 revision 调用 ui.invoke。',
       'filters': <String>[],
     },
     'browser': {

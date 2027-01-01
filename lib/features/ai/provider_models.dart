@@ -122,6 +122,44 @@ class AiProviderConfig {
     return uri.replace(path: path);
   }
 
+  static String addressFor(String address, AiProviderProtocol protocol) {
+    const deep = 'https://api.deepseek.com';
+    final base = address.trim().replaceFirst(RegExp(r'/+$'), '');
+    if (const {
+      deep,
+      '$deep/v1',
+      '$deep/anthropic',
+      '$deep/anthropic/v1',
+    }.contains(base)) {
+      return protocol == AiProviderProtocol.anthropicMessages
+          ? '$deep/anthropic'
+          : deep;
+    }
+    const glm = 'https://open.bigmodel.cn/api';
+    if (base == '$glm/paas/v4' && protocol == AiProviderProtocol.responses)
+      return '$glm/v1';
+    if (base == '$glm/v1' && protocol == AiProviderProtocol.chatCompletions)
+      return '$glm/paas/v4';
+    return address;
+  }
+
+  // Protocol suffixes can share a service credential. Keep the full origin
+  // and gateway prefix, including tenant-specific paths, as the boundary.
+  Uri get serviceEndpoint {
+    final uri = endpoint;
+    final base = uri.replace(path: uri.path.substring(0, uri.path.length - protocol.path.length));
+    return Uri.parse(addressFor(base.toString(), AiProviderProtocol.chatCompletions));
+  }
+
+  bool sameServiceAddress(AiProviderConfig other) {
+    if (serviceId != other.serviceId) return false;
+    try {
+      return serviceEndpoint == other.serviceEndpoint;
+    } on AiProviderException {
+      return false;
+    }
+  }
+
   Uri get modelsEndpoint {
     final uri = endpoint;
     if (uri.host == 'api.deepseek.com' && uri.path == '/anthropic/v1/messages') {

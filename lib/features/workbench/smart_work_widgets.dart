@@ -192,7 +192,7 @@ class SmartWorkTileGrid extends StatefulWidget {
 
   Iterable<Widget> _rows(_TileLayout layout) sync* {
     if (heading != null) yield heading!;
-    late final height = layout.height(Iterable.generate(itemCount, titleAt!));
+    late final metrics = layout.measure(List.generate(itemCount, titleAt!));
     for (var start = 0; start < itemCount; start += layout.columns) {
       final end = math.min(start + layout.columns, itemCount);
       yield Builder(
@@ -202,11 +202,10 @@ class SmartWorkTileGrid extends StatefulWidget {
             children: [
               for (var index = start; index < end; index++) ...[
                 if (index > start) const SizedBox(width: _tileGap),
-                // SliverList already isolates each service row for repaint.
-                SizedBox(
-                  width: layout.tileWidth,
-                  height: height,
-                  child: itemBuilder(context, index, layout.compact),
+                layout.tile(
+                  itemBuilder(context, index, layout.compact),
+                  metrics,
+                  inSliver: true,
                 ),
               ],
             ],
@@ -226,23 +225,35 @@ typedef _TileStyle = ({
   TextScaler scaler,
 });
 
+TextStyle _tileLabelStyle(BuildContext context) {
+  final mobile = workbenchPhoneLayout(context);
+  return TextStyle(
+    fontSize: EcjtuMetrics.fontBodyFor(MediaQuery.sizeOf(context)),
+    fontWeight: mobile && MediaQuery.boldTextOf(context)
+        ? FontWeight.bold
+        : FontWeight.w600,
+    height: mobile ? MediaQuery.maybeLineHeightScaleFactorOverrideOf(context) ?? 1.3 : 1.3,
+    letterSpacing: mobile ? MediaQuery.maybeLetterSpacingOverrideOf(context) : null,
+    wordSpacing: mobile ? MediaQuery.maybeWordSpacingOverrideOf(context) : null,
+  );
+}
+
 _TileStyle _tileStyle(BuildContext context) => (
   mobile: workbenchPhoneLayout(context),
-  text: DefaultTextStyle.of(context).style.merge(
-    TextStyle(
-      fontSize: EcjtuMetrics.fontBodyFor(MediaQuery.sizeOf(context)),
-      fontWeight: FontWeight.w600,
-      height: 1.3,
-    ),
-  ),
+  text: DefaultTextStyle.of(context).style.merge(_tileLabelStyle(context)),
   direction: Directionality.of(context),
   scaler: MediaQuery.textScalerOf(context),
 );
 
 class _TileLayout {
-  _TileLayout(double width, this.style) {
+  _TileLayout(this.width, this.style) {
     compact = style.mobile && width < 600;
-    final minimumWidth = compact ? 100.0 : 150.0;
+    var minimumWidth = compact ? 100.0 : 150.0;
+    if (style.mobile) {
+      final em = style.scaler.scale(style.text.fontSize!);
+      final advance = em + (style.text.letterSpacing ?? 0);
+      minimumWidth = math.max(minimumWidth, 4 * advance + 2 * (_tileInset(compact) + 1));
+    }
     columns = math.max(
       1,
       ((width + _tileGap) / (minimumWidth + _tileGap)).floor(),
@@ -252,29 +263,34 @@ class _TileLayout {
         : math.min(158.0, width);
   }
 
+  final double width;
   final _TileStyle style;
   late final bool compact;
   late final int columns;
   late final double tileWidth;
 
-  Widget tile(Widget child, double height) => SizedBox(
-    width: tileWidth,
-    height: height,
-    child: style.mobile ? RepaintBoundary(child: child) : child,
-  );
+  Widget tile(
+    Widget child,
+    double height, {
+    bool inSliver = false,
+  }) {
+    // SliverList already isolates each service row for repaint.
+    if (style.mobile && !inSliver) child = RepaintBoundary(child: child);
+    return SizedBox(width: tileWidth, height: height, child: child);
+  }
 
-  double height(Iterable<String> titles) {
+  double measure(List<String> titles) {
     final maxWidth = math.max(1.0, tileWidth - 2 * (_tileInset(compact) + 1));
     final painter = TextPainter(
       textDirection: style.direction,
       textScaler: style.scaler,
       maxLines: 2,
     );
-    var tallest = 0.0;
-    void measure(String title) {
+    final heights = <String, double>{};
+    void measureTitle(String title) {
       painter.text = TextSpan(text: title, style: style.text);
       painter.layout(maxWidth: maxWidth);
-      tallest = math.max(tallest, painter.height);
+      heights[title] = painter.height;
     }
 
     // Newlines mark title boundaries. Soft wraps contribute at most two
@@ -283,29 +299,30 @@ class _TileLayout {
     void flush() {
       if (batch.isEmpty) return;
       if (batch.length == 1) {
-        measure(batch.first);
+        measureTitle(batch.first);
       } else {
         painter.maxLines = null;
         painter.text = TextSpan(text: batch.join('\n'), style: style.text);
         painter.layout(maxWidth: maxWidth);
         var lines = 0;
         var height = 0.0;
-        var count = 0;
-        var peak = 0.0;
+        final measured = <double>[];
         for (final line in painter.computeLineMetrics()) {
           if (++lines <= 2) height += line.height;
           if (line.hardBreak) {
-            peak = math.max(peak, height);
+            measured.add(height);
             lines = 0;
             height = 0;
-            count++;
           }
         }
         painter.maxLines = 2;
-        if (count == batch.length && lines == 0) {
-          tallest = math.max(tallest, peak);
+        if (measured.length == batch.length && lines == 0) {
+          var index = 0;
+          for (final title in batch) {
+            heights[title] = measured[index++];
+          }
         } else {
-          batch.forEach(measure);
+          batch.forEach(measureTitle);
         }
       }
       batch.clear();
@@ -313,11 +330,12 @@ class _TileLayout {
 
     try {
       for (final title in titles) {
+        if (heights.containsKey(title)) continue;
         if (title.isEmpty ||
             title.length > 64 ||
             title.contains('\n') ||
             title.contains('\r')) {
-          measure(title);
+          measureTitle(title);
         } else {
           batch.add(title);
           if (batch.length == 32) flush();
@@ -327,6 +345,7 @@ class _TileLayout {
     } finally {
       painter.dispose();
     }
+    final tallest = heights.values.fold(0.0, math.max);
     return math.max(
       compact ? 74.0 : 82.0,
       tallest.ceilToDouble() + 32 + (compact ? 18 : 22),
@@ -335,9 +354,9 @@ class _TileLayout {
 }
 
 class _SmartWorkTileGridState extends State<SmartWorkTileGrid> {
-  (_TileStyle, double, bool)? _geometry;
+  _TileLayout? _layout;
   List<String>? _titles;
-  double _height = 0;
+  late double _metrics;
 
   @override
   void initState() {
@@ -345,7 +364,7 @@ class _SmartWorkTileGridState extends State<SmartWorkTileGrid> {
     PaintingBinding.instance.systemFonts.addListener(_fontsChanged);
   }
 
-  void _fontsChanged() => setState(() => _geometry = null);
+  void _fontsChanged() => setState(() => _layout = null);
 
   @override
   void dispose() {
@@ -356,7 +375,12 @@ class _SmartWorkTileGridState extends State<SmartWorkTileGrid> {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
-      final layout = _TileLayout(constraints.maxWidth, _tileStyle(context));
+      final style = _tileStyle(context);
+      final cached = _layout;
+      final layout =
+          cached != null && cached.width == constraints.maxWidth && cached.style == style
+          ? cached
+          : _TileLayout(constraints.maxWidth, style);
       final children = [
         for (var index = 0; index < widget.itemCount; index++)
           widget.itemBuilder(context, index, layout.compact),
@@ -366,18 +390,21 @@ class _SmartWorkTileGridState extends State<SmartWorkTileGrid> {
           if (widget.titleAt != null)
             widget.titleAt!(index)
           else if (child is SmartWorkMenuTile)
-            child.title,
+            child.title
+          else
+            '',
       ];
-      final geometry = (layout.style, layout.tileWidth, layout.compact);
-      if (_geometry != geometry || !listEquals(_titles, titles)) {
-        _height = layout.height(titles);
-        _geometry = geometry;
+      if (_layout != layout || !listEquals(_titles, titles)) {
+        _metrics = layout.measure(titles);
+        _layout = layout;
         _titles = titles;
       }
       final grid = Wrap(
         spacing: _tileGap,
         runSpacing: _tileGap,
-        children: [for (final child in children) layout.tile(child, _height)],
+        children: [
+          for (final child in children) layout.tile(child, _metrics),
+        ],
       );
       return widget.heading == null
           ? grid
@@ -414,7 +441,6 @@ class _SmartWorkMenuTileState extends State<SmartWorkMenuTile> {
 
   @override
   Widget build(BuildContext context) {
-    final size = MediaQuery.sizeOf(context);
     final dark = Theme.of(context).brightness == Brightness.dark;
     final mobile = workbenchPhoneLayout(context);
     final colors = EcjtuGlass.of(context);
@@ -423,14 +449,11 @@ class _SmartWorkMenuTileState extends State<SmartWorkMenuTile> {
       maxLines: 2,
       overflow: TextOverflow.ellipsis,
       textAlign: TextAlign.center,
-      style: TextStyle(
+      style: _tileLabelStyle(context).copyWith(
         color: EcjtuColors.textFrom(
           context,
           dark ? const Color(0xFFD6E6F3) : EcjtuColors.smartWorkCardText,
         ),
-        fontSize: EcjtuMetrics.fontBodyFor(size),
-        fontWeight: FontWeight.w600,
-        height: 1.3,
       ),
     );
     return Material(
@@ -445,12 +468,12 @@ class _SmartWorkMenuTileState extends State<SmartWorkMenuTile> {
           overlayColor: const WidgetStatePropertyAll(Colors.transparent),
           child: Container(
             constraints: BoxConstraints(minHeight: widget.compact ? 74 : 82),
-            padding: EdgeInsets.fromLTRB(
-              _tileInset(widget.compact),
-              widget.compact ? 10 : 12,
-              _tileInset(widget.compact),
-              widget.compact ? 8 : 10,
-            ),
+            padding: mobile
+                ? EdgeInsets.symmetric(
+                    horizontal: _tileInset(widget.compact),
+                    vertical: widget.compact ? 9 : 11,
+                  )
+                : const EdgeInsets.fromLTRB(8, 12, 8, 10),
             decoration: BoxDecoration(
               color: widget.selected && EcjtuDirectorySelection.of(context)
                   ? (mobile && dark ? const Color(0xFF303030) : colors.selected)
@@ -505,15 +528,7 @@ class _SmartWorkMenuTileState extends State<SmartWorkMenuTile> {
                           : EcjtuColors.smartWorkIcon),
                 ),
                 const SizedBox(height: 1),
-                if (widget.compact)
-                  Expanded(
-                    child: Align(
-                      alignment: Alignment.topCenter,
-                      child: _CompactTileLabel(title),
-                    ),
-                  )
-                else
-                  title,
+                if (mobile) _MobileTileLabel(title) else title,
               ],
             ),
           ),
@@ -523,20 +538,41 @@ class _SmartWorkMenuTileState extends State<SmartWorkMenuTile> {
   }
 }
 
-class _CompactTileLabel extends StatelessWidget {
-  const _CompactTileLabel(this.label);
+class _MobileTileLabel extends StatelessWidget {
+  const _MobileTileLabel(this.label);
   final Text label;
+
+  static final _han = RegExp(r'^[\u3400-\u9fff]{4,64}$');
+
+  int _breakAt(TextPainter painter, String title, int firstEnd) {
+    final length = title.length;
+    var best = firstEnd;
+    var lowest = double.infinity;
+    final last = math.min(firstEnd, length - 2);
+    for (var i = math.max(2, length - firstEnd); i <= last; i++) {
+      final word = painter.getWordBoundary(TextPosition(offset: i));
+      final splitsWord = word.start < i && i < word.end;
+      final dangling = '与和及或'.contains(title[i - 1]);
+      final score = (length - 2 * i).abs().toDouble() +
+          (splitsWord || dangling ? 3 : 0) +
+          (i * 2 < length ? .25 : 0);
+      if (score < lowest) {
+        best = i;
+        lowest = score;
+      }
+    }
+    return best;
+  }
 
   @override
   Widget build(BuildContext context) {
     final title = label.data!;
+    if (!_han.hasMatch(title)) return label;
     final font = DefaultTextStyle.of(context).style.merge(label.style);
     final scaler = MediaQuery.textScalerOf(context);
-    final em = scaler.scale(font.fontSize!);
+    final advance = scaler.scale(font.fontSize!) + (font.letterSpacing ?? 0);
     return LayoutBuilder(builder: (context, bounds) {
-      if (title.length * em < bounds.maxWidth || title.contains('\n')) {
-        return label;
-      }
+      if (title.length * advance + 1 < bounds.maxWidth) return label;
       final painter = TextPainter(
         text: TextSpan(text: title, style: font),
         textScaler: scaler,
@@ -545,16 +581,35 @@ class _CompactTileLabel extends StatelessWidget {
       );
       try {
         painter.layout(maxWidth: bounds.maxWidth);
-        final lines = painter.computeLineMetrics();
-        if (painter.didExceedMaxLines || lines.length != 2 ||
-            lines.last.width > em * 1.5) {
-          return label;
-        }
-        // Constrain the line break without changing the searchable label.
-        final width = math.max(1.0, lines.first.width - em * .5);
-        painter.layout(maxWidth: width);
         if (painter.didExceedMaxLines) return label;
-        return SizedBox(width: width, child: label);
+        const start = TextPosition(offset: 0);
+        final firstEnd = painter.getLineBoundary(start).end;
+        if (firstEnd >= title.length) return label;
+        final cut = _breakAt(painter, title, firstEnd);
+        if (cut == firstEnd) return label;
+
+        // Prefer a soft wrap so character offsets stay identical to the title.
+        if (cut * 2 >= title.length) {
+          final line = painter.computeLineMetrics().first;
+          final width = line.width * (cut + .25) / firstEnd;
+          painter.layout(maxWidth: width);
+          if (!painter.didExceedMaxLines &&
+              painter.getLineBoundary(start).end == cut) {
+            return SizedBox(width: width, child: label);
+          }
+        }
+        // A shorter first phrase cannot be produced by narrowing both lines.
+        final split = '${title.substring(0, cut)}\n${title.substring(cut)}';
+        painter.text = TextSpan(text: split, style: font);
+        painter.layout(maxWidth: bounds.maxWidth);
+        if (painter.didExceedMaxLines) return label;
+        return Text.rich(
+          TextSpan(text: split, semanticsLabel: title),
+          style: label.style,
+          textAlign: label.textAlign,
+          maxLines: label.maxLines,
+          overflow: label.overflow,
+        );
       } finally {
         painter.dispose();
       }

@@ -221,6 +221,7 @@ class AppSettings {
     this.dataControlsUnlocked = false,
     this.originalLoginSystem = false,
     this.fullDeveloperMode = false,
+    this.showRetiredMobileApps = false,
     this.customCalendarMode = CustomCalendarMode.overlay,
     this.customCalendarEnabled = false,
     this.customCalendarUrl = '',
@@ -331,6 +332,7 @@ class AppSettings {
   final bool dataControlsUnlocked;
   final bool originalLoginSystem;
   final bool fullDeveloperMode;
+  final bool showRetiredMobileApps;
   final CustomCalendarMode customCalendarMode;
   final bool customCalendarEnabled;
   bool get usesCustomCalendar => customCalendarEnabled &&
@@ -402,6 +404,7 @@ class AppSettings {
     bool? dataControlsUnlocked,
     bool? originalLoginSystem,
     bool? fullDeveloperMode,
+    bool? showRetiredMobileApps,
     CustomCalendarMode? customCalendarMode,
     bool? customCalendarEnabled,
     String? customCalendarUrl,
@@ -510,6 +513,7 @@ class AppSettings {
       dataControlsUnlocked: dataControlsUnlocked ?? this.dataControlsUnlocked,
       originalLoginSystem: originalLoginSystem ?? this.originalLoginSystem,
       fullDeveloperMode: fullDeveloperMode ?? this.fullDeveloperMode,
+      showRetiredMobileApps: showRetiredMobileApps ?? this.showRetiredMobileApps,
       customCalendarMode: customCalendarMode ?? this.customCalendarMode,
       customCalendarEnabled:
           customCalendarEnabled ?? this.customCalendarEnabled,
@@ -595,6 +599,7 @@ class AppSettings {
         other.dataControlsUnlocked == dataControlsUnlocked &&
         other.originalLoginSystem == originalLoginSystem &&
         other.fullDeveloperMode == fullDeveloperMode &&
+        other.showRetiredMobileApps == showRetiredMobileApps &&
         other.customCalendarMode == customCalendarMode &&
         other.customCalendarEnabled == customCalendarEnabled &&
         other.customCalendarUrl == customCalendarUrl &&
@@ -660,6 +665,7 @@ class AppSettings {
     dataControlsUnlocked,
     originalLoginSystem,
     fullDeveloperMode,
+    showRetiredMobileApps,
     customCalendarMode,
     customCalendarEnabled,
     customCalendarUrl,

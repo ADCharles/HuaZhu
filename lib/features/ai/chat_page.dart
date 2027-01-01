@@ -119,13 +119,14 @@ class AiChatPageState extends State<AiChatPage> with WidgetsBindingObserver {
   bool? _shortBody;
   final _historyPortal = OverlayPortalController();
   Widget? _historyBody;
+  bool _settingsSheetOpen = false;
   bool _historyDirty = true;
   bool _historyHadDraft = false;
 
   // Controller notifications can arrive throughout a reply. Keep an idle
   // preparation dormant and reconcile it on open, including unsent edits.
   Widget _historyForDrawer() {
-    if (_conversationsOpen &&
+    if (!_settingsSheetOpen && _conversationsOpen &&
         (_historyDirty || _historyHadDraft != _input.text.trim().isNotEmpty)) {
       _historyBody = null;
     }
@@ -265,7 +266,7 @@ class AiChatPageState extends State<AiChatPage> with WidgetsBindingObserver {
   void _chatChanged() {
     _conversationBody = null;
     _historyDirty = true;
-    if (_controller.loading) _historyBody = null;
+    if (_controller.loading && !_settingsSheetOpen) _historyBody = null;
     _timelineDirty = true;
     _probeInitialLayout();
     if (_lastSession == _controller.activeSessionId) return;
@@ -371,16 +372,25 @@ class AiChatPageState extends State<AiChatPage> with WidgetsBindingObserver {
     if (widget.docked && EcjtuMetrics.phoneLayout(context) &&
         (Theme.of(context).platform == TargetPlatform.android ||
          Theme.of(context).platform == TargetPlatform.iOS)) {
-      await showMobileSheet<void>(
-        context: context,
-        builder: (sheet) => AiChatSettingsDialog(
-                port: AiChatLocalSettingsAdapter(controller),
-                initialSection: section,
-                onBack: () => Navigator.of(sheet).maybePop(),
-                running: controller.busy,
-                onStop: controller.cancel,
-        ),
-      );
+      if (_settingsSheetOpen) return;
+      _settingsSheetOpen = true;
+      try {
+        await showMobileSheet<void>(
+          context: context,
+          builder: (sheet) => AiChatSettingsDialog(
+            port: AiChatLocalSettingsAdapter(controller),
+            initialSection: section,
+            onBack: () => Navigator.of(sheet).maybePop(),
+            running: controller.busy,
+            onStop: controller.cancel,
+          ),
+        );
+      } finally {
+        _settingsSheetOpen = false;
+        if (mounted && _conversationsOpen && _historyDirty) {
+          setState(() => _historyBody = null);
+        }
+      }
       return;
     }
     setState(() {

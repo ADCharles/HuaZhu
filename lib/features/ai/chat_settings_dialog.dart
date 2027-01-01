@@ -42,6 +42,7 @@ import 'chat_settings_local_adapter.dart';
 import 'chat_ui_widgets.dart';
 import 'provider_models.dart';
 import 'provider_web_search.dart';
+import 'web_search_client.dart';
 import 'web_search_settings.dart';
 
 part 'web_search_settings_page.dart';
@@ -76,6 +77,7 @@ class AiChatSettingsDialog extends StatefulWidget {
     this.controller,
     this.port,
     this.webSearchStore = const WebSearchStore(),
+    this.webSearchClient,
     this.initialSection = AiChatSettingsSection.configuration,
     this.onBack,
     this.running = false,
@@ -84,6 +86,7 @@ class AiChatSettingsDialog extends StatefulWidget {
   final AiChatController? controller;
   final AiChatSettingsPort? port;
   final WebSearchStore webSearchStore;
+  final WebSearchClient? webSearchClient;
   final AiChatSettingsSection initialSection;
   final VoidCallback? onBack;
   final bool running;
@@ -196,6 +199,7 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
       widget.port ?? AiChatLocalSettingsAdapter(widget.controller!);
   AiChatSettingsSnapshot? _snapshot;
   _WebSearchDraft? _webSearch;
+  Future<WebSearchSettings>? _legacySearch;
   AiProviderProtocol _protocol = AiProviderProtocol.chatCompletions;
   AiReasoningEffort _reasoningEffort = AiReasoningEffort.off;
   List<AiReasoningEffort> _supportedEfforts = AiReasoningEffort.values;
@@ -249,11 +253,14 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
       : _key.text.trim().isEmpty
       ? null
       : _key.text.trim();
+  static const _preferenceSections = [
+    AiChatSettingsSection.permissions,
+    AiChatSettingsSection.instructions,
+  ];
   static const _mobileSections = [
     AiChatSettingsSection.configuration,
     AiChatSettingsSection.webSearch,
-    AiChatSettingsSection.permissions,
-    AiChatSettingsSection.instructions,
+    ..._preferenceSections,
   ];
   static const _sections = [..._mobileSections, AiChatSettingsSection.skills];
 
@@ -454,6 +461,7 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
 
   void _setSection(AiChatSettingsSection value) {
     _section = _canonical(value);
+    if (_section != AiChatSettingsSection.webSearch) _webSearch?.stopTest();
     if (_section == AiChatSettingsSection.webSearch && _webSearch == null) {
       _loadWebSearch();
     }
@@ -566,27 +574,72 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
     if (_saving) return;
     _unfocus();
     setState(() {
-      _webSearch!.clearError();
+      _webSearch!.clearFeedback();
       edit();
     });
   }
 
   void _onWebSearchInput(String _) {
-    if (_webSearch?.error != null) setState(_webSearch!.clearError);
+    final draft = _webSearch!;
+    if (draft.error != null || draft.test != null || draft.report != null) {
+      setState(draft.clearFeedback);
+    }
+  }
+
+  Future<void> _testSearchSource() async {
+    final draft = _webSearch!;
+    final source = draft.current;
+    if (_saving || source == null) return;
+    _unfocus();
+    if (draft.test != null) {
+      setState(draft.stopTest);
+      return;
+    }
+    draft.clearFeedback();
+    final settings = draft.buildSettings(only: source);
+    if (settings == null) {
+      setState(() {});
+      return;
+    }
+    final request = AiChatCancellation();
+    setState(() => draft.test = request);
+    final timer = Stopwatch()..start();
+    String? report;
+    String? failure;
+    try {
+      final rows = await (widget.webSearchClient ?? WebSearchClient()).search(
+        settings: settings,
+        query: 'Flutter',
+        cancellation: request,
+      );
+      report = rows.isEmpty
+          ? '服务已响应，未返回搜索结果'
+          : '搜索成功 · ${rows.length} 条结果 · ${timer.elapsedMilliseconds} ms';
+    } on AiProviderException catch (error) {
+      failure = error.message;
+    } catch (_) {
+      failure = '搜索测试失败，请重试';
+    }
+    if (!mounted || draft.test != request) return;
+    setState(() {
+      draft.test = null;
+      draft.report = report;
+      draft.error = failure;
+    });
   }
 
   Future<void> _saveWebSearch() async {
     _unfocus();
     final draft = _webSearch!;
+    draft.stopTest();
     final next = draft.buildSettings();
     if (next == null) {
-      setState(() => draft.expanded = draft.invalid);
-      _revealSearchRow(draft.anchors[draft.invalid]!);
+      setState(() => draft.open(draft.invalid));
       return;
     }
     setState(() {
       _savingForm = true;
-      draft.clearError();
+      draft.clearFeedback();
     });
     try {
       await widget.webSearchStore.save(next);
@@ -596,16 +649,17 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
           draft.error = '联网搜索设置保存失败，请重试';
           _savingForm = false;
         });
-        _revealSearchRow(draft.status);
       }
       return;
     }
     if (!mounted) return;
+    final fromDetail = draft.hasDetail;
     setState(() {
       draft.reset(next);
+      _legacySearch = null;
       _savingForm = false;
     });
-    if (_section != AiChatSettingsSection.webSearch) return;
+    if (_section != AiChatSettingsSection.webSearch || fromDetail) return;
     if (CupertinoSheetRoute.hasParentSheet(context) &&
         _snapshot?.supportsServices == true) {
       _up();
@@ -736,9 +790,11 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
   String _profileKey(String service, String model) =>
       '$service|${model.trim()}';
   String _serviceKey(AiProviderConfig config) {
-    // endpointIdentity falls back to the trimmed address on invalid drafts.
-    final endpoint = config.baseUrl.isEmpty ? '' : config.endpointIdentity;
-    return '${config.serviceId}|${config.protocol.name}|$endpoint';
+    try {
+      return '${config.serviceId}|${config.serviceEndpoint}';
+    } on AiProviderException {
+      return '${config.serviceId}|draft|${config.baseUrl.trim()}';
+    }
   }
 
   // Listening here would invalidate the connection fields when the route
@@ -1007,15 +1063,9 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
     if (saved == null) {
       return !_snapshot!.supportsServices && _snapshot!.hasApiKey;
     }
-    if (!saved.hasApiKey || saved.configuration.protocol != _protocol) {
-      return false;
-    }
+    if (!saved.hasApiKey) return false;
     try {
-      final endpoint = saved.configuration.endpoint;
-      final address = _baseUrl.text.trim();
-      if (saved.configuration.baseUrl.trim() == address) return true;
-      return endpoint ==
-          AiProviderConfig(baseUrl: address, protocol: _protocol).endpoint;
+      return saved.configuration.sameServiceAddress(_draft());
     } on AiProviderException {
       return false;
     }
@@ -1047,14 +1097,10 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
     });
     if (_registryDrafts.containsKey(service)) return;
     try {
-      final modelsFuture = _port.loadConfiguredModels(config);
-      final candidatesFuture = _port is AiChatServicesPort
-          ? (_port as AiChatServicesPort).loadCachedModels(config)
-          : Future.value(<String>[]);
-      final (models, candidates) = await (modelsFuture, candidatesFuture).wait;
+      final models = await _port.loadConfiguredModels(config);
       if (mounted && generation == _registryGeneration) {
         final configured = {...models, ..._configuredModels}.toList();
-        final available = _candidateDrafts[service] ?? candidates;
+        final available = _candidateDrafts[service] ?? const <String>[];
         if (listEquals(configured, _configuredModels) &&
             listEquals(available, _models)) {
           return;
@@ -1491,6 +1537,10 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
       widget.onBack != null;
 
   void _up() {
+    if (_searchDetailOpen) {
+      _editWebSearch(() => _webSearch!.open(null));
+      return;
+    }
     if (_directContext) {
       widget.onBack!();
       return;
@@ -1527,10 +1577,12 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
               ? 'edit-service'
               : _serviceLevel > 0
               ? 'services-$_serviceLevel'
+              : _searchDetailOpen
+              ? _webSearch!.pageTitle
               : nested
               ? _section.name
               : 'directory',
-          depth: _serviceLevel + (!root ? 1 : 0),
+          depth: _serviceLevel + (!root ? 1 : 0) + (_searchDetailOpen ? 1 : 0),
           enabled: true,
           onBack: _up,
           child: root || nested
@@ -1550,9 +1602,11 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
         ? '选择服务'
         : _serviceLevel == 1
         ? '模型服务'
+        : _searchDetailOpen
+        ? _webSearch!.pageTitle
         : nested
         ? _section.label
-        : 'AI 设置';
+        : 'AI设置';
     final save =
         nested &&
         (_editingService ||
@@ -1831,14 +1885,19 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
             row('ai-service-directory', CupertinoIcons.cube, '模型服务', () {
               setState(() => _serviceLevel = 1);
             }),
-          ]),
+            row(
+              'ai-settings-nav-webSearch',
+              CupertinoIcons.globe,
+              AiChatSettingsSection.webSearch.label,
+              () => _select(AiChatSettingsSection.webSearch),
+            ),
+          ], indent: 55),
           _heading(context, '对话偏好'),
           _group(context, [
-            for (final section in _visibleSections(context).skip(1))
+            for (final section in _preferenceSections)
               row(
                 'ai-settings-nav-${section.name}',
                 switch (section) {
-                  AiChatSettingsSection.webSearch => CupertinoIcons.globe,
                   AiChatSettingsSection.permissions =>
                     CupertinoIcons.lock_shield,
                   AiChatSettingsSection.instructions =>
@@ -1988,10 +2047,10 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
         ? '选择服务'
         : _serviceLevel == 1
         ? '模型服务'
-        : 'AI 设置',
-    close: !_editingService || _directContext,
+        : _searchDetailOpen ? _webSearch!.pageTitle : 'AI设置',
+    close: !_searchDetailOpen && (!_editingService || _directContext),
     settingsHeader: true,
-    onBack: _editingService ? _up : () => widget.onBack?.call(),
+    onBack: _editingService || _searchDetailOpen ? _up : () => widget.onBack?.call(),
     actions:
         _section == AiChatSettingsSection.instructions ||
             _section == AiChatSettingsSection.skills ||
@@ -2278,6 +2337,7 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
     required _ModelBuilder? buildModel,
     required List<_FormRow> footer,
     required List<Widget> children,
+    Key? pageKey,
   }) {
     final padding = nested
         ? const EdgeInsets.fromLTRB(16, MobileSheetViewport.inset - 12, 16, 16)
@@ -2389,6 +2449,7 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
       );
     }
     return SingleChildScrollView(
+      key: pageKey,
       controller: _scroll,
       padding: padding,
       child: Align(
@@ -2968,7 +3029,13 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
   void _chooseProtocol(AiProviderProtocol protocol) {
     if (_protocol == protocol) return;
     final address = ServicePreset.addressFor(_baseUrl.text, protocol);
+    _modelCancellation?.cancel();
+    _clearProbes();
     setState(() {
+      _choices = _ModelChoices(_configuredModels, const []);
+      _candidateDrafts.remove(_registryService);
+      _modelSearch.value = '';
+      _fetchError = null;
       _protocol = protocol;
       if (address != _baseUrl.text) _baseUrl.text = address;
       _connectionStatus = null;
@@ -3348,7 +3415,8 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            padding: mobile ? const EdgeInsets.only(left: 16, right: 6)
+                : const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
             child: Row(
               children: [
                 if (mobile) ...[
@@ -3357,6 +3425,8 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
                       key: ValueKey('ai-model-advanced-$model'),
                       style: TextButton.styleFrom(
                         alignment: Alignment.centerLeft,
+                        padding: EdgeInsets.zero,
+                        minimumSize: const Size(44, 52),
                         foregroundColor: EcjtuGlass.of(context).text,
                       ),
                       onPressed: _saving
@@ -3375,14 +3445,15 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
                               model,
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 16),
+                              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
                             ),
                           ),
-                          Icon(
-                            _expandedModel == model
-                                ? CupertinoIcons.chevron_up
-                                : CupertinoIcons.chevron_down,
-                            size: 16,
+                          AnimatedRotation(
+                            turns: _expandedModel == model ? .25 : 0,
+                            duration: const Duration(milliseconds: 200),
+                            curve: Curves.easeOutCubic,
+                            child: Icon(CupertinoIcons.chevron_right, size: 16,
+                              color: EcjtuGlass.of(context).muted),
                           ),
                         ],
                       ),
@@ -3456,6 +3527,8 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
             ),
           ),
           if (_expandedModel == model) ...[
+            if (mobile) Divider(height: .5, thickness: .5, indent: 16,
+                color: EcjtuGlass.of(context).text.withValues(alpha: .1)),
             _contextField(),
             if (!split) ..._modelOptions(),
           ],
@@ -3466,7 +3539,8 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
       }
       final child = Padding(
         padding: const EdgeInsets.only(bottom: 8),
-        child: EcjtuCard(key: key, padding: EdgeInsets.zero, child: body),
+        child: mobile ? _group(context, [body], key: key)
+            : EcjtuCard(key: key, padding: EdgeInsets.zero, child: body),
       );
       if (collapsed) {
         choices.collapsedCards[model] = (inputs: inputs, child: child);
@@ -3527,6 +3601,7 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
     final separate = _editingService && _serviceLevel > 0;
     final inputs = (
       separate,
+      choices.configured.isNotEmpty,
       showSearch ? choices : null,
       showSearch,
       _working,
@@ -3615,6 +3690,9 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
         ),
       ],
     ];
+    if (choices.configured.isNotEmpty) {
+      mobileCatalog.add(_heading(context, '已添加模型'));
+    }
     _modelCatalog = (inputs: inputs, rows: mobileCatalog);
     return (catalog: mobileCatalog, buildModel: buildModel);
   }
@@ -3644,7 +3722,8 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
                 enabledBorder: InputBorder.none,
                 disabledBorder: InputBorder.none,
                 focusedBorder: InputBorder.none,
-                contentPadding: EdgeInsets.symmetric(vertical: 16),
+                isDense: true,
+                contentPadding: EdgeInsets.symmetric(vertical: 12),
               ),
               contextMenuBuilder: buildEcjtuPlatformTextContextMenu,
             ),
@@ -3654,7 +3733,7 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
             builder: (context, value, _) => IconButton(
               key: const ValueKey('ai-add-custom-model'),
               tooltip: '添加模型',
-              icon: const Icon(CupertinoIcons.add_circled_solid, size: 25),
+              icon: const Icon(CupertinoIcons.add_circled, size: 21),
               color: EcjtuGlass.of(context).accent,
               onPressed: _saving || value.text.trim().isEmpty
                   ? null
@@ -3670,14 +3749,14 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
 
   Widget _mobileCandidates(_ModelChoices choices, ValueChanged<String> search) {
     return Padding(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.only(top: 12),
       child: Column(
         children: [
-          MobileGlassSearch(
+          Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: MobileGlassSearch(
             key: const ValueKey('ai-model-search'),
             placeholder: '搜索模型',
             onChanged: search,
-          ),
+          )),
           ValueListenableBuilder<String>(
             valueListenable: _modelSearch,
             builder: (context, value, _) {
@@ -3700,17 +3779,17 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
                     return ListTile(
                       key: ValueKey('ai-add-model-$model'),
                       dense: true,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 5),
+                      minTileHeight: 48,
+                      contentPadding: const EdgeInsets.only(left: 16, right: 6),
                       title: Text(
                         model,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 15),
+                        style: const TextStyle(fontSize: 16),
                       ),
-                      trailing: const Icon(
-                        CupertinoIcons.add_circled,
-                        size: 21,
-                      ),
+                      trailing: SizedBox.square(dimension: 48, child: Icon(
+                        CupertinoIcons.add_circled, size: 21, color: EcjtuGlass.of(context).accent,
+                      )),
                       onTap: _saving ? null : () => _addConfiguredModel(model),
                     );
                   },
@@ -3729,20 +3808,10 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
     Key? key,
     required bool first,
   }) {
-    final decoration = EcjtuCard.decorationOf(context);
-    final radius = decoration.borderRadius!.resolve(Directionality.of(context));
     return Padding(
       key: key,
       padding: EdgeInsets.only(bottom: first ? 0 : 8),
-      child: DecoratedBox(
-        decoration: decoration.copyWith(
-          borderRadius: BorderRadius.vertical(
-            top: first ? radius.topLeft : Radius.zero,
-            bottom: first ? Radius.zero : radius.bottomLeft,
-          ),
-        ),
-        child: child,
-      ),
+      child: _group(context, [child], first: first, last: !first),
     );
   }
 
@@ -3786,6 +3855,7 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
           _capabilities.value.copyWith(toolsEnabled: value),
       changes: _capabilities,
     ),
+    _modelSearchOptions(),
     _switch(
       '视觉输入',
       'ai-model-vision',

@@ -175,22 +175,91 @@ function hit(doc,n,action=false){
   }
   return probes?.length ? {probes} : null;
 }
+const watchKey=Symbol.for('huazhu.mobile.readWatch');
+const quietMs=220, sparseMs=1600;
+// The same WebView can keep the document alive across in-page navigations.
+// Expire the observer even if the calling action is cancelled mid-read.
+function readDelay(doc,scope,dialog){
+  if(!scope || doc.readyState!=='complete') return 160;
+  const route=hash(doc.location.href);
+  let state=doc[watchKey];
+  if(!state || state.scope!==scope || state.route!==route){
+    if(state){
+      clearTimeout(state.timer);
+      state.observer.disconnect();
+    }
+    state={scope,route,changed:performance.now()};
+    const changed=()=>{
+      state.changed=performance.now();
+      state.sparse=undefined;
+    };
+    state.observer=new MutationObserver(changed);
+    state.observer.observe(scope,{subtree:true,childList:true,characterData:true,
+      attributes:true,attributeFilter:['class','hidden','aria-hidden','aria-busy','open','href','disabled','aria-disabled','src']});
+    doc[watchKey]=state;
+    state.timer=setTimeout(()=>{
+      state.observer.disconnect();
+      if(doc[watchKey]===state) delete doc[watchKey];
+    },6500);
+  }
+  const busy=doc.querySelectorAll('[aria-busy="true"],[role="progressbar"],.loading,.spinner');
+  for(let i=0;i<Math.min(busy.length,20);i++){
+    if(!visible(busy[i]))continue;
+    state.changed=performance.now();
+    state.sparse=undefined;
+    return 240;
+  }
+  const quiet=performance.now()-state.changed;
+  if(quiet<quietMs) return Math.ceil(quietMs-quiet);
+  if(state.sparse===undefined){
+    const text=(scope.innerText||'').trim();
+    if(text && /^(?:加载中|正在加载|请稍候|请稍等|loading)?[.…。\s]*$/i.test(text)) return 240;
+    // A hidden form must not make a single visible link look like a full view.
+    let count=0;
+    if(text.length<160){
+      for(const el of scope.querySelectorAll(controls)){
+        if(!el.matches('input[type=hidden],input[type=password],input[type=file]') &&
+           visible(el) && ++count===2)break;
+      }
+    }
+    if(!text && !count && !scope.querySelector('iframe,img,canvas'))return 240;
+    state.sparse=!!dialog || (text.length<160 && count<2);
+  }
+  return state.sparse ? Math.max(0,Math.ceil(sparseMs-quiet)) : 0;
+}
 let chars=0, blockedFrames=0, limited=false, dialogInfo=null;
 const refKey=Symbol.for('huazhu.mobile.controlRefs');
 const offset=arg.offset||0;
+const settling=arg.android && arg.op==='read';
+const acting=arg.android && (arg.op==='click'||arg.op==='fill');
+const targetFrame=acting ? Number(arg.ref?.split('.')[0]) : -1;
+let retryAfter=0;
+if(settling && document.readyState!=='complete')
+  return {pending:true,readyState:document.readyState};
+if(settling){
+  const last=document[watchKey];
+  if(last?.sparse && last.scope.isConnected && last.route===hash(location.href)){
+    const remaining=sparseMs-(performance.now()-last.changed);
+    if(remaining>0)return {pending:true,readyState:document.readyState,retryAfter:Math.ceil(remaining)};
+  }
+}
 for(const doc of docs){
   const dialog=activeDialog(doc);
   dialogs.push(dialog);
+  if(settling) retryAfter=Math.max(retryAfter,readDelay(doc,dialog||doc.body,dialog));
   for(const frame of (dialog||doc).querySelectorAll('iframe')){
     if(docs.length<64 && frame.contentDocument && visible(frame) && hit(doc,frame))
       docs.push(frame.contentDocument);
     else blockedFrames++;
   }
 }
+if(retryAfter) return {pending:true,readyState:document.readyState,retryAfter};
 // A child dialog must not fall behind the parent's first page of controls.
 const order=docs.map((_,i)=>i).sort((a,b)=>Number(!!dialogs[b])-Number(!!dialogs[a]));
 for(const d of order){
   const doc=docs[d], win=doc.defaultView, dialog=dialogs[d];
+  if(acting && d!==targetFrame) continue;
+  if(arg.android && arg.op==='scroll' && d!==(arg.frame||0)) continue;
   if(!doc.body || !win) continue;
   const scope=dialog||doc.body;
   const version=hash(win.location.href+'|'+win.performance.timeOrigin);
@@ -238,16 +307,30 @@ for(const d of order){
     }
     return {moved:false,position:root?.[prop]||0};
   }
-  const walk=doc.createTreeWalker(scope,NodeFilter.SHOW_ELEMENT|NodeFilter.SHOW_TEXT,{
+  const excluded=hidden+',script,style,noscript,template,option,[contenteditable=true],input[type=hidden],input[type=password]';
+  // Row and delegated-click inference depends on ancestors. Revisit the same
+  // path and revalidate the live node, including its label, scope and hit test.
+  const targetId=acting ? Number(arg.ref?.split('.')[2]) : -1;
+  const saved=acting && refs.targets?.get(targetId);
+  const path=[];
+  if(saved){
+    const target=saved.deref();
+    if(!target?.isConnected || !scope.contains(target) || refs.nodes.get(target)!==targetId)
+      return fail('stale_element');
+    for(let el=target;el!==scope;el=el.parentElement){
+      if(!el || el.matches(excluded))return fail('stale_element');
+      path.push(el);
+    }
+  }
+  const walk=saved ? null : doc.createTreeWalker(scope,NodeFilter.SHOW_ELEMENT|NodeFilter.SHOW_TEXT,{
     acceptNode(n){
-      if(n.nodeType===1 && (n.matches(hidden) ||
-        n.matches('script,style,noscript,template,option,[contenteditable=true],input[type=hidden],input[type=password]')))
-        return NodeFilter.FILTER_REJECT;
+      if(n.nodeType===1 && n.matches(excluded))return NodeFilter.FILTER_REJECT;
       return NodeFilter.FILTER_ACCEPT;
     }
   });
   let n; const rows=new WeakSet(),delegates=new WeakSet();
-  while(n=walk.nextNode()){
+  while(n=saved ? path.pop() : walk.nextNode()){
+    if(settling && limited && chars>=2200)break;
     if(n.nodeType===3){
       if(arg.op!=='read' || chars>=2200 || !n.data.slice(0,512).trim()) continue;
       const p=n.parentElement;
@@ -291,6 +374,7 @@ for(const d of order){
       }
     }
     if(n.matches(controls) || inferred || dialogButton || n.matches(rowSelector)) rows.add(n);
+    if(saved && path.length)continue;
     if(n.disabled || n.closest('[aria-disabled=true],fieldset[disabled]') || !visible(n)) continue;
     const offscreen=arg.op==='read' && !hit(doc,n);
     if(offscreen && !outsideScrollArea(n,win)) continue;
@@ -306,6 +390,13 @@ for(const d of order){
       n.dataset?.id,n.dataset?.href,n.getAttribute('data-key'),n.getAttribute('onclick'),
       n.matches('input,select,textarea')?'':n.textContent.slice(0,512)].join('|'));
     if(arg.op==='read'){
+      if(settling && typeof WeakRef==='function' && items.length>=offset && items.length<offset+20){
+        const targets=refs.targets??(refs.targets=new Map());
+        const id=refs.nodes.get(n);
+        targets.delete(id);
+        targets.set(id,new WeakRef(n));
+        if(targets.size>256)targets.delete(targets.keys().next().value);
+      }
       const item={ref,type,label};
       if(offscreen) item.offscreen=true;
       if(inferred) item.verifyAfterClick=true;
@@ -332,6 +423,10 @@ for(const d of order){
     if(!n.isConnected) return fail('stale_element');
     if(!target) return fail('obscured');
     if(arg.probe) return target;
+    if(acting && doc[watchKey]){
+      doc[watchKey].changed=performance.now();
+      doc[watchKey].sparse=undefined;
+    }
     if(arg.op==='click'){
       if(n.matches('a[href]') && !/^(https?|javascript):$/.test(n.protocol)) return fail('unsupported_link');
       const clickable=target.el instanceof win.HTMLElement ? target.el : n;
@@ -354,9 +449,9 @@ for(const d of order){
 
 }
 if(arg.op!=='read') return fail('stale_element');
-const pending=document.readyState!=='complete'||Array.from(document.querySelectorAll(
-  '[aria-busy="true"],[role="progressbar"],.loading,.spinner')).slice(0,20).some(visible);
-return {pending,readyState:document.readyState,...(dialogInfo?{dialog:dialogInfo}:{}),selected,text:lines.join('\n'),items:items.slice(offset,offset+20),
+const pending=!settling && (document.readyState!=='complete'||Array.from(document.querySelectorAll(
+  '[aria-busy="true"],[role="progressbar"],.loading,.spinner')).slice(0,20).some(visible));
+return {pending,readyState:document.readyState,...(settling?{settled:true}:{}),...(dialogInfo?{dialog:dialogInfo}:{}),selected,text:lines.join('\n'),items:items.slice(offset,offset+20),
   nextOffset:items.length>offset+20?offset+20:null,limited,blockedFrames,frames:docs.length};
 })()
 ''';
@@ -445,6 +540,9 @@ if(id>=100){
 const output=local();
 if(!output.items || !frames.length)return output;
 const responses=await Promise.all(frames.slice(0,12).map(connect));
+if(arg.android && responses.some(data=>data?.pending))
+  return {pending:true,readyState:document.readyState,
+    retryAfter:Math.max(160,...responses.map(data=>Number(data?.retryAfter)||0))};
 output.children=[];
 for(const [i,data] of responses.entries()){
   if(!data?.items)continue;

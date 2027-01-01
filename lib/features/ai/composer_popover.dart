@@ -98,7 +98,8 @@ class ComposerPopover extends StatefulWidget {
     this.left = false,
     this.downward = false,
   });
-  final double width, height;
+  final double width;
+  final double? height;
   final bool left, downward, opensSheet;
   final liquid.GlassPopoverController? controller;
   final VoidCallback? onClose;
@@ -141,6 +142,7 @@ class _ComposerPopoverState extends State<ComposerPopover> {
     final media = MediaQuery.of(context);
     final gap =
         MediaQueryData.fromView(View.of(context)).viewInsets.bottom + 12;
+    final maxHeight = math.max(58.0, media.size.height - media.padding.top - gap - 76);
     final scene = context.dependOnInheritedWidgetOfExactType<ComposerScene>();
     final sheet = scene == null &&
         NativeBackdrop.enabled &&
@@ -178,11 +180,8 @@ class _ComposerPopoverState extends State<ComposerPopover> {
             ? panel.copyWith(blur: .55, glassColor: panel.glassColor.withValues(alpha: .49))
             : panel,
         popoverWidth: math.min(width, media.size.width - 36),
-        popoverHeight: math.min(
-          height,
-          math.max(58, media.size.height - media.padding.top - gap - 76),
-        ),
-        popoverBorderRadius: scene == null ? 26 : math.min(23, height / 3),
+        popoverHeight: height == null ? null : math.min(height, maxHeight),
+        popoverBorderRadius: scene == null ? 26 : height == null ? 23 : math.min(23, height / 3),
         blurRampDuration: inScene ? Duration.zero : const Duration(milliseconds: 135),
         triggerBuilder: (ctx, toggle) => ConstrainedBox(
           key: _source,
@@ -195,9 +194,13 @@ class _ComposerPopoverState extends State<ComposerPopover> {
         },
         // A new modal may stop this route's tickers immediately. Its root
         // overlay must be clear before the destination takes over.
-        contentBuilder: widget.opensSheet
-            ? (context, _) => widget.content(context, controller.dismissImmediately)
-            : widget.content,
+        contentBuilder: (context, close) {
+          final child = widget.content(context, widget.opensSheet ? controller.dismissImmediately : close);
+          return height != null ? child : ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: maxHeight),
+            child: child,
+          );
+        },
       ),
     );
     // The root overlay paints above the composer, which itself samples only the timeline.

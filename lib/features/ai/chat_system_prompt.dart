@@ -86,7 +86,7 @@ String aiChatSystemPrompt({
     aiTaskCompletion,
   if (task != null) ...[
     aiAccountPrivacy,
-    '直接使用已有工具。用中文概括判断依据，工具选择、字段填写和并行调度交给原生调用，进展只说明正在核实的事情。需要最新信息时核对时间，缓存过期或结果不全就刷新、翻页或换关键词。临时失败可重试一次，写入前先确认上次结果。缺少对应入口时用 tool_search 一次查找所需的多个用途。复杂流程先查技能目录，再读取相关说明。',
+    '直接使用已有工具。用中文概括判断依据，工具选择、字段填写和并行调度交给原生调用，进展只说明正在核实的事情。需要业务数据时直接调用对应查询。freshness 为 fresh 时可以直接使用，cached 只说明来源。按各项状态分别判断总表、详情和查询范围。仅在过期、缺失或用户要求重查时刷新，分页未完时续读。临时失败可重试一次，写入前先确认上次结果。缺少对应入口时用 tool_search 一次查找所需的多个用途。复杂流程先查技能目录，再读取相关说明。',
     if (task.isNotEmpty) aiTaskInstructions(task, mode),
   ],
 ].where((text) => text.isNotEmpty).join('\n\n');

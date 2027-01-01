@@ -4,6 +4,25 @@ import '../workbench/smart_work_models.dart';
 
 /// Converts cached business models to the labels used by their pages.
 class AiCachedBusinessData {
+  static const _smartWorkTitles = {
+    'profile': '学籍信息',
+    'family': '家庭信息',
+    'dormitory': '宿舍信息',
+    'changes': '学籍异动',
+    'sport': '体测成绩',
+    'scholarships': '我的奖学金',
+    'evaluation': '综测信息',
+  };
+
+  static String? smartWorkSectionId(String section) {
+    final name = section.trim();
+    if (_smartWorkTitles.containsKey(name)) return name;
+    for (final entry in _smartWorkTitles.entries) {
+      if (entry.value == name) return entry.key;
+    }
+    return null;
+  }
+
   static Map<String, Object?> smartWork(
     SmartWorkPersonalSnapshot snapshot,
     Map<String, Object?> args,
@@ -12,12 +31,12 @@ class AiCachedBusinessData {
     final sections = <Map<String, Object?>>[];
     void add(
       String id,
-      String title,
       bool available,
       DateTime? updatedAt,
       List<Map<String, Object?>> records, {
       List<Map<String, Object?>> fields = const [],
     }) {
+      final title = _smartWorkTitles[id] ?? id;
       sections.add({
         'id': id,
         'title': title,
@@ -31,7 +50,6 @@ class AiCachedBusinessData {
 
     add(
       'profile',
-      '学籍信息',
       profile != null,
       snapshot.studentUpdatedAt,
       [],
@@ -76,7 +94,7 @@ class AiCachedBusinessData {
               '身份证号': _maskIdentity(profile.identityNumber),
             }),
     );
-    add('family', '家庭信息', profile != null &&
+    add('family', profile != null &&
         (snapshot.profileSectionUpdatedAt.containsKey('family') ||
             profile.familyMembers.isNotEmpty), snapshot.profileSectionUpdatedAt['family'], [
       for (final member
@@ -94,7 +112,6 @@ class AiCachedBusinessData {
     ]);
     add(
       'dormitory',
-      '宿舍信息',
       profile != null &&
           (snapshot.profileSectionUpdatedAt.containsKey('dormitory') ||
               profile.dormitoryLabel.trim().isNotEmpty ||
@@ -117,7 +134,7 @@ class AiCachedBusinessData {
       ],
       fields: _fields({'宿舍': profile?.dormitoryLabel ?? ''}),
     );
-    add('changes', '学籍异动', profile != null &&
+    add('changes', profile != null &&
         (snapshot.profileSectionUpdatedAt.containsKey('changes') ||
             profile.enrollmentChanges.isNotEmpty), snapshot.profileSectionUpdatedAt['changes'], [
       for (final record
@@ -151,7 +168,6 @@ class AiCachedBusinessData {
     final term = args['term'] as String?;
     add(
       'sport',
-      '体测成绩',
       snapshot.sportUpdatedAt != null || snapshot.sportGrades.isNotEmpty,
       snapshot.sportUpdatedAt,
       [
@@ -173,7 +189,6 @@ class AiCachedBusinessData {
     );
     add(
       'scholarships',
-      '我的奖学金',
       snapshot.scholarshipUpdatedAt != null || snapshot.scholarships.isNotEmpty,
       snapshot.scholarshipUpdatedAt,
       [
@@ -192,7 +207,6 @@ class AiCachedBusinessData {
     );
     add(
       'evaluation',
-      '综测信息',
       snapshot.evaluationUpdatedAt != null || snapshot.evaluations.isNotEmpty,
       snapshot.evaluationUpdatedAt,
       [
@@ -212,7 +226,7 @@ class AiCachedBusinessData {
       final columns = cached.records.isEmpty
           ? <String>[]
           : cached.records.first.keys.toList();
-      add(title, title, true, cached.updatedAt, [
+      add(title, true, cached.updatedAt, [
         for (final record in cached.records)
           if (term == null || _pick(record, ['学年学期', '学期', '学年']) == term)
             {
@@ -231,15 +245,15 @@ class AiCachedBusinessData {
           name == '个人信息') {
         continue;
       }
-      add(name, name, false, null, []);
+      add(name, false, null, []);
     }
     final section = (args['section'] as String? ?? '').trim();
     final query = (args['query'] as String? ?? '').trim().toLowerCase();
     final limit = args['limit'] as int? ?? 20;
-    final filtered = sections
-        .where(
-          (s) => section.isEmpty || section == s['id'] || section == s['title'],
-        )
+    final requested = sections.where(
+      (s) => section.isEmpty || section == s['id'] || section == s['title'],
+    );
+    final filtered = requested
         .where(
           (s) =>
               query.isEmpty ||
@@ -252,8 +266,9 @@ class AiCachedBusinessData {
     for (final section in sections) {
       final error = profileErrors[section['id']];
       if (error != null && error.isNotEmpty) {
-        section['error'] = error;
-        if ((section['records'] as List).isEmpty &&
+        section['error'] = '该分项获取失败';
+        if (section['updatedAt'] == null &&
+            (section['records'] as List).isEmpty &&
             !section.containsKey('fields')) {
           section['available'] = false;
         }
@@ -261,7 +276,9 @@ class AiCachedBusinessData {
     }
     return {
       'title': '智慧学工',
-      'available': filtered.any((s) => s['available'] == true),
+      'available': requested.any((s) => s['available'] == true) ||
+          (section.isEmpty &&
+              (snapshot.menuUpdatedAt != null || snapshot.menuItems.isNotEmpty)),
       'total': filtered.length,
       'sections': [
         for (final s in filtered.take(limit))
@@ -308,6 +325,11 @@ class AiCachedBusinessData {
     };
   }
 
+  static bool _visibleAccountField(ElectricityAccountField field) =>
+      field.show &&
+      !_sensitiveLabel(field.name) &&
+      _safeValue(field.value);
+
   static Map<String, Object?> electricitySnapshot({
     Map<String, Object?>? snapshot,
     ElectricityPendingPayment? payment,
@@ -331,16 +353,24 @@ class AiCachedBusinessData {
     int limit = 20,
   }) => {
     'title': '电费充值',
-    'available': state != null || payment != null,
+    'available': state != null,
+    'snapshotAvailable': state != null,
+    'cached': state != null,
+    'freshness': state == null ? 'missing' : 'unknown',
     'updatedAt': updatedAt,
-    'balanceAvailable': state != null && state.balance.isNotEmpty,
+    'accountFieldsAvailable': state != null &&
+        state.accountFields.any(
+          (field) => _visibleAccountField(field) && field.value.trim().isNotEmpty,
+        ),
+    'orderAvailable': payment != null,
+    'balanceAvailable': state != null && state.balance.trim().isNotEmpty,
+    'nextAction': 'electricity.refresh',
+    'hint': '需要最新电量或余额时，先确认宿舍，再调用 electricity.refresh 刷新并重新读取 electricity。',
     'balance': state?.balance,
     'fields': [
       for (final field
           in state?.accountFields ?? const <ElectricityAccountField>[])
-        if (field.show &&
-            !_sensitiveLabel(field.name) &&
-            _safeValue(field.value))
+        if (_visibleAccountField(field))
           {'label': field.name, 'value': field.value, 'unit': field.unit},
     ],
     'location': [

@@ -80,6 +80,31 @@ class _GlassPopoverState extends State<GlassPopover>
   bool get _glyphSource => widget.sourceForeground != null && _liquidMenu;
   bool get _bareSource => widget.sourceForeground == null && _liquidMenu;
 
+  // The overlay is released at the first spring crossing. Keep only the
+  // original button moving after that point, without retaining the barrier.
+  late final _returnClock = AnimationController(vsync: this, value: 1);
+  Offset _returnTravel = Offset.zero;
+  Offset _paintedShift = Offset.zero;
+  Offset _openingShift = Offset.zero;
+  double _returnStrength = 0;
+
+  ({Offset shift, double scale}) get _circle {
+    if (!_glyphSource) return (shift: Offset.zero, scale: 1.0);
+    if (_returnClock.isAnimating) {
+      return LiquidumMenuMorph.buttonReturn(
+        travel: _returnTravel,
+        diameter: _menuSource.shortestSide,
+        seconds: _returnClock.value * LiquidumMenuMorph.returnDuration,
+        start: _returnStrength,
+        distanceFactor: widget.sourceReturnDistanceFactor,
+      );
+    }
+    return (
+      shift: _openingShift * math.exp(-28 * _morphController.phaseElapsedSeconds),
+      scale: 1.0,
+    );
+  }
+
   Rect get _menuSource =>
       (_visibleSource ?? (Offset.zero & _triggerSize!)).shift(_triggerOverlayPosition);
 
@@ -234,6 +259,7 @@ class _GlassPopoverState extends State<GlassPopover>
     _arrowController.addStatusListener(_handleArrowAnimationStatus);
     _overlayListenable = Listenable.merge([
       _morphController.animation,
+      _returnClock,
       _arrowController,
       _blurRamp,
     ]);
@@ -275,6 +301,7 @@ class _GlassPopoverState extends State<GlassPopover>
       ..removeStatusListener(_handleArrowAnimationStatus)
       ..dispose();
     _blurRamp.dispose();
+    _returnClock.dispose();
     _morphController.dispose();
     super.dispose();
   }
@@ -580,8 +607,8 @@ class _GlassPopoverState extends State<GlassPopover>
           );
 
     return AnimatedBuilder(
-      animation:
-          widget.showArrow ? _arrowController : _morphController.animation,
+      animation: widget.showArrow ? _arrowController :
+          widget.sourceForeground != null ? _overlayListenable : _morphController.animation,
       builder: (context, child) {
         if (widget.showArrow) {
           // Live iOS 27 UIPopoverPresentationController keeps the anchor
@@ -691,13 +718,17 @@ class _GlassPopoverState extends State<GlassPopover>
           final travelling = _overlayController.isShowing && _contentMeasured &&
               _visibleSource != null && rawValue > 0 && !_morphController.hasHandedOff;
           _sharedTrigger = child;
+          _paintedShift = _circle.shift;
           return Stack(clipBehavior: Clip.none, children: [
             if (widget.sourceForeground != null)
               IgnorePointer(
                 ignoring: travelling,
-                child: Opacity(
-                  opacity: travelling ? 1 - _glyphGlassMix : 1,
-                  child: child,
+                child: Transform.translate(
+                  offset: _paintedShift,
+                  child: Opacity(
+                    opacity: travelling ? 1 - _glyphGlassMix : 1,
+                    child: child,
+                  ),
                 ),
               )
             else if (travelling)
@@ -843,6 +874,8 @@ class _GlassPopoverState extends State<GlassPopover>
         reversing: hasPrev && _morphController.animation.isAnimating,
       );
     }
+    _openingShift = _circle.shift;
+    _returnClock.stop();
     _morphController.open();
     if (prevRect != null) {
       final nextBase = _computeBasePopoverGeometry();
@@ -1018,6 +1051,15 @@ class _GlassPopoverState extends State<GlassPopover>
         reversing: hasPrev && _morphController.animation.isAnimating,
       );
     }
+    if (_glyphSource) {
+      _returnTravel = _restingMenu.center - _menuSource.center;
+      _returnStrength = _morphController.value.clamp(0.0, 1.0);
+      _openingShift = Offset.zero;
+      _returnClock.duration = Duration(microseconds:
+          (LiquidumMenuMorph.returnDuration * Duration.microsecondsPerSecond /
+              _morphController.speedMultiplier).round());
+      _returnClock.forward(from: 0);
+    }
     _morphController.close();
     if (_liquidMenu) {
       if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
@@ -1070,7 +1112,7 @@ class _GlassPopoverState extends State<GlassPopover>
               center: source.localToGlobal(
                 source.size.center(Offset.zero),
                 ancestor: renderBox,
-              ),
+              ) - _paintedShift,
               width: source.size.width,
               height: source.size.height,
             )
@@ -1421,7 +1463,7 @@ class _GlassPopoverState extends State<GlassPopover>
 
     if (_morphController.isClosing && (isPremium || _liquidMenu)) {
       final push = _glyphSource
-          ? Offset.zero
+          ? _circle.shift
           : Offset(state.triggerPushDx, state.triggerPushDy) * _recoilWeight;
       final closedGeo = LiquidMorphPhysics.computeClosingTeardropGeometry(
         rawValue: rawValue,
@@ -1755,7 +1797,7 @@ class _GlassPopoverState extends State<GlassPopover>
         final weight = _recoilWeight;
         final anchored = _glyphSource;
         final push = anchored
-            ? Offset.zero
+            ? _circle.shift
             : Offset(state.triggerPushDx, state.triggerPushDy) * weight;
         final widthProgress = lerpDouble(1.0, state.triggerWidthProgress, weight)!;
         final impactScale = lerpDouble(1.0, state.triggerImpactScale, weight)!;
@@ -1782,7 +1824,10 @@ class _GlassPopoverState extends State<GlassPopover>
           showBlobA = false;
           blobAScale = impactScale;
         } else if (_morphController.isClosing) {
-          if ((!isPremium && !_liquidMenu) || (!state.isPlatterActive && !anchored)) {
+          if (anchored) {
+            blobAScale = _circle.scale;
+            showBlobA = blobAScale > .001;
+          } else if ((!isPremium && !_liquidMenu) || !state.isPlatterActive) {
             showBlobA = false;
             blobAScale = 0.0;
           } else if (isWideTrigger && !_liquidMenu) {
@@ -1797,7 +1842,7 @@ class _GlassPopoverState extends State<GlassPopover>
               rawValue: rawValue,
             );
             showBlobA = closeBlobAGrow > 0.001;
-            blobAScale = closeBlobAGrow * (anchored ? 1.0 : impactScale);
+            blobAScale = closeBlobAGrow * impactScale;
           }
         } else {
           final double openAnchorScale = isWideTrigger
@@ -1811,7 +1856,7 @@ class _GlassPopoverState extends State<GlassPopover>
             ? LiquidMorphPhysics.computeCloseBlend(rawValue: rawValue)
             : state.blend;
 
-        final sourceCenter = anchored ? trigger.center : _bareSource
+        final sourceCenter = anchored ? trigger.center + push : _bareSource
             ? effectiveCenter
             : Offset(
                 triggerCenterX + blobADriftX + push.dx,
@@ -2099,7 +2144,7 @@ class _GlassPopoverState extends State<GlassPopover>
         if (visible == null || _sharedTrigger == null) return surface;
         final source = _menuSource;
         final origin = _restingMenu.topLeft - restingOffset;
-        final center = sourceLens.isEmpty ? source.center : sourceLens.center;
+        final center = sourceLens.isEmpty ? source.center + _circle.shift : sourceLens.center;
         final local = center - origin - visible.center;
         final phase = _sourcePhase(shown, sourceLens.isEmpty);
         final glyph = widget.sourceForeground;

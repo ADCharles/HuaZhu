@@ -1787,6 +1787,23 @@ extension _AppShellSync on _AppShellState {
     }
   }
 
+  ({bool currentFresh, bool reusable}) _scoreCacheState(
+    String studentId,
+    String currentTerm,
+  ) {
+    final fetched = _runtime.cachedFetchedAt(
+      'academic.publishedScores.$currentTerm|$studentId',
+      persistent: _settings.cachePersistentFor('scores'),
+    );
+    final currentFresh = fetched != null &&
+        DateTime.now().difference(fetched) <
+            Duration(minutes: _settings.cacheMinutesFor('scores'));
+    return (
+      currentFresh: currentFresh,
+      reusable: _scoreError == null && currentFresh && _featureCacheFresh('scores'),
+    );
+  }
+
   Future<void> _requestScoresImpl({bool showMessage = true}) async {
     if (!BusinessAccess.allows(RemoteFeature.scores)) return;
     if (_settings.offlineMode || _scoreLoading) return;
@@ -1799,23 +1816,15 @@ extension _AppShellSync on _AppShellState {
     final currentKey =
         'academic.publishedScores.$currentTerm|${account.studentId}';
     final persistent = _settings.cachePersistentFor('scores');
-    final fetched = _runtime.cachedFetchedAt(
-      currentKey,
-      persistent: persistent,
-    );
-    final currentFresh =
-        fetched != null &&
-        DateTime.now().difference(fetched) <
-            Duration(minutes: _settings.cacheMinutesFor('scores'));
-    final reuseScores = !showMessage && _scoreError == null &&
-        currentFresh && _featureCacheFresh('scores');
+    final cache = _scoreCacheState(account.studentId, currentTerm);
+    final reuseScores = !showMessage && cache.reusable;
     final loadPlanning = showMessage || _scorePlanningError != null ||
         !_featureCacheFresh('scorePlanning');
     if (reuseScores && !loadPlanning) {
       if (_scoreEvaluationRequired) await _refreshScoreEvaluationAvailability();
       return;
     }
-    if (!showMessage && !currentFresh) {
+    if (!showMessage && !cache.currentFresh) {
       _runtime.http.invalidateAcademicFeature(
         'scores',
         studentId: account.studentId,

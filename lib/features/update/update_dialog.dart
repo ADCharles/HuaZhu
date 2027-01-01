@@ -79,9 +79,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
               const Expanded(child: Text('自动更新')),
               EcjtuSwitch(
                 value: service.automatic,
-                onChanged: (value) {
-                  unawaited(service.setAutomatic(value));
-                },
+                onChanged: service.setAutomatic,
               ),
             ],
           ),

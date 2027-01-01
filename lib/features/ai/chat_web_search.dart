@@ -41,7 +41,8 @@ class ChatWebSearch {
     if (!enabled) return ChatWebSearch._(off, const [], null, false);
     final WebSearchSettings settings;
     try {
-      settings = await store.load().timeout(const Duration(seconds: 3));
+      final saved = await store.load().timeout(const Duration(seconds: 3));
+      settings = saved.forModel(config);
     } on Exception {
       return ChatWebSearch._(off, const [], null, false);
     }
@@ -62,6 +63,7 @@ class ChatWebSearch {
         .toList(growable: false);
     var direct = false;
     if (native != null &&
+        native.nativeSearchAdapter == null &&
         native.protocol == config.protocol &&
         sources.first == WebSearchEngine.native) {
       final compatible =

@@ -6,6 +6,8 @@ import 'chat_execution_mode.dart';
 String aiWeekdayLabel(DateTime date) =>
     '星期${"一二三四五六日"[date.weekday - 1]}';
 
+enum AiScoreSource { cache, refreshed, partial, fallback, offline, demo }
+
 class AiAccountSnapshot {
   const AiAccountSnapshot({
     required this.accountId,
@@ -16,6 +18,10 @@ class AiAccountSnapshot {
     this.scoresReady = true,
     this.scoreEvaluationRequired,
     this.scoreFailures = const [],
+    this.scoreSource = AiScoreSource.cache,
+    this.scoreFetchAllowed = true,
+    this.scoreDetailFailures = const [],
+    this.scoreDetailsLoaded = false,
     this.authSystem,
     this.className = '',
   });
@@ -28,6 +34,10 @@ class AiAccountSnapshot {
   final bool scoresReady;
   final bool? scoreEvaluationRequired;
   final List<String> scoreFailures;
+  final AiScoreSource scoreSource;
+  final bool scoreFetchAllowed;
+  final List<String> scoreDetailFailures;
+  final bool scoreDetailsLoaded;
   final String? authSystem;
   final String className;
 

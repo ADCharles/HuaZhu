@@ -99,7 +99,7 @@ void main() {
       ),
     ));
     await t.pumpAndSettle();
-    await t.tap(find.bySemanticsLabel('AI 设置').first);
+    await t.tap(find.bySemanticsLabel('AI设置').first);
     await t.pumpAndSettle();
     expect(find.text('返回历史').hitTestable(), findsOneWidget);
     await t.tap(find.text('返回历史'));
@@ -456,6 +456,10 @@ void main() {
                   child: AiChatContextIndicator(
                     used: used,
                     limit: 16384,
+                    usage: AiChatUsageSummary(const [AiChatGenerationStats(
+                      inputTokens: 16611899, outputTokens: 66304,
+                      cachedInputTokens: 14950800, modelMilliseconds: 259700,
+                    )]),
                     onConfigure: () => configured = true,
                   ),
                 );
@@ -467,6 +471,12 @@ void main() {
       await tester.tap(find.byType(AiChatContextIndicator));
       await tester.pumpAndSettle();
       expect(find.text('已用 4000 / 上限 16384 tokens'), findsOneWidget);
+      final details = find.byKey(const ValueKey('ai-context-details'));
+      if (details.evaluate().isNotEmpty) {
+        expect(find.textContaining('16611899'), findsOneWidget);
+        expect(tester.getBottomLeft(find.text('调整上下文')).dy,
+          lessThan(tester.getBottomLeft(details).dy));
+      }
       update(() => used = 4010);
       await tester.pump();
       expect(find.text('已用 4010 / 上限 16384 tokens'), findsOneWidget);

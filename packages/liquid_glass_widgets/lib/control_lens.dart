@@ -51,8 +51,9 @@ class _TrackPainter extends CustomPainter {
       canvas.drawRRect(rail(width * fraction), paint..color = on);
     canvas.translate(thumbX, 0);
     final v = state.speed.value / (slider ? 10 : 50);
-    canvas.scale(state.sx.value / (1 - (v * .75).clamp(-.2, .2)),
-        state.sy.value * (1 - (v * .25).clamp(-.2, .2)));
+    final scaleX = state.sx.value / (1 - (v * .75).clamp(-.2, .2));
+    final scaleY = state.sy.value * (1 - (v * .25).clamp(-.2, .2));
+    canvas.scale(scaleX, scaleY);
     final rect = Rect.fromLTRB(-half, -12, half, 12);
     final thumb = RRect.fromRectAndRadius(rect, curvature);
     void shadow(BoxShadow s) {
@@ -91,7 +92,9 @@ class _TrackPainter extends CustomPainter {
         ..setFloat(16, on.r)
         ..setFloat(17, on.g)
         ..setFloat(18, on.b)
-        ..setFloat(19, 1 - progress * (slider && dark ? .86 : 1));
+        ..setFloat(19, 1 - progress * (slider && dark ? .86 : 1))
+        ..setFloat(20, slider ? 1 : scaleX)
+        ..setFloat(21, slider ? 1 : scaleY);
       canvas.drawRect(
           rect.inflate(1 / dpr),
           paint

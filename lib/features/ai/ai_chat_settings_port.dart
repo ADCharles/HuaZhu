@@ -2,6 +2,7 @@ import 'provider_models.dart';
 import 'attachment_models.dart';
 import 'provider_model_profile.dart';
 import 'provider_services.dart';
+import 'provider_web_search.dart';
 
 export 'provider_model_profile.dart';
 export 'provider_services.dart';
@@ -149,6 +150,15 @@ Map<String, Object?> aiSettingsConfigToMap(AiProviderConfig config) => {
   'modelCapabilities': config.modelCapabilities.toJson(),
 };
 
+bool _validModelSearch(Map value) {
+  if (!value.containsKey('searchMode')) {
+    return !value.containsKey('searchAdapter');
+  }
+  final adapter = value['searchAdapter'] ?? '';
+  return AiSearchMode.values.any((m) => m.name == value['searchMode']) &&
+      (adapter == '' || ProviderWebSearch.values.any((p) => p.name == adapter));
+}
+
 AiModelProfile aiSettingsProfileFromMap(Map value) {
   const keys = {
     'contextTokenLimit',
@@ -157,8 +167,11 @@ AiModelProfile aiSettingsProfileFromMap(Map value) {
     'visionEnabled',
     'pdfEnabled',
     'toolsEnabled',
+    'searchMode',
+    'searchAdapter',
   };
-  if ((value.containsKey('toolsEnabled') && value['toolsEnabled'] is! bool) ||
+  if (!_validModelSearch(value) ||
+      (value.containsKey('toolsEnabled') && value['toolsEnabled'] is! bool) ||
       value.keys.any((key) => !keys.contains(key)) ||
       value['contextTokenLimit'] is! int ||
       value['visionEnabled'] is! bool ||
@@ -220,9 +233,15 @@ Map<String, AiModelProfile> aiSettingsProfiles(Object? value) {
 
 AiModelCapabilities _capabilities(Object? value) {
   if (value is! Map ||
+      !_validModelSearch(value) ||
       value.keys.any(
-        (k) =>
-            !const {'visionEnabled', 'pdfEnabled', 'toolsEnabled'}.contains(k),
+        (k) => !const {
+          'visionEnabled',
+          'pdfEnabled',
+          'toolsEnabled',
+          'searchMode',
+          'searchAdapter',
+        }.contains(k),
       ) ||
       (value.containsKey('toolsEnabled') && value['toolsEnabled'] is! bool) ||
       value['visionEnabled'] is! bool ||
@@ -370,7 +389,8 @@ class AiChatSettingsSnapshot {
   factory AiChatSettingsSnapshot.fromMap(Map value) => AiChatSettingsSnapshot(
     configuration: _decodeSettingsConfig(
       value['configuration'] as Map,
-      emptyServiceSnapshot: value['supportsServices'] == true &&
+      emptyServiceSnapshot:
+          value['supportsServices'] == true &&
           value['hasApiKey'] == false &&
           value['services'] is List &&
           (value['services'] as List).isEmpty,

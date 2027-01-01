@@ -21,6 +21,53 @@ import '../features/calendar/diary_models.dart';
 import '../features/calendar/calendar_models.dart';
 
 class AiAppAcademicData {
+  static Future<Set<String>> loadMissingDays({
+    required DateTime from,
+    required int span,
+    required Map<String, CalendarReadResult> days,
+    required Set<String> loading,
+    required int limit,
+    required Future<CalendarReadResult?> Function(DateTime) load,
+  }) async {
+    final fetched = <String>{};
+    for (var i = 0; i <= span && fetched.length < limit; i++) {
+      final date = DateTime(from.year, from.month, from.day + i);
+      final key = diaryDateKey(date);
+      final hit = days[key];
+      if (!loading.contains(key) && hit?.reusableFor(key) == true) continue;
+      final value = await load(date);
+      loading.remove(key);
+      if (value == null || value.date != key) break;
+      if (value.isSuccess || hit == null) days[key] = value;
+      if (value.sessionExpired || !value.hasSession ||
+          value.code == 'NETWORK_ERROR' || value.code == 'CACHED_OFFLINE') break;
+      fetched.add(key);
+    }
+    return fetched;
+  }
+
+  static Map<String, Object?> readStatus({
+    required bool available,
+    required bool refreshed,
+    required bool validCache,
+    required bool pending,
+    required bool failed,
+    required bool offline,
+    DateTime? updatedAt,
+  }) {
+    final current = available && (refreshed || validCache);
+    return {
+      'available': available,
+      'freshness': !available ? 'missing' : current ? 'fresh' : 'stale',
+      'cached': available && !refreshed,
+      'stale': available && !current,
+      if (pending) 'loading': true,
+      if (failed && !pending && !offline) 'refreshFailed': true,
+      if (offline) 'offline': true,
+      if (updatedAt != null) 'updatedAt': updatedAt.toUtc().toIso8601String(),
+    };
+  }
+
   static bool _isClass(CalendarCourse course) =>
       !course.personal &&
       !const {'考试', '补考', 'exam', 'retake'}.contains(course.pkType.trim().toLowerCase());

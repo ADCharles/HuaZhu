@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import '../../theme/ecjtu_control_palette.dart';
 import '../../theme/ecjtu_theme.dart';
@@ -231,7 +233,7 @@ class SettingsSwitch extends StatelessWidget {
   });
 
   final bool value;
-  final ValueChanged<bool>? onChanged;
+  final FutureOr<void> Function(bool)? onChanged;
 
   @override
   Widget build(BuildContext context) =>

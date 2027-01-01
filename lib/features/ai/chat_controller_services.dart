@@ -182,7 +182,7 @@ extension AiChatServicesApi on AiChatController {
     var key = '';
     if (apiKey != null) {
       key = apiKey;
-    } else if (_sameModelService(draft, configuration)) {
+    } else if (draft.sameServiceAddress(configuration)) {
       key = configuration.apiKey;
     } else if (draft.serviceId.isNotEmpty &&
         _store is AiProviderServicesStore &&
@@ -190,7 +190,7 @@ extension AiChatServicesApi on AiChatController {
       final saved = await (_store as AiProviderServicesStore).loadService(
         draft.serviceId,
       );
-      if (_sameModelService(draft, saved)) key = saved.apiKey;
+      if (draft.sameServiceAddress(saved)) key = saved.apiKey;
     }
     return draft.withKey(key);
   }

@@ -11,6 +11,17 @@ import '../../widgets/ecjtu_image_gallery.dart';
 
 typedef NoticeBodyAssetLoader = Future<Uint8List> Function(Uri url);
 
+Uri? noticeWebLink(String href, {Uri? base}) {
+  final value = href.trim();
+  if (value.isEmpty || value.startsWith('#')) return null;
+  final ref = Uri.tryParse(value);
+  if (ref == null) return null;
+  final url = base?.resolveUri(ref) ?? ref;
+  if (!const {'https', 'http'}.contains(url.scheme) ||
+      url.host.isEmpty || url.userInfo.isNotEmpty) return null;
+  return url;
+}
+
 class NoticeBody extends StatefulWidget {
   const NoticeBody({
     super.key,
@@ -56,6 +67,7 @@ class _NoticeBodyState extends State<NoticeBody> {
       );
       if (_cacheKey != cacheKey) {
         final parsed = _styledFragment();
+        _adaptDiagonalHeaders(parsed);
         _adaptRightAlignedFooters(parsed);
         _normalize(parsed, _NoticeFonts(platform));
         _adaptStyles(parsed, context, compact: compact);
@@ -500,6 +512,59 @@ class _NoticeBodyState extends State<NoticeBody> {
         ...entry.value,
         entry.key.attributes['style'] ?? '',
       ].join(';');
+    }
+  }
+
+  // Word exports a diagonal header as a floating line with a bitmap fallback.
+  // Keep the cell in the HTML table so spans and the final row height still apply.
+  void _adaptDiagonalHeaders(dom.DocumentFragment fragment) {
+    for (final table in fragment.querySelectorAll('table')) {
+      final row = table.querySelector('tr');
+      final cell = row?.children.firstOrNull;
+      if (row == null || cell == null ||
+          !const {'td', 'th'}.contains(cell.localName) ||
+          cell.querySelector('table,a') != null) continue;
+      final officeLine = RegExp(
+        r'<(?:v:)?line\b|mso-diagonal-down|mso-border-diagonal-down',
+        caseSensitive: false,
+      ).hasMatch(cell.outerHtml);
+      final image = cell.querySelectorAll('img').singleOrNull;
+      if (!officeLine && image == null) continue;
+      final paragraphs = cell.querySelectorAll('p').where((p) => p.text.trim().isNotEmpty).toList();
+      final right = RegExp(r'''(?:text-align\s*:|align\s*=\s*["']?)\s*right''', caseSensitive: false)
+          .hasMatch(cell.innerHtml);
+      final floating = image != null && RegExp(
+        r'position\s*:\s*absolute|float\s*:|v:shapes|_x0000_[is]\d+',
+        caseSensitive: false,
+      ).hasMatch(image.outerHtml);
+      if (!officeLine && !right && !floating) continue;
+      final words = cell.innerHtml.replaceAll(RegExp(r'<br\s*/?>|</(?:p|div)>', caseSensitive: false), '\n');
+      final labels = paragraphs.length == 2
+          ? paragraphs.map((p) => p.text.trim()).toList()
+          : html_parser.parseFragment(words).text
+              ?.split(RegExp(r'[\r\n]+|[\u00a0\u3000 ]{2,}'))
+              .map((v) => v.trim()).where((v) => v.isNotEmpty).toList();
+      if (labels == null || labels.length != 2 ||
+          labels.any((v) => v.runes.length > 12)) continue;
+      final blocks = <dom.Element>[];
+      for (var i = 0; i < 2; i++) {
+        final block = dom.Element.tag('div');
+        if (paragraphs.length == 2) {
+          final original = paragraphs[i].querySelector('span,font') ?? paragraphs[i];
+          block.attributes.addAll(original.attributes);
+        }
+        block.attributes['style'] = '${block.attributes['style'] ?? ''};margin:0;text-align:${i == 0 ? 'right' : 'left'}';
+        block.text = labels[i];
+        blocks.add(block);
+      }
+      cell.nodes..clear()..addAll(blocks);
+      cell.attributes['data-diagonal-header'] = 'down';
+      for (final header in row.children) {
+        if (!header.attributes.containsKey('valign') &&
+            !(header.attributes['style'] ?? '').contains('vertical-align')) {
+          header.attributes['valign'] = 'middle';
+        }
+      }
     }
   }
 
@@ -1023,8 +1088,42 @@ class _NoticeTable extends StatelessWidget {
 
 class _NoticeTableFactory extends WidgetFactory {
   @override
+  void parse(BuildTree tree) {
+    super.parse(tree);
+    if (tree.element.attributes['data-diagonal-header'] != 'down') return;
+    tree.register(BuildOp.v2(
+      // Paint around the entire CSS box, including padding and vertical alignment.
+      priority: kPriorityInlineBlockDefault,
+      onRenderBlock: (_, placeholder) => placeholder.wrapWith((context, child) {
+        final border = context.findAncestorWidgetOfExactType<HtmlTableCell>()?.border;
+        final side = border?.top;
+        return CustomPaint(
+          key: const ValueKey('notice-diagonal-header'),
+          foregroundPainter: _NoticeHeaderLine(
+            side != null && side.style == BorderStyle.solid
+                ? side : BorderSide(color: EcjtuColors.textFor(context)),
+          ),
+          child: child,
+        );
+      }),
+    ));
+  }
+
+  @override
   Widget buildHorizontalScrollView(BuildTree tree, Widget child) =>
       _NoticeTableScroll(child: child);
+}
+
+class _NoticeHeaderLine extends CustomPainter {
+  const _NoticeHeaderLine(this.side);
+  final BorderSide side;
+
+  @override
+  void paint(Canvas canvas, Size size) =>
+      canvas.drawLine(Offset.zero, size.bottomRight(Offset.zero), side.toPaint());
+
+  @override
+  bool shouldRepaint(_NoticeHeaderLine oldDelegate) => side != oldDelegate.side;
 }
 
 class _NoticeTableScroll extends StatefulWidget {

@@ -92,9 +92,10 @@ class AiBridge {
     this.loadCurrentScores,
     this.readSettings,
     this.readData,
-    this.prepareAcademicData,
+    this.readCurrentData,
     this.readApplicationImages,
     this.beforeAction,
+    this.prepareNavigation,
     this.downloadDocument,
     this.readDocumentFile,
     this.readPrivacyEnabled,
@@ -132,8 +133,8 @@ class AiBridge {
     Map<String, Object?> arguments,
   )?
   readData;
-  final Future<void> Function(String source, Map<String, Object?> arguments)?
-  prepareAcademicData;
+  final Future<Map<String, Object?>> Function(String source, Map<String, Object?> arguments)?
+  readCurrentData;
   final AiNetworkScope networkScope;
   final Future<List<AiChatAttachment>> Function(Map<String, Object?>)?
   readApplicationImages;
@@ -185,6 +186,7 @@ class AiBridge {
     Map<String, Object?> arguments,
   )?
   beforeAction;
+  final Future<void> Function(AiSemanticAction action)? prepareNavigation;
   final _actions = <String, AiSemanticAction>{};
   final _changes = StreamController<void>.broadcast(sync: true);
   int _activeActions = 0;
@@ -251,6 +253,9 @@ class AiBridge {
   Map<String, Object?> getStatus() {
     final account = _readAccount();
     final now = _clock();
+    final scoresLocal = _available('scores') && account?.matchesAccount == true;
+    final scoresCanFetch = _available('scores') && account != null &&
+        account.scoreFetchAllowed && !account.demoMode && loadCurrentScores != null;
     final result = <String, Object?>{
       ..._dateContext(now),
       'currentTime': now.toIso8601String(),
@@ -258,11 +263,12 @@ class AiBridge {
       'accountAvailable': account != null,
       'authSystem': account?.authSystem,
       'accountLabel': account?.displayName,
-      'scoresAvailable': account?.matchesAccount ?? false,
-      'scoresCanFetch': _available('scores') && account != null && loadCurrentScores != null,
-      'scoreCount': _available('scores') && account != null && account.matchesAccount
-          ? account.scores.records.length
-          : 0,
+      'scoresAvailable': scoresLocal,
+      'scoresCanFetch': scoresCanFetch,
+      'scoresCanQuery': scoresLocal || scoresCanFetch,
+      'scoreCount': scoresLocal ? account!.scores.records.length : 0,
+      if (!scoresLocal && scoresCanFetch)
+        'scoresNext': '可直接调用 get_scores 或 analyze_scores 按需获取成绩。',
       'updatedAt': account?.updatedAt?.toUtc().toIso8601String(),
       'demoMode': account?.demoMode ?? false,
       'actionCount': _actions.length,
@@ -350,7 +356,7 @@ class AiBridge {
     ),
     _tool(
       'huazhu_get_scores',
-      '读取当前账户逐门成绩、分数、学分和学期，按需从教务获取。总表要求评教时仍会读取当前及最新学期已发布的成绩详情。仅用于展示原始成绩；计算、比较、目标绩点、排除课程、最高/最低、平均分用 huazhu_analyze_scores。',
+      '读取当前账户逐门成绩、分数、学分和学期。无本地成绩也可直接调用，在线按需获取。评教限制时返回已发布的总评。平时分、卷面分传 includeDetails=true，详情状态单独返回。计算和比较用 huazhu_analyze_scores。',
       _schema({
         'term': {'type': 'string', 'maxLength': 128},
         'year': {'type': 'integer', 'minimum': 1900, 'maximum': 9999},
@@ -436,7 +442,7 @@ class AiBridge {
     _tool('huazhu_get_settings', '读取可调整设置、选项和参数说明', _schema({})),
     _tool(
       'huazhu_get_data',
-      '读取应用业务数据。calendar 查询指定日期（默认今天，含实验），hasClasses 为 null 时无法确认有无课；schedule_range 查询日期范围，缺失日期仅可参考课表推算；schedule 查询课程和选课；exams 查询考试安排，retakes 查询补考；curriculum 分页查看培养方案。缺失或过期时按需请求教务。classrooms是教务/微信空教室目录和查询结果。school_calendar填year读实际PDF文字。smart_work不填section列目录。notices按query检索服务端，逐页按nextOffset再按nextPage继续。notice_detail用id获取正文，有图片按返回的图片编号读取。',
+      '查询当前账号数据。在线时日历、教务、学工、移动应用缺失或过期会按需获取。cached 仅表示来源，freshness=fresh 可直接用，未命中筛选不等于请求失败。calendar 查指定日（默认今天，含实验），hasClasses 为 null 时无法确认有无课。schedule_range 查日期范围，missingCalendarDates 可按日补查。schedule 查课表和选课，exams 查考试，retakes 查补考，experiments 查实验，curriculum 分页查看培养方案。classrooms 是教务或微信空教室目录和查询结果。school_calendar 填 year 读 PDF 文字。smart_work 不填 section 列目录。notices 按 query 检索，按 nextOffset 再按 nextPage 续读。notice_detail 用 id 获取正文，图片按返回编号读取。',
       _schema(
         {
           'source': {'type': 'string', 'enum': availableDataSources},
@@ -1127,24 +1133,19 @@ class AiBridge {
     if (source == 'calendar' && !args.containsKey('date')) {
       args = {...args, 'date': _dateContext(_clock())['today']};
     }
-    if (prepareAcademicData case final prepare?) {
-      final feature = switch (source) {
-        'calendar' => 'calendar',
-        'schedule' || 'schedule_range' => 'schedule',
-        'exams' || 'retakes' => source,
-        'curriculum' => 'curriculum',
-        _ => null,
-      };
-      if (feature != null) {
-        await networkScope.run(feature, () => prepare(source, args));
-        if (_readAccount()?.accountId != account?.accountId) {
-          throw const AiToolException('account_changed', '账户已切换，请重新查询');
-        }
-      }
-    }
-    Future<Map<String, Object?>> read() async =>
-        await reader(source, Map.unmodifiable({...args, 'limit': limit}));
-    final result = await (source == 'notices' || source == 'notice_detail'
+    final filters = Map<String, Object?>.unmodifiable({...args, 'limit': limit});
+    final current = readCurrentData;
+    final feature = switch (source) {
+      'calendar' || 'schedule_range' => 'calendar',
+      'schedule' || 'exams' || 'retakes' || 'experiments' || 'curriculum' => source,
+      'apps' => 'mobile_apps',
+      'smart_work' => 'smart_work',
+      _ => null,
+    };
+    Future<Map<String, Object?>> read() async => await reader(source, filters);
+    final result = await (feature != null && current != null
+        ? networkScope.run(feature, () => current(source, filters))
+        : source == 'notices' || source == 'notice_detail'
         ? networkScope.run('notices', read)
         : networkScope.readLocal(read));
     if (_readAccount()?.accountId != account?.accountId) {
@@ -1154,8 +1155,44 @@ class AiBridge {
     return result;
   }
 
+  void registerScoreRefresh({required bool Function() isAvailable}) {
+    (String, Map<String, Object?>)? completed;
+    registerAction(AiSemanticAction(
+      id: 'scores.refresh',
+      title: '获取成绩',
+      description: '重新获取当前账户成绩总表，评教限制时获取已发布的总评。',
+      kind: AiActionKind.button,
+      isAvailable: () => isAvailable() && _available('scores') &&
+          loadCurrentScores != null,
+      invoke: (_) async {
+        completed = null;
+        final account = await _scoreAccount(force: true);
+        AiActionInvocation.checkActive();
+        final refreshed = account.scoreSource == AiScoreSource.refreshed;
+        if (!refreshed && account.scoreSource != AiScoreSource.partial) {
+          throw const AiToolException('scores_not_ready', '未能刷新成绩');
+        }
+        completed = (account.accountId, {
+          ..._scoreCoverage(account),
+          'refreshed': refreshed,
+          'updatedAt': account.updatedAt?.toUtc().toIso8601String(),
+          'total': account.scores.records.length,
+        });
+      },
+      readResult: (_) {
+        final result = completed;
+        completed = null;
+        if (result == null || _readAccount()?.accountId != result.$1) {
+          throw const AiToolException('account_changed', '账户已切换，请重新查询');
+        }
+        return result.$2;
+      },
+    ));
+  }
+
   Future<AiAccountSnapshot> _scoreAccount({
     bool includeDetails = false,
+    bool force = false,
     bool Function()? isCancelled,
   }) async {
     final active = _readAccount();
@@ -1166,12 +1203,19 @@ class AiBridge {
       throw const AiToolException('action_cancelled', '此操作已取消');
     }
     final loader = loadCurrentScores;
-    final account = loader == null
-        ? active
-        : await networkScope.run(
-            'scores',
-            () => loader(active.accountId, includeDetails, false),
-          );
+    final AiAccountSnapshot account;
+    if (loader == null || active.demoMode || !active.scoreFetchAllowed) {
+      if (force) throw const AiToolException('action_unavailable', '当前无法刷新成绩');
+      account = active;
+    } else if (force) {
+      // The approved refresh action already runs in the scores network scope.
+      account = await loader(active.accountId, false, true);
+    } else {
+      account = await networkScope.run(
+        'scores',
+        () => loader(active.accountId, includeDetails, false),
+      );
+    }
     if (isCancelled?.call() == true) {
       throw const AiToolException('action_cancelled', '此操作已取消');
     }
@@ -1186,6 +1230,16 @@ class AiBridge {
   }
 
   Map<String, Object?> _scoreCoverage(AiAccountSnapshot account) => {
+    'overviewStatus': account.scoreSource.name,
+    'freshness': switch (account.scoreSource) {
+      AiScoreSource.refreshed => 'fresh',
+      AiScoreSource.cache when loadCurrentScores != null && account.scoreFetchAllowed &&
+          account.scoreFailures.isEmpty => 'fresh',
+      AiScoreSource.partial => 'partial',
+      AiScoreSource.fallback => 'stale',
+      _ => 'unknown',
+    },
+    if (account.scoreSource == AiScoreSource.fallback) 'refreshFailed': true,
     if (account.scoreEvaluationRequired case final required?)
       'evaluationRequired': required,
     if (account.scoreEvaluationRequired == true ||
@@ -1242,6 +1296,15 @@ class AiBridge {
       'updatedAt': account.updatedAt?.toUtc().toIso8601String(),
       'demoMode': account.demoMode,
       ..._scoreCoverage(account),
+      if (includeDetails) ...{
+        'detailsStatus': account.scoreDetailFailures.isNotEmpty
+            ? 'incomplete'
+            : account.scoreDetailsLoaded
+            ? 'refreshed'
+            : snapshot.details.isNotEmpty ? 'cache' : 'unavailable',
+        if (account.scoreDetailFailures.isNotEmpty)
+          'detailWarnings': account.scoreDetailFailures,
+      },
       'terms': snapshot.recordTerms,
       'total': records.length,
       'offset': offset,
@@ -1387,6 +1450,10 @@ class AiBridge {
             approval != null &&
             !await approval(action, values)) {
           throw const AiToolException('action_not_approved', '此操作未获准执行');
+        }
+        if (fromAi && !expired && !_closed && isCancelled?.call() != true &&
+            _readAccount()?.accountId == accountId && prepareNavigation != null) {
+          await prepareNavigation!(action);
         }
         if (expired || (isCancelled?.call() ?? false)) {
           throw const AiToolException('action_cancelled', '此操作已取消');

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Platform;
 import 'dart:math';
 
 import '../features/ai/ai_models.dart';
@@ -73,7 +74,13 @@ class AiBrowserTab {
 }
 
 class AiAppBrowserControls {
-  AiAppBrowserControls({required this.readTabs, this.refresh, this.mobileOpen});
+  AiAppBrowserControls({
+    required this.readTabs,
+    this.refresh,
+    this.mobileOpen,
+    bool? android,
+  }) : _android = android ?? Platform.isAndroid;
+  final bool _android;
   final Future<String> Function(Uri)? mobileOpen;
   Map<String, Object?> _last = const {};
   final _popups = <String, Completer<String>>{};
@@ -125,6 +132,69 @@ class AiAppBrowserControls {
     };
   }
 
+  Future<Map<String, Object?>> _readAndroid(
+    AiBrowserTab tab,
+    Map<String, Object?> request,
+    bool Function() currentTab,
+  ) async {
+    final watch = Stopwatch()..start();
+    const budget = 6000;
+    const pending = {
+      'pending': true,
+      'next': '页面仍在更新，请重新读取后核对内容。',
+    };
+    void checkTab() {
+      AiActionInvocation.checkActive();
+      if (!currentTab() || !tab.controls.mobileReady) {
+        throw const AiToolException('controls_stale', '网页已切换，请核对当前标签');
+      }
+    }
+
+    // Loading callbacks can precede or follow a JavaScript result.
+    bool navigating() {
+      final state = tab.controls.snapshot;
+      return state['loading'] == true || state['loaded'] == false;
+    }
+
+    var waited = 0;
+    int remainingMs() =>
+        budget - max<int>(waited, watch.elapsedMilliseconds);
+
+    while (true) {
+      checkTab();
+      var remaining = remainingMs();
+      if (remaining <= 0) return pending;
+      var delay = 160;
+      if (!navigating()) {
+        final Map<String, Object?> page;
+        try {
+          page = await tab.controls
+              .mobileAction(request)
+              .timeout(Duration(milliseconds: remaining));
+        } on TimeoutException {
+          checkTab();
+          return pending;
+        }
+        checkTab();
+        if (page['error'] != null) return page;
+        remaining = remainingMs();
+        if (remaining <= 0) return pending;
+        if (!navigating() &&
+            page['readyState'] == 'complete' &&
+            page['pending'] != true &&
+            page['settled'] == true) {
+          return Map.of(page)..remove('settled');
+        }
+        if (page['retryAfter'] case final int ms) {
+          delay = ms.clamp(80, 600).toInt();
+        }
+      }
+      delay = min<int>(delay, remaining);
+      await Future<void>.delayed(Duration(milliseconds: delay));
+      waited += delay;
+    }
+  }
+
   Future<void> _mobileAction(
     String operation,
     Map<String, Object?> args,
@@ -172,8 +242,11 @@ class AiAppBrowserControls {
     final popup = operation == 'click' ? Completer<String>() : null;
     if (popup != null) _popups[tab.id] = popup;
     try {
-      final request = {'op': operation, ...args};
-      var result = await tab.controls.mobileAction(request);
+      final request = {'op': operation, ...args, if (_android) 'android': true};
+      final androidRead = _android && operation == 'read';
+      var result = androidRead
+          ? await _readAndroid(tab, request, currentTab)
+          : await tab.controls.mobileAction(request);
       AiActionInvocation.checkActive();
       // Only an explicit pre-dispatch hit-test failure is safe to retry.
       if (operation == 'click' || operation == 'fill') {
@@ -193,7 +266,8 @@ class AiAppBrowserControls {
           AiActionInvocation.checkActive();
         }
       }
-      if (operation == 'read' &&
+      if (!androidRead &&
+          operation == 'read' &&
           !args.containsKey('frame') &&
           (args['offset'] ?? 0) == 0) {
         final watch = Stopwatch()..start();
@@ -231,9 +305,11 @@ class AiAppBrowserControls {
               ? stable + 1 : 0;
           result = next;
         }
-        if ((result['blockedFrames'] as num? ?? 0) > 0) {
-          result = {...result, 'frameStatus': '部分子页面的内容无法直接读取，加载情况未知。'};
-        }
+      }
+      if (operation == 'read' &&
+          (androidRead || (!args.containsKey('frame') && (args['offset'] ?? 0) == 0)) &&
+          (result['blockedFrames'] as num? ?? 0) > 0) {
+        result = {...result, 'frameStatus': '部分子页面的内容无法直接读取，加载情况未知。'};
       }
       if (popup != null &&
           (popup.isCompleted || result['dispatched'] == true)) {

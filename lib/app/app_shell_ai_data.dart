@@ -52,45 +52,99 @@ extension _AppShellAiData on _AppShellState {
     return images;
   }
 
-  Future<void> _prepareAiAcademicData(
+  bool _aiFeatureLoading(String feature) => switch (feature) {
+    'scores' => _scoreLoading,
+    'schedule' => _arrangementLoading,
+    'experiments' => _experimentSyncState == SettingsSyncState.pending,
+    'curriculum' => _curriculumLoading,
+    _ => _examRequestsPending.contains(feature),
+  };
+
+  Future<void> _waitForAiSync(String feature, void Function() check) async {
+    final deadline = DateTime.now().add(const Duration(seconds: 20));
+    while (_aiFeatureLoading(feature)) {
+      final remaining = deadline.difference(DateTime.now());
+      if (remaining <= Duration.zero) break;
+      final change = _aiSyncChange ??= Completer<void>();
+      await change.future.timeout(remaining, onTimeout: () {});
+      check();
+    }
+  }
+
+  bool _aiFeatureFailed(String feature) => switch (feature) {
+    'schedule' => _arrangementError != null || _scheduleSyncState == SettingsSyncState.error,
+    'experiments' => _experimentSyncState == SettingsSyncState.error,
+    'curriculum' => _curriculumError != null,
+    _ => _examRequestErrors.containsKey(feature),
+  };
+
+  Future<Map<String, Object?>> _readCurrentAiData(
     String source,
     Map<String, Object?> args,
   ) async {
-    if (!mounted ||
-        !_hasApplicationAccess ||
-        _runtime.activeAccount == null ||
-        _settings.offlineMode ||
-        _demoMode)
-      return;
-    switch (source) {
-      case 'calendar':
-        final date = args['date'] == null
-            ? _calendarDate
-            : _aiDate(args['date'], diary: false);
-        final id = _runtime.activeAccount!.studentId;
-        final key = _calendarCacheKey(id, date);
-        final value = await _loadCalendarForDate(date);
-        if (value != null && mounted && _runtime.activeAccount?.studentId == id &&
-            key == _calendarCacheKey(id, date) &&
-            !identical(_calendarResults[key], value)) {
-          // The bridge performs its local read immediately after network preparation.
-          final delivery = (key, value);
-          _aiCalendarDeliveries.add(delivery);
-          Timer.run(() => _aiCalendarDeliveries.remove(delivery));
-        }
-      case 'schedule' || 'schedule_range' || 'exams' || 'retakes':
-        final feature = const {'exams','retakes'}.contains(source) ? source : 'schedule';
-        if (!_featureCacheFresh(feature)) {
-          await _requestArrangementData(
-            requestedFeature: feature,
-            retryFailures: true,
-          );
-        }
-      case 'curriculum':
-        if (!_featureCacheFresh('curriculum')) {
-          await _requestCurriculum(showMessage: false);
-        }
+    if (!const {'schedule', 'exams', 'retakes', 'experiments', 'curriculum'}.contains(source)) {
+      return _readAiData(source, args);
     }
+    final account = _runtime.activeAccount?.studentId;
+    if (account == null || !_hasApplicationAccess) {
+      throw const AiToolException('no_active_account', '请先选择账户');
+    }
+    final revision = _dataSyncRevision;
+    final examRevision = _examSourceRevision;
+    void check() {
+      _aiCheckRefreshAccount(account);
+      if (revision != _dataSyncRevision ||
+          (source == 'exams' && examRevision != _examSourceRevision)) {
+        throw const AiToolException('data_changed', '数据来源已变更，请重新查询');
+      }
+    }
+
+    final online = !_demoMode && !_settings.offlineMode;
+    final joining = _aiFeatureLoading(source);
+    final reuse = _featureCacheFresh(source) && !_aiFeatureFailed(source);
+    if (online && !joining && !reuse) {
+      switch (source) {
+        case 'curriculum':
+          await _requestCurriculum(showMessage: false);
+        case 'experiments':
+          await _requestExperimentPageData();
+        default:
+          await _requestArrangementData(requestedFeature: source, retryFailures: true);
+      }
+      check();
+    }
+    if (online && _aiFeatureLoading(source)) {
+      await _waitForAiSync(source, check);
+      check();
+    }
+    final result = await _readAiData(source, args);
+    check();
+    if (_demoMode) return result;
+    final failed = _aiFeatureFailed(source);
+    final pending = _aiFeatureLoading(source);
+    final ready = _academicFeaturesLoaded.contains(source);
+    final stamp = _featureCacheTime(source);
+    final updated = switch (source) {
+      'schedule' => _scheduleSyncAt,
+      'experiments' => _experimentSyncAt,
+      'curriculum' => _curriculumSyncAt,
+      'exams' => _examSyncAt,
+      _ => stamp,
+    };
+    final loaded = online && (joining || !reuse) && ready && !failed && !pending;
+    result.addAll(AiAppAcademicData.readStatus(
+      available: result['available'] == true || ready || updated != null,
+      refreshed: loaded,
+      validCache: _featureCacheFresh(source),
+      failed: failed,
+      pending: pending,
+      offline: _settings.offlineMode,
+      updatedAt: updated,
+    ));
+    if ((failed || pending) && !result.containsKey('syncComplete')) {
+      result['syncComplete'] = false;
+    }
+    return result;
   }
 
   Future<void> _revealAiWorkspace() async {
@@ -123,7 +177,7 @@ extension _AppShellAiData on _AppShellState {
     final term = args['term'] as String?;
     final result = <String, Object?>{
       'source': source,
-      'cached': true,
+      if (const {'academic_tools', 'classrooms', 'contacts', 'chat', 'messages'}.contains(source)) 'cached': true,
       'demoMode': _demoMode,
     };
     switch (source) {
@@ -162,6 +216,8 @@ extension _AppShellAiData on _AppShellState {
             .toList();
         result.addAll({
           'available': inventory['available'],
+          if (inventory.containsKey('navigation')) 'navigation': inventory['navigation'],
+          if (_profileRoute?.isCurrent == true) 'sidebar': {'open': true, 'closeAction': 'sidebar.close'},
           'revision': inventory['revision'],
           'actionId': inventory['actionId'],
           'total': filtered.length,
@@ -174,10 +230,12 @@ extension _AppShellAiData on _AppShellState {
         final to = args['toDate'] == null
             ? from.add(const Duration(days: 7))
             : _aiDate(args['toDate'], diary: true);
-        final count = to.difference(from).inDays;
+        final count = DateTime.utc(to.year, to.month, to.day)
+            .difference(DateTime.utc(from.year, from.month, from.day)).inDays;
         if (count < 0 || count > 366) {
           throw const AiToolException('invalid_arguments', '请选择一年以内的日期范围');
         }
+        CalendarResultCache.configureFreshness(account.studentId, _settings.calendarCacheMinutes);
         final scope = _calendarScope(account.studentId);
         final revision = CalendarResultCache.revision(account.studentId);
         final cached = <String, CalendarReadResult>{};
@@ -186,7 +244,7 @@ extension _AppShellAiData on _AppShellState {
         final now = DateTime.now();
         final freshness = CalendarResultCache.freshnessRevision(account.studentId);
         final missing = <String>[];
-        for (var day = 0; day <= count; day++) {
+        for (var day = 0; BusinessAccess.home && day <= count; day++) {
           final date = DateTime(from.year, from.month, from.day + day);
           if (!CalendarCacheWindow.contains(date, days: _settings.calendarCacheDays)) continue;
           final key = diaryDateKey(date);
@@ -206,7 +264,7 @@ extension _AppShellAiData on _AppShellState {
             missing.add(key);
           }
         }
-        if (missing.isNotEmpty) {
+        if (missing.isNotEmpty && !_demoMode && BusinessAccess.home) {
           cached.addAll(await CalendarResultCache(
             days: _settings.calendarCacheDays,
             persistent: _settings.calendarCachePersistent,
@@ -218,6 +276,32 @@ extension _AppShellAiData on _AppShellState {
             throw const AiToolException('account_changed', '当前账户已变更');
           }
         }
+        void checkRange() {
+          _aiCheckRefreshAccount(account.studentId);
+          if (revision != CalendarResultCache.revision(account.studentId) ||
+              freshness != CalendarResultCache.freshnessRevision(account.studentId) ||
+              scope != _calendarScope(account.studentId)) {
+            throw const AiToolException('data_changed', '日历来源已变更，请重新查询');
+          }
+        }
+        final online = !_settings.offlineMode && !_demoMode;
+        final fetched = online && BusinessAccess.home
+            ? await AiAppAcademicData.loadMissingDays(
+                from: from, span: count, days: cached, loading: loadingDates, limit: limit,
+                load: (date) async {
+                  checkRange();
+                  final value = await _loadCalendarForDate(date);
+                  checkRange();
+                  return value;
+                },
+              )
+            : const <String>{};
+        final needsProjection = cached.length <= count ||
+            cached.values.any((value) => !value.isSuccess || value.code != null);
+        if (online && needsProjection && !_featureCacheFresh('schedule')) {
+          await _requestArrangementData(requestedFeature: 'schedule', retryFailures: true);
+          checkRange();
+        }
         result.addAll(
           AiAppAcademicData.scheduleRange(
             records: _displayArrangementSnapshot.schedules,
@@ -226,11 +310,24 @@ extension _AppShellAiData on _AppShellState {
             anchorDate: _calendarDate,
             context: _displayCalendarContext,
             calendarCache: cached,
-            offline: _settings.offlineMode,
+            offline: _settings.offlineMode && cached.isEmpty,
             loadingDates: loadingDates,
-            updatedAt: _scheduleSyncAt,
+            updatedAt: needsProjection ? _scheduleSyncAt : null,
           ),
         );
+        if (_settings.offlineMode) result['offline'] = true;
+        final unconfirmed = result['missingCalendarDates'] as List;
+        result['freshness'] = unconfirmed.isEmpty ? 'fresh' :
+            result['available'] == true ? 'partial' : 'missing';
+        if (fetched.isNotEmpty) {
+          result['verifiedDays'] = result.remove('cachedDays');
+        }
+        if (unconfirmed.isNotEmpty && online) {
+          result['next'] = {
+            'tool': 'huazhu_get_data',
+            'arguments': {'source': 'calendar', 'date': unconfirmed.first},
+          };
+        }
       case 'exams' || 'retakes':
         final type = source == 'retakes'
             ? ExamArrangementType.retake
@@ -275,32 +372,35 @@ extension _AppShellAiData on _AppShellState {
             ? _calendarDate
             : _aiDate(args['date'], diary: false);
         final key = _calendarCacheKey(account.studentId, date);
-        final index = _aiCalendarDeliveries.indexWhere((entry) => entry.$1 == key);
-        final once = index < 0 ? null : _aiCalendarDeliveries.removeAt(index).$2;
-        final inside = CalendarCacheWindow.contains(date, days: _settings.calendarCacheDays);
-        final memory = _calendarPreview?.$1 == key
-            ? _calendarPreview!.$2
-            : !inside
-            ? null
-            : _demoMode && DateUtils.isSameDay(date, _calendarDate)
-            ? _displayCalendarResult
-            : _calendarResults[key];
-        final cached = once ?? memory ?? (!inside ? null : await CalendarResultCache(
-          days: _settings.calendarCacheDays,
-          persistent: _settings.calendarCachePersistent,
-        ).read(_calendarScope(account.studentId), diaryDateKey(date)));
-        if (!mounted || _runtime.activeAccount?.studentId != account.studentId ||
-            key != _calendarCacheKey(account.studentId, date)) {
-          throw const AiToolException('account_changed', '当前账户已变更');
+        final started = DateTime.now();
+        final cached = _demoMode
+            ? (DateUtils.isSameDay(date, _calendarDate) ? _displayCalendarResult : null)
+            : await _loadCalendarForDate(date);
+        _aiCheckRefreshAccount(account.studentId);
+        if (key != _calendarCacheKey(account.studentId, date)) {
+          throw const AiToolException('data_changed', '日历来源已变更，请重新查询');
         }
-        result['cached'] = cached?.isSuccess == true &&
-            (once == null || cached?.code == 'CACHED_OFFLINE');
+        final stamp = _calendarFetchedAt[key]?.at;
+        final fallback = cached?.code?.startsWith('CACHED_') == true;
+        final usable = cached?.isSuccess == true && cached?.date == diaryDateKey(date);
+        final cachedHit = fallback || (stamp != null && stamp.isBefore(started));
+        if (!_demoMode) {
+          result.addAll(AiAppAcademicData.readStatus(
+            available: usable,
+            refreshed: usable && !cachedHit,
+            validCache: cachedHit && !fallback,
+            failed: !usable || fallback,
+            pending: _calendarRequestTokens.containsKey(key),
+            offline: _settings.offlineMode,
+            updatedAt: usable && !cachedHit ? DateTime.now() : stamp,
+          ));
+        }
         result.addAll(
           AiAppAcademicData.calendarDay(
             date: diaryDateKey(date),
             result: cached,
             loading: _calendarRequestTokens.containsKey(key),
-            offline: _settings.offlineMode,
+            offline: _settings.offlineMode && (!usable || fallback),
             context: CalendarContextResolver.resolve(
               result: cached ?? CalendarReadResult(date: diaryDateKey(date)),
               arrangement: _displayArrangementSnapshot,
@@ -347,27 +447,7 @@ extension _AppShellAiData on _AppShellState {
           ),
         );
       case 'smart_work':
-        result.addAll(
-          AiCachedBusinessData.smartWork(
-            await _runtime.readSmartWorkCached(),
-            args,
-          ),
-        );
-        if (!BusinessAccess.info) {
-          final services = result['services'];
-          result.remove('sections');
-          result['total'] = (services as List?)?.length ?? 0;
-          result['available'] = services != null;
-          result.remove('hint');
-        }
-        if (!BusinessAccess.services) result.remove('services');
-        result['discoverActions'] = {
-          'tool': 'huazhu_list_actions',
-          'arguments': {
-            'category': 'smart_work',
-            if (args['query'] != null) 'query': args['query'],
-          },
-        };
+        result.addAll(await _readAiSmartWork(args));
       case 'electricity':
         result.addAll(
           AiCachedBusinessData.electricitySnapshot(
@@ -461,9 +541,12 @@ extension _AppShellAiData on _AppShellState {
           result.addAll({
             'available': true,
             'id': id,
+            'freshness': 'fresh',
             'data': AiCachedNoticesReader.formatDetail(detail),
           });
         } else {
+          result['cached'] = true;
+          if (_settings.offlineMode) result['offline'] = true;
           result.addAll(
             await AiCachedNoticesReader.detail(
               studentId: account.studentId,
@@ -497,11 +580,38 @@ extension _AppShellAiData on _AppShellState {
           ];
         }
       case 'apps':
-        final apps =
-            _runtime.freshMobileApplications ??
-            await _runtime.mobileApplications.readCached(
-              studentId: account.studentId,
-            );
+        final offline = _settings.offlineMode || _demoMode;
+        final wasFresh = _runtime.mobileApplicationsFresh;
+        final generation = _runtime.applicationDirectoryRevision;
+        List<MobileApplication>? apps;
+        var failed = false;
+        if (account.authMode != AuthMode.mobile) {
+          throw const AiToolException('data_unavailable', '移动应用需要移动华交账号');
+        }
+        try {
+          apps = offline
+              ? _runtime.freshMobileApplications ??
+                  await _runtime.mobileApplications.readCached(studentId: account.studentId)
+              : await _runtime.loadMobileApplications(allowStaleOnFailure: false);
+        } on AiToolException {
+          rethrow;
+        } catch (_) {
+          _aiCheckRefreshAccount(account.studentId);
+          failed = !offline;
+          apps = await _runtime.mobileApplications.readCached(studentId: account.studentId);
+        }
+        _aiCheckRefreshAccount(account.studentId);
+        if (_runtime.applicationDirectoryRevision != generation) {
+          throw const AiToolException('data_changed', '应用目录已变更，请重新查询');
+        }
+        result.addAll(AiAppAcademicData.readStatus(
+          available: apps != null,
+          refreshed: !failed && !offline && !wasFresh,
+          validCache: _runtime.mobileApplicationsFresh || _demoMode,
+          pending: false,
+          failed: failed,
+          offline: _settings.offlineMode,
+        ));
         final query = (args['query'] as String? ?? '').trim().toLowerCase();
         final filtered =
             apps
@@ -513,7 +623,6 @@ extension _AppShellAiData on _AppShellState {
                 .toList() ??
             [];
         result.addAll({
-          'available': apps != null,
           'total': filtered.length,
           'records': [
             for (final app in filtered.take(limit))
@@ -527,10 +636,20 @@ extension _AppShellAiData on _AppShellState {
         result.addAll({
           if (RemoteFeatures.browser) 'browser': _aiBrowserControls!.status(),
           'accountManagerOpen': _showAccountManager,
-          'available': true,
+          'available': page['available'],
           'visibleTexts': page['texts'],
           'images': page['images'],
-          'root': _selected.name,
+          if (page.containsKey('navigation')) 'navigation': page['navigation'],
+          if (_profileRoute?.isCurrent == true) 'sidebar': {'open': true, 'closeAction': 'sidebar.close'},
+          'root': _desktopShell ? _selected.name :
+              _mobileSettingsRoute?.isCurrent == true ? 'settings' :
+              _profileRoute?.isCurrent == true ? 'sidebar' :
+              _showMobileMessages ? 'messages' :
+              _selected == AppTab.calendar ? 'home' : _selected.name,
+          if (!_desktopShell) 'rootLabel': _mobileSettingsRoute?.isCurrent == true ? '设置' :
+              _profileRoute?.isCurrent == true ? '个人侧栏' :
+              _showMobileMessages ? '通讯' :
+              _selected == AppTab.calendar ? '主页' : _railLabel(_selected),
           'academicPage': _selected == AppTab.academic
               ? _academicPage.name
               : null,
@@ -605,13 +724,18 @@ extension _AppShellAiData on _AppShellState {
             choices: sections.map((s) => s.name).toList(),
           ),
         ],
-        invoke: (args) {
+        invoke: (args) async {
           if (args['section'] == SettingsSection.aiConnection.name && !RemoteFeatures.connection) {
             throw const AiToolException('unavailable', '连接服务暂不可用');
           }
-          _showSettingsSection(
-            sections.where((s) => s.name == args['section']).firstOrNull,
-          );
+          final target = sections.where((s) => s.name == args['section']).firstOrNull;
+          if (_desktopShell) {
+            _showSettingsSection(target);
+          } else {
+            await _revealAiWorkspace();
+            unawaited(_settingsDrawer(initial: target));
+            await WidgetsBinding.instance.endOfFrame;
+          }
         },
       ),
     );

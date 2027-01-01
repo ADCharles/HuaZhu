@@ -106,6 +106,7 @@ extension _AppShellAi on _AppShellState {
       initialActions: [_createAiControlsAction()],
       networkScope: scope,
       beforeAction: _approveAiAction,
+      prepareNavigation: _prepareAiNavigation,
       readDocumentFile: _readAiDocumentFile,
       downloadDocument: (kind, id) async {
         final file = await _readAiDocumentFile(kind, id);
@@ -131,7 +132,7 @@ extension _AppShellAi on _AppShellState {
       switchAccount: _switchAiAccount,
       readSettings: () => AiAppSettings.describe(_settings),
       readData: _readAiData,
-      prepareAcademicData: _prepareAiAcademicData,
+      readCurrentData: _readCurrentAiData,
       loadCurrentScores: _loadAiScores,
       readApplicationImages: (args) async {
         if (args['noticeId'] is String) return _readNoticeImages(args);
@@ -176,7 +177,15 @@ extension _AppShellAi on _AppShellState {
     }
 
     void root(AppTab tab) => _onRootNavigationChanged(_rootTabs.indexOf(tab));
-    open('calendar.open', '日历', () => root(AppTab.calendar));
+    open('calendar.open', _desktopShell ? '日历' : '主页', () => root(AppTab.calendar));
+    bridge.registerAction(AiSemanticAction(
+      id: 'sidebar.close',
+      title: '收起个人侧栏',
+      description: '回到侧栏下方的应用页面',
+      kind: AiActionKind.button,
+      isAvailable: () => available() && _profileRoute?.isCurrent == true,
+      invoke: (_) => _closeAiProfileDrawer(),
+    ));
     open(
       'workbench.open',
       '工作台',
@@ -208,17 +217,8 @@ extension _AppShellAi on _AppShellState {
                 _runtime.activeAccount?.authMode == AuthMode.mobile),
       );
     }
-    bridge.registerAction(
-      AiSemanticAction(
-        id: 'scores.refresh',
-        title: '获取成绩',
-        description: '获取当前账户最新成绩及已发布的本学期和最新学期成绩详情',
-        kind: AiActionKind.button,
-        isAvailable: () => available() && !_settings.offlineMode && !_demoMode,
-        invoke: (_) async {
-          await _loadAiScores(_runtime.activeAccount!.studentId, false, true);
-        },
-      ),
+    bridge.registerScoreRefresh(
+      isAvailable: () => available() && !_settings.offlineMode && !_demoMode,
     );
     bridge.registerAction(
       AiSemanticAction(
@@ -478,11 +478,7 @@ extension _AppShellAi on _AppShellState {
       canUseNetwork: () => !_settings.offlineMode,
       readCalendar: (date) async {
         final args=<String,Object?>{'date':date,'limit':100};
-        Future<Map<String,Object?>> read()=>scope.readLocal(()=>_readAiData('calendar',args));
-        final cached=await read();
-        if(cached['available']==true && cached['week'] is int) return cached;
-        await scope.run('calendar',()=>_prepareAiAcademicData('calendar',args));
-        return read();
+        return scope.run('calendar', () => _readCurrentAiData('calendar', args));
       },
       loadAcademic: _loadEmptyClassroomsWithRecovery,
       invalidateCache: (_) {
@@ -569,7 +565,12 @@ extension _AppShellAi on _AppShellState {
     if (RemoteFeatures.connection) await _syncAiConnection();
   }
 
-  AiAccountSnapshot? _aiAccountSnapshot({List<String> scoreFailures = const []}) {
+  AiAccountSnapshot? _aiAccountSnapshot({
+    List<String> scoreFailures = const [],
+    AiScoreSource scoreSource = AiScoreSource.cache,
+    List<String> detailFailures = const [],
+    bool detailsLoaded = false,
+  }) {
     final account = _displayAccount;
     if (!mounted || !_hasApplicationAccess || account == null) return null;
     final scores = _displayScoreSnapshot;
@@ -583,6 +584,12 @@ extension _AppShellAi on _AppShellState {
       demoMode: _demoMode,
       scoreEvaluationRequired: _scoreEvaluationRequired,
       scoreFailures: scoreFailures,
+      scoreSource: _demoMode
+          ? AiScoreSource.demo
+          : _settings.offlineMode ? AiScoreSource.offline : scoreSource,
+      scoreFetchAllowed: !_demoMode && !_settings.offlineMode,
+      scoreDetailFailures: detailFailures,
+      scoreDetailsLoaded: detailsLoaded,
       scoresReady: BusinessAccess.data('scores') && (_demoMode || _scoreSyncAt != null || scores.records.isNotEmpty),
     );
   }
@@ -593,8 +600,18 @@ extension _AppShellAi on _AppShellState {
     bool force,
   ) async {
     final key = (accountId, _dataSyncRevision);
-    AiAccountSnapshot current({List<String> warnings = const []}) {
-      final snapshot = _aiAccountSnapshot(scoreFailures: warnings);
+    AiAccountSnapshot current({
+      List<String> warnings = const [],
+      AiScoreSource source = AiScoreSource.cache,
+      List<String> detailFailures = const [],
+      bool detailsLoaded = false,
+    }) {
+      final snapshot = _aiAccountSnapshot(
+        scoreFailures: warnings,
+        scoreSource: source,
+        detailFailures: detailFailures,
+        detailsLoaded: detailsLoaded,
+      );
       if (snapshot == null || snapshot.accountId != accountId ||
           key.$2 != _dataSyncRevision) {
         throw const AiToolException('account_changed', '当前账户已变更');
@@ -603,27 +620,39 @@ extension _AppShellAi on _AppShellState {
     }
     var snapshot = current();
     if (snapshot.demoMode || _settings.offlineMode) return snapshot;
+    if (_scoreLoading) {
+      await _waitForAiSync('scores', () { current(); });
+      snapshot = current();
+      if (_scoreLoading) throw const AiToolException('scores_loading', '成绩仍在获取中，请稍后再查');
+    }
     final term = _scoreCurrentTerm;
     final persistent = _settings.cachePersistentFor('scores');
-    final publishedAt = _runtime.cachedFetchedAt(
-      'academic.publishedScores.$term|$accountId',
-      persistent: persistent,
-    );
-    final publishedFresh = publishedAt != null &&
-        DateTime.now().difference(publishedAt) <
-            Duration(minutes: _settings.cacheMinutesFor('scores'));
-    if (force || !snapshot.matchesAccount || !_featureCacheFresh('scores') ||
-        !publishedFresh) {
+    final cache = _scoreCacheState(accountId, term);
+    if (force || !snapshot.matchesAccount || !cache.reusable) {
       final pending = _aiScoreRequest;
       if (pending != null && pending.$1 == key) {
         snapshot = await pending.$2;
+        current();
+        if (force && snapshot.scoreSource == AiScoreSource.fallback) {
+          throw const AiToolException('scores_not_ready', '未能刷新成绩，原缓存已保留');
+        }
       } else {
         late final Future<AiAccountSnapshot> request;
         request = Future<AiAccountSnapshot>.sync(() async {
-          _runtime.http.invalidateAcademicFeature('scores', studentId: accountId);
+          if (force || !cache.currentFresh) {
+            _runtime.http.invalidateAcademicFeature('scores', studentId: accountId);
+          }
           if (!_runtime.jwxtSessionAvailable && !_runtime.canReadWechat(_settings) && !await _reloginExpiredSession()) {
+            current();
+            _setState(() {
+              _scoreError = '请重新登录教务系统';
+              _scoreSyncState = SettingsSyncState.error;
+            });
             if (!force && snapshot.matchesAccount) {
-              return current(warnings: ['教务会话已失效，已返回缓存成绩']);
+              return current(
+                source: AiScoreSource.fallback,
+                warnings: ['教务会话已失效，已返回缓存成绩'],
+              );
             }
             throw const AiToolException('jwxt_session_required', '请重新登录教务系统');
           }
@@ -631,17 +660,21 @@ extension _AppShellAi on _AppShellState {
           final evaluationRevision = _evaluationRevision;
           final (result, evaluation) = await _loadScoresWithEvaluation(accountId, term);
           current();
-          if (!result.scoreAvailable && (force || !snapshot.matchesAccount)) {
-            final reason = result.failures.join('、');
-            throw AiToolException(
-              result.sessionExpired ? 'jwxt_session_required' : 'scores_not_ready',
-              reason.isNotEmpty ? reason : '暂未取得已发布的成绩',
-            );
-          }
+          final failure = result.failures.isNotEmpty
+              ? result.failures.join('、')
+              : result.sessionExpired ? '教务会话已失效' : '暂未取得已发布的成绩';
           _setState(() {
             if (evaluationRevision == _evaluationRevision) {
               _applyScoreEvaluation(result, evaluation);
             }
+            _scoreError = result.complete ? null : failure;
+            _scoreSyncState = _scoreEvaluationRequired
+                ? SettingsSyncState.idle
+                : !result.scoreAvailable
+                ? SettingsSyncState.error
+                : result.complete
+                ? SettingsSyncState.success
+                : SettingsSyncState.partial;
             if (result.scoreAvailable) {
               _scoreSnapshot = _academicFallback.scores(
                 _scoreSnapshot,
@@ -654,14 +687,26 @@ extension _AppShellAi on _AppShellState {
               }
             }
           });
+          if (!result.scoreAvailable) {
+            if (force || !snapshot.matchesAccount) {
+              throw AiToolException(
+                result.sessionExpired ? 'jwxt_session_required' : 'scores_not_ready',
+                failure,
+              );
+            }
+            return current(source: AiScoreSource.fallback, warnings: [failure]);
+          }
           if (result.complete && result.currentTermAvailable) {
             unawaited(_runtime.recordFetchedAt(
               'academic.publishedScores.$term|$accountId',
               persistent: persistent,
             ));
           }
-          if (result.scoreAvailable) unawaited(_persistAcademicSnapshot(accountId));
-          return current(warnings: result.failures);
+          unawaited(_persistAcademicSnapshot(accountId));
+          return current(
+            source: result.complete ? AiScoreSource.refreshed : AiScoreSource.partial,
+            warnings: result.complete ? const [] : [failure],
+          );
         }).whenComplete(() {
           if (identical(_aiScoreRequest?.$2, request)) _aiScoreRequest = null;
         });
@@ -670,12 +715,22 @@ extension _AppShellAi on _AppShellState {
       }
     }
     if (!includeDetails || _scoreDetailsFresh) return snapshot;
+    AiAccountSnapshot withDetails({List<String> failures = const []}) => current(
+      source: snapshot.scoreSource,
+      warnings: snapshot.scoreFailures,
+      detailFailures: failures,
+      detailsLoaded: failures.isEmpty,
+    );
     try {
-      await _requestScoreDetails();
+      final request = _requestScoreDetails();
+      if (request == null) return snapshot;
+      await request;
+    } on TimeoutException {
+      return withDetails(failures: ['成绩详情读取超时']);
     } on StateError catch (error) {
-      return current(warnings: [...snapshot.scoreFailures, '${error.message}']);
+      return withDetails(failures: ['${error.message}']);
     }
-    return current(warnings: snapshot.scoreFailures);
+    return withDetails();
   }
 
   Future<({Uint8List bytes, String name})> _readAiDocumentFile(
@@ -902,7 +957,7 @@ extension _AppShellAi on _AppShellState {
       ...switch (_selected) {
         AppTab.calendar => {'calendar', 'notices'},
         AppTab.academic => switch (_academicPage) {
-          AcademicPage.scores => {'scores', 'curriculum'},
+          AcademicPage.scores => {'scores', 'scoreDetails', 'curriculum'},
           AcademicPage.curriculum => {'curriculum'},
           AcademicPage.arrangement => {
             'schedule',
@@ -934,6 +989,29 @@ extension _AppShellAi on _AppShellState {
       if (allowed) return date;
     } catch (_) {}
     throw const AiToolException('invalid_arguments', '请选择有效日期');
+  }
+
+  Future<void> _closeAiProfileDrawer() async {
+    final route = _profileRoute;
+    if (route == null) return;
+    if (route.isCurrent) route.navigator!.pop();
+    if (route.isActive) {
+      throw const AiToolException('modal_open', '请先关闭侧栏上方的弹窗');
+    }
+    await route.completed;
+  }
+
+  Future<void> _prepareAiNavigation(AiSemanticAction action) async {
+    if (_desktopShell || (action.kind != AiActionKind.openFeature &&
+        !const {'calendar.date', 'physics.fill', 'notices.open_detail',
+          'electricity.prepare', 'electricity.order', 'leave.prepare'}.contains(action.id))) return;
+    final sheet = _mobileSettingsRoute;
+    if (sheet != null) {
+      if (sheet.isCurrent) sheet.navigator!.pop();
+      if (sheet.isActive) throw const AiToolException('modal_open', '请先处理设置中的弹窗');
+      await sheet.completed;
+    }
+    await _closeAiProfileDrawer();
   }
 
   void _dismissAiPage() {

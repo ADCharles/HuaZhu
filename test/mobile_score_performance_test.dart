@@ -9,8 +9,11 @@ import 'package:huazhu/features/arrangement/score_details_page.dart';
 import 'package:huazhu/features/arrangement/score_models.dart';
 import 'package:huazhu/features/arrangement/score_page.dart';
 import 'package:huazhu/widgets/ecjtu_page.dart';
+import 'package:huazhu/widgets/ecjtu_search_reveal.dart';
 import 'package:huazhu/widgets/ecjtu_select_box.dart';
 import 'package:huazhu/widgets/mobile_glass_search.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show GlassLensModel, GlassQuality, GlassSearchBar;
 
 Future<void> _showPhone(
   WidgetTester tester,
@@ -455,6 +458,181 @@ void main() {
     },
     variant: android,
   );
+
+  for (final details in [false, true]) {
+    final label = details ? '成绩详情' : '课程明细';
+    testWidgets(
+      '$label搜索错开键盘动画，保留玻璃输入框、中文组词和滚动位置',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(393, 852);
+        addTearDown(tester.view.reset);
+        final names = [
+          '操作系统',
+          '离散数学',
+          for (var i = 0; i < 30; i++) '其他课程 $i',
+        ];
+        final snapshot = ScoreSnapshot(
+          records: [
+            for (var i = 0; i < names.length; i++)
+              ScoreRecord(
+                term: '2026.1',
+                courseName: names[i],
+                credit: i == 0 ? 4 : i == 1 ? 3 : 2,
+                finalScore: '85',
+              ),
+          ],
+          details: {
+            '2026.1': [
+              for (final name in names)
+                ScoreDetailRecord(
+                  term: '2026.1',
+                  courseName: name,
+                  usualScore: '94',
+                  usualWeight: '30',
+                  finalScore: '85',
+                ),
+            ],
+          },
+        );
+        var requests = 0;
+        final page = details
+            ? ScoreDetailsPage(
+                snapshot: snapshot,
+                onBack: () {},
+                onRequestDetails: () {
+                  requests++;
+                  return null;
+                },
+              )
+            : ScoresPage(snapshot: snapshot, ownsScroll: true);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: LayoutBuilder(
+                builder: (context, bounds) => MediaQuery(
+                  data: MediaQuery.of(context).copyWith(size: bounds.biggest),
+                  child: page,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final open = find.byTooltip('搜索课程');
+        final close = find.byTooltip('关闭搜索');
+        final reveal = find.byType(EcjtuSearchReveal);
+        final field = find.byType(MobileGlassSearch);
+        final bar = find.byType(GlassSearchBar);
+        final editor = find.descendant(
+          of: field,
+          matching: find.byType(EditableText),
+        );
+        final scroll = tester
+            .widget<EcjtuPageSlivers>(find.byType(EcjtuPageSlivers))
+            .controller;
+        scroll.jumpTo(tester.getTopLeft(open).dy - 60);
+        await tester.pumpAndSettle();
+        final offset = scroll.offset;
+        expect(offset, greaterThan(0));
+        final title = tester.widget<Text>(find.text('操作系统'));
+        final viewport = tester.widget<CustomScrollView>(find.byType(CustomScrollView));
+        final glass = tester.widget<GlassSearchBar>(bar);
+        final input = tester.element(editor);
+        final rect = tester.getRect(bar);
+        expect(glass.quality, GlassQuality.premium);
+        expect(glass.settings!.lensModel, GlassLensModel.backdropBar);
+        expect(rect.height, MobileGlassSearch.fieldHeight);
+
+        void checkEditor() {
+          expect(tester.element(editor), same(input));
+          expect(tester.widget<GlassSearchBar>(bar), same(glass));
+          expect(tester.getRect(bar), rect);
+          expect(tester.getCenter(editor).dy, closeTo(rect.center.dy, 1));
+          expect(scroll.offset, closeTo(offset, .01));
+        }
+
+        await tester.tap(open);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 60));
+        expect(tester.getSize(reveal).height, inExclusiveRange(0, 58));
+        expect(tester.testTextInput.isVisible, isFalse);
+        checkEditor();
+        await tester.tap(close);
+        await tester.pumpAndSettle();
+        expect(tester.getSize(reveal).height, 0);
+        expect(tester.testTextInput.isVisible, isFalse);
+
+        await tester.tap(open);
+        await tester.pumpAndSettle();
+        expect(glass.focusNode!.hasFocus, isTrue);
+        expect(tester.testTextInput.isVisible, isTrue);
+        expect(tester.getSize(reveal).height, details ? 54 : 58);
+        for (final height in [90.0, 210.0, 330.0]) {
+          tester.view.viewInsets = FakeViewPadding(bottom: height);
+          await tester.pump(const Duration(milliseconds: 16));
+          checkEditor();
+          expect(tester.widget<CustomScrollView>(find.byType(CustomScrollView)),
+              same(viewport));
+          expect(tester.widget<Text>(find.text('操作系统')), same(title));
+        }
+
+        const composing = TextEditingValue(
+          text: 'caozuo',
+          selection: TextSelection.collapsed(offset: 6),
+          composing: TextRange(start: 0, end: 6),
+        );
+        tester.testTextInput.updateEditingValue(composing);
+        await tester.pump();
+        expect(glass.controller!.value, composing);
+        expect(find.text('离散数学'), findsOneWidget);
+        tester.testTextInput.enterText('操作');
+        await tester.pumpAndSettle();
+        expect(find.text('操作系统'), findsOneWidget);
+        expect(find.text('离散数学'), findsNothing);
+        checkEditor();
+
+        tester.testTextInput.log.clear();
+        final press = await tester.startGesture(tester.getCenter(close));
+        await tester.pump();
+        expect(glass.focusNode!.hasFocus, isTrue);
+        await press.up();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 65));
+        final height = tester.getSize(reveal).height;
+        expect(height, inExclusiveRange(0, 58));
+        expect(tester.testTextInput.isVisible, isTrue);
+        expect(field.hitTestable(), findsNothing);
+        await tester.tap(open);
+        await tester.pump();
+        expect(tester.getSize(reveal).height, closeTo(height, .01));
+        await tester.pumpAndSettle();
+        expect(
+          tester.testTextInput.log.map((call) => call.method),
+          isNot(contains('TextInput.clearClient')),
+        );
+        expect(glass.controller!.text, isEmpty);
+        expect(find.text('离散数学'), findsOneWidget);
+        checkEditor();
+
+        tester.testTextInput.updateEditingValue(composing);
+        await tester.pump();
+        await tester.tap(close);
+        await tester.pumpAndSettle();
+        expect(tester.testTextInput.isVisible, isFalse);
+        expect(glass.focusNode!.hasFocus, isFalse);
+        expect(glass.controller!.text, isEmpty);
+        expect(tester.getSize(reveal).height, 0);
+        tester.view.resetViewInsets();
+        await tester.pumpAndSettle();
+        checkEditor();
+        expect(find.text('离散数学'), findsOneWidget);
+        expect(requests, details ? 1 : 0);
+        expect(tester.takeException(), isNull);
+      },
+      variant: android,
+    );
+  }
 
   testWidgets(
     'course search and year filters keep the scroll anchor and original list extent',

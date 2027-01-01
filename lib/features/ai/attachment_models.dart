@@ -2,34 +2,55 @@ import 'dart:typed_data';
 
 enum AiAttachmentKind { image, pdf, document, text }
 
+enum AiSearchMode { disabled, externalOnly, modelFirst, externalFirst, modelOnly }
+
 class AiModelCapabilities {
   const AiModelCapabilities({
     this.visionEnabled = false,
     this.pdfEnabled = false,
     this.toolsEnabled = true,
+    this.searchMode,
+    this.searchAdapter = '',
   });
   final bool visionEnabled;
   final bool pdfEnabled;
   final bool toolsEnabled;
+  // A missing mode retains the search order saved before per-model settings.
+  final AiSearchMode? searchMode;
+  final String searchAdapter;
 
   AiModelCapabilities copyWith({
     bool? visionEnabled,
     bool? pdfEnabled,
     bool? toolsEnabled,
+    AiSearchMode? searchMode,
+    String? searchAdapter,
   }) => AiModelCapabilities(
     visionEnabled: visionEnabled ?? this.visionEnabled,
     pdfEnabled: pdfEnabled ?? this.pdfEnabled,
     toolsEnabled: toolsEnabled ?? this.toolsEnabled,
+    searchMode: searchMode ?? this.searchMode,
+    searchAdapter: searchAdapter ?? this.searchAdapter,
   );
   Map<String, Object?> toJson() => {
     'visionEnabled': visionEnabled,
     'pdfEnabled': pdfEnabled,
     'toolsEnabled': toolsEnabled,
+    if (searchMode != null) ...{
+      'searchMode': searchMode!.name,
+      'searchAdapter': searchAdapter,
+    },
   };
   factory AiModelCapabilities.fromJson(Map value) => AiModelCapabilities(
     visionEnabled: value['visionEnabled'] == true,
     pdfEnabled: value['pdfEnabled'] == true,
     toolsEnabled: value['toolsEnabled'] != false,
+    searchMode: AiSearchMode.values
+        .where((mode) => mode.name == value['searchMode'])
+        .firstOrNull,
+    searchAdapter: value['searchAdapter'] is String
+        ? value['searchAdapter'] as String
+        : '',
   );
 }
 

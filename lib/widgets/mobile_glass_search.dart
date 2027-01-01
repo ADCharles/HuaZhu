@@ -5,7 +5,7 @@ import 'ios_glass.dart';
 import '../platform/ios_platform.dart';
 import 'dart:ui' as ui;
 import 'package:liquid_glass_widgets/kyant_backdrop.dart'
-    show BackdropLensSampler, LocalBackdropScope, NativeBackdrop;
+    show BackdropLensSampler, BackdropSampling, LocalBackdropScope, NativeBackdrop;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as liquid;
@@ -48,6 +48,33 @@ class MobileSearchSlot extends InheritedWidget {
   );
 }
 
+/// Only the endpoints change the editor's focus and sampling policy.
+class MobileSearchTransition extends StatusTransitionWidget {
+  const MobileSearchTransition({
+    super.key,
+    required super.animation,
+    required this.visible,
+    required this.holdKeyboard,
+    required this.child,
+  });
+
+  final bool visible, holdKeyboard;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final ready = visible && animation.isCompleted;
+    return BackdropSampling(
+      paused: !ready || BackdropSampling.pausedOf(context),
+      child: MobileSearchSlot(
+        active: holdKeyboard ? ready : visible,
+        holdFocus: holdKeyboard && !animation.isDismissed,
+        child: child,
+      ),
+    );
+  }
+}
+
 class MobileGlassSearch extends StatefulWidget {
   const MobileGlassSearch({
     super.key,
@@ -80,38 +107,33 @@ class _MobileGlassSearchState extends State<MobileGlassSearch> {
   final _internal = FocusNode();
   FocusNode get _focus => widget.focusNode ?? _internal;
 
-  bool _active = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final active =
-        context.dependOnInheritedWidgetOfExactType<MobileSearchSlot>()?.active ??
-        true;
-    if (active && !_active && widget.autofocus) _focusAfterLayout();
-    _active = active;
-  }
+  FocusNode? _autofocus;
+  Widget? _editor;
 
   @override
   void didUpdateWidget(MobileGlassSearch oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_active &&
-        widget.autofocus &&
-        (!oldWidget.autofocus || oldWidget.focusNode != widget.focusNode)) {
-      _focusAfterLayout();
+    if (oldWidget.controller != widget.controller ||
+        oldWidget.focusNode != widget.focusNode ||
+        oldWidget.placeholder != widget.placeholder ||
+        oldWidget.height != widget.height ||
+        oldWidget.inScene != widget.inScene ||
+        oldWidget.onChanged != widget.onChanged ||
+        oldWidget.onSubmitted != widget.onSubmitted) {
+      _editor = null;
     }
   }
 
-  void _focusAfterLayout() {
+  void _focusAfterLayout(FocusNode target) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted ||
-          !_active ||
-          !widget.autofocus ||
+          _autofocus != target ||
           ModalRoute.isCurrentOf(context) == false ||
-          !_focus.canRequestFocus ||
-          _focus.hasFocus)
+          !target.canRequestFocus ||
+          target.hasFocus) {
         return;
-      _focus.requestFocus();
+      }
+      target.requestFocus();
     });
   }
 
@@ -123,6 +145,18 @@ class _MobileGlassSearchState extends State<MobileGlassSearch> {
 
   @override
   Widget build(BuildContext context) {
+    final active = widget.autofocus &&
+        (context.dependOnInheritedWidgetOfExactType<MobileSearchSlot>()?.active ??
+            true);
+    final target = active ? _focus : null;
+    if (target != null && target != _autofocus) _focusAfterLayout(target);
+    _autofocus = target;
+    // Keep theme and accessibility dependencies on the editor itself. Slot
+    // visibility and parent layout changes need not reconfigure the glass.
+    return _editor ??= Builder(builder: _buildEditor);
+  }
+
+  Widget _buildEditor(BuildContext context) {
     final colors = EcjtuGlass.of(context);
     final style = DefaultTextStyle.of(context).style.copyWith(
       decoration: TextDecoration.none,

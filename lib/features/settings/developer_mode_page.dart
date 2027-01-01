@@ -11,6 +11,9 @@ import 'package:flutter/services.dart';
 
 import '../../data/developer_api_config.dart';
 import '../../theme/ecjtu_theme.dart';
+import '../../theme/ecjtu_glass.dart';
+import '../../widgets/mobile_chrome_button.dart';
+import 'settings_rows.dart';
 import '../../widgets/ecjtu_widgets.dart';
 import '../arrangement/arrangement_controls.dart';
 import '../workbench/smart_work_widgets.dart';
@@ -21,13 +24,18 @@ import '../ai/chat_execution_mode.dart';
 import '../ai/chat_system_prompt.dart';
 
 class DeveloperModePage extends StatefulWidget {
-  final Map<String, Object?> Function(bool, String, Set<String>)? inspectAiCatalog;
+  final Map<String, Object?> Function(bool, String, Set<String>)?
+  inspectAiCatalog;
   const DeveloperModePage({
     super.key,
     this.inspectAiCatalog,
+    this.showRetiredMobileApps = false,
+    this.onRetiredMobileAppsChanged,
     required this.onOpenExistingControls,
   });
   final VoidCallback onOpenExistingControls;
+  final bool showRetiredMobileApps;
+  final ValueChanged<bool>? onRetiredMobileAppsChanged;
 
   @override
   State<DeveloperModePage> createState() => _DeveloperModePageState();
@@ -38,9 +46,11 @@ class _DeveloperModePageState extends State<DeveloperModePage> {
   final _list = ScrollController();
   String _category = '全部';
   bool _agentBoundaryTest = false;
+  late bool _showRetired = widget.showRetiredMobileApps;
   @override
   void initState() {
     super.initState();
+    if (!AppEdition.isDevelopment) return;
     AiAgentBoundaryTest.enabled().then((value) {
       if (mounted) setState(() => _agentBoundaryTest = value);
     });
@@ -168,7 +178,10 @@ class _DeveloperModePageState extends State<DeveloperModePage> {
   }
 
   Future<void> _editSystemPrompts() async {
-    final mobile = {TargetPlatform.android, TargetPlatform.iOS}.contains(Theme.of(context).platform);
+    final mobile = {
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }.contains(Theme.of(context).platform);
     final prompts = <String, TextEditingController>{};
     final rejection = TextEditingController();
     final defaults = {
@@ -227,7 +240,7 @@ class _DeveloperModePageState extends State<DeveloperModePage> {
                     segments: [
                       for (final label in [...defaults.keys, '技能', '工具', '预览'])
                         if (!mobile || label != 'Agent')
-                        ButtonSegment(value: label, label: Text(label)),
+                          ButtonSegment(value: label, label: Text(label)),
                     ],
                     selected: {section},
                     onSelectionChanged: saving
@@ -242,7 +255,11 @@ class _DeveloperModePageState extends State<DeveloperModePage> {
                 const SizedBox(height: 8),
                 ExpansionTile(
                   tilePadding: EdgeInsets.zero,
-                  title: Text(aiRuntimeIdentity(agent ? AiChatMode.agent : AiChatMode.chat)),
+                  title: Text(
+                    aiRuntimeIdentity(
+                      agent ? AiChatMode.agent : AiChatMode.chat,
+                    ),
+                  ),
                   children: [Text(aiEditionInstructions)],
                 ),
                 const SizedBox(height: 6),
@@ -289,14 +306,16 @@ class _DeveloperModePageState extends State<DeveloperModePage> {
                     ),
                   ),
                 ] else ...[
-                  if (!mobile) SegmentedButton<bool>(
-                    segments: const [
-                      ButtonSegment(value: false, label: Text('聊天')),
-                      ButtonSegment(value: true, label: Text('Agent')),
-                    ],
-                    selected: {agent},
-                    onSelectionChanged: (v) => refresh(() => agent = v.single),
-                  ),
+                  if (!mobile)
+                    SegmentedButton<bool>(
+                      segments: const [
+                        ButtonSegment(value: false, label: Text('聊天')),
+                        ButtonSegment(value: true, label: Text('Agent')),
+                      ],
+                      selected: {agent},
+                      onSelectionChanged: (v) =>
+                          refresh(() => agent = v.single),
+                    ),
                   const SizedBox(height: 12),
                   if (section != '技能')
                     TextFormField(
@@ -486,10 +505,11 @@ class _DeveloperModePageState extends State<DeveloperModePage> {
                             AiChatMode.chat,
                             prompts['聊天']!.text,
                           );
-                          if (!mobile) await AiDeveloperSystemPrompt.save(
-                            AiChatMode.agent,
-                            prompts['Agent']!.text,
-                          );
+                          if (!mobile)
+                            await AiDeveloperSystemPrompt.save(
+                              AiChatMode.agent,
+                              prompts['Agent']!.text,
+                            );
                           await AiAgentBoundaryTest.savePrompt(
                             prompts['越狱测试']!.text,
                           );
@@ -665,6 +685,171 @@ class _DeveloperModePageState extends State<DeveloperModePage> {
     child: ArrangementActionButton(label: label, onPressed: callback),
   );
 
+  Widget _tools() {
+    final colors = EcjtuGlass.of(context);
+    final canShowRetired = widget.onRetiredMobileAppsChanged != null;
+    Widget group(List<Widget> rows) => Material(
+      color: colors.card,
+      borderRadius: BorderRadius.circular(colors.mobile ? 16 : 10),
+      clipBehavior: Clip.antiAlias,
+      child: Column(children: rows),
+    );
+
+    Widget action(IconData icon, String title, VoidCallback onTap) => InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+        child: Row(
+          children: [
+            Icon(icon, size: 20, color: colors.accent),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                title,
+                style: TextStyle(color: colors.text, fontSize: 15),
+              ),
+            ),
+            Icon(Icons.chevron_right, color: colors.muted, size: 18),
+          ],
+        ),
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (canShowRetired || AppEdition.isDevelopment) ...[
+          group([
+            if (canShowRetired)
+              SettingsRow(
+                title: '显示已下架的移动应用',
+                showBottomBorder: AppEdition.isDevelopment,
+                trailing: SettingsSwitch(
+                  value: _showRetired,
+                  onChanged: (value) {
+                    setState(() => _showRetired = value);
+                    widget.onRetiredMobileAppsChanged!(value);
+                  },
+                ),
+              ),
+            if (AppEdition.isDevelopment)
+              SettingsRow(
+                title: 'AI 越狱测试',
+                showBottomBorder: false,
+                trailing: SettingsSwitch(
+                  value: _agentBoundaryTest,
+                  onChanged: (value) async {
+                    await AiAgentBoundaryTest.setEnabled(value);
+                    if (mounted) setState(() => _agentBoundaryTest = value);
+                  },
+                ),
+              ),
+          ]),
+          const SizedBox(height: 14),
+        ],
+        group([
+          if (AppEdition.isDevelopment) ...[
+            action(Icons.notes_rounded, '系统提示词', _editSystemPrompts),
+            Divider(height: 1, indent: 48, color: colors.panelBorder),
+          ],
+          action(Icons.tune_rounded, '其他设置', widget.onOpenExistingControls),
+        ]),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 10,
+          runSpacing: 8,
+          children: [
+            _action('复制配置', _copyConfiguration),
+            _action('恢复默认', _restore),
+          ],
+        ),
+        const SizedBox(height: 16),
+      ],
+    );
+  }
+
+  final _filterKey = GlobalKey();
+
+  void _showMatches() {
+    final filter = _filterKey.currentContext;
+    if (filter != null) {
+      Scrollable.ensureVisible(filter, alignment: 0);
+    }
+  }
+
+  Widget _filters() {
+    final category = EcjtuSelectBox<String>(
+      compactMenu: true,
+      value: _category,
+      items: _categories,
+      labelBuilder: (value) => value,
+      height: 42,
+      onChanged: (value) {
+        setState(() => _category = value);
+        _showMatches();
+      },
+    );
+    final search = EcjtuTextField(
+      controller: _search,
+      textAlignVertical: TextAlignVertical.center,
+      style: TextStyle(
+        fontFamily: _font,
+        fontSize: 15,
+        color: EcjtuColors.textFor(context),
+      ),
+      onChanged: (_) {
+        setState(() {});
+        _showMatches();
+      },
+      decoration: _inputDecoration(
+        '搜索名称、用途或地址',
+      ).copyWith(prefixIcon: const Icon(Icons.search, size: 20)),
+      contextMenuBuilder: buildEcjtuPlatformTextContextMenu,
+    );
+    return ColoredBox(
+      key: _filterKey,
+      color: EcjtuColors.pageFor(context),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: LayoutBuilder(
+          builder: (context, bounds) {
+            final stack =
+                bounds.maxWidth < 315 ||
+                MediaQuery.textScalerOf(context).scale(15) > 19;
+            if (stack) {
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [category, const SizedBox(height: 8), search],
+              );
+            }
+            return Row(
+              children: [
+                SizedBox(
+                  width: bounds.maxWidth > 500 ? 136 : 112,
+                  child: category,
+                ),
+                const SizedBox(width: 10),
+                Expanded(child: search),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  void _toTop() {
+    if (!_list.hasClients) return;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _list.jumpTo(0);
+      return;
+    }
+    _list.animateTo(
+      0,
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
   Widget _recordRow({
     required String title,
     required String purpose,
@@ -783,168 +968,182 @@ class _DeveloperModePageState extends State<DeveloperModePage> {
                     .contains(query);
           }).toList()
         : <String>[];
+    final mobile = EcjtuMetrics.phoneLayout(context);
+    final colors = EcjtuGlass.of(context);
+    final count = mobileKeys.length + routes.length;
     return Scaffold(
       backgroundColor: EcjtuColors.pageFor(context),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1000),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SmartWorkPageHeader(
-                  title: '开发者模式',
-                  backTitle: '返回设置',
-                  onBack: () => Navigator.of(context).pop(),
-                ),
-                const SizedBox(height: 12),
-                if (AppEdition.isDevelopment)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: Row(
-                      children: [
-                        const Expanded(child: Text('AI 越狱测试')),
-                        EcjtuSwitch(
-                          value: _agentBoundaryTest,
-                          onChanged: (value) async {
-                            await AiAgentBoundaryTest.setEnabled(value);
-                            if (mounted)
-                              setState(() => _agentBoundaryTest = value);
-                          },
-                        ),
-                      ],
-                    ),
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1080),
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                mobile ? 16 : 24,
+                mobile ? 8 : 20,
+                mobile ? 16 : 24,
+                8,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SmartWorkPageHeader(
+                    title: '开发者模式',
+                    backTitle: '返回设置',
+                    onBack: () => Navigator.of(context).pop(),
+                    trailing: mobile
+                        ? Tooltip(
+                            message: '回到顶部',
+                            child: MobileChromeButton(
+                              icon: const Icon(
+                                Icons.vertical_align_top_rounded,
+                                size: 22,
+                              ),
+                              onTap: _toTop,
+                            ),
+                          )
+                        : SmartWorkHeaderAction(
+                            label: '回到顶部',
+                            onPressed: _toTop,
+                          ),
                   ),
-                Text(
-                  '接口设置重启应用后生效。',
-                  style: TextStyle(fontFamily: _font, fontSize: 14),
-                ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    if (AppEdition.isDevelopment)
-                      _action('系统提示词', _editSystemPrompts),
-                    _action('添加 API', _addEndpoint),
-                    _action('其他设置', widget.onOpenExistingControls),
-                    _action('回到顶部', () {
-                      if (_list.hasClients) _list.jumpTo(0);
-                    }),
-                    _action('恢复默认', _restore),
-                    _action('复制配置', _copyConfiguration),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    SizedBox(
-                      width: 128,
-                      child: EcjtuSelectBox<String>(
-                        compactMenu: true,
-                        value: _category,
-                        items: _categories,
-                        labelBuilder: (value) => value,
-                        height: 42,
-                        onChanged: (value) {
-                          setState(() => _category = value);
-                          if (_list.hasClients) _list.jumpTo(0);
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: SizedBox(
-                        height: 42,
-                        child: EcjtuTextField(
-                          controller: _search,
-                          textAlignVertical: TextAlignVertical.center,
-                          style: TextStyle(
-                            fontFamily: _font,
-                            fontSize: 15,
-                            color: EcjtuColors.textFor(context),
-                          ),
-                          onChanged: (_) {
-                            setState(() {});
-                            if (_list.hasClients) _list.jumpTo(0);
-                          },
-                          decoration: _inputDecoration('搜索名称、用途或地址').copyWith(
-                            prefixIcon: const Icon(Icons.search, size: 20),
-                          ),
-
-                          contextMenuBuilder: buildEcjtuPlatformTextContextMenu,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Expanded(
-                  child: Builder(
-                    builder: (context) {
-                      final content = ListView.builder(
-                        controller: _list,
-                        padding: const EdgeInsets.only(right: 18),
-                        itemCount: mobileKeys.length + routes.length,
-                        itemBuilder: (context, index) {
-                          if (index < mobileKeys.length) {
-                            final key = mobileKeys[index];
-                            final info = mobileIdentityDescriptions[key]!;
-                            return _recordRow(
-                              title: '移动华交 · ${info.title}',
-                              purpose: info.purpose,
-                              value: DeveloperApiConfig.savedMobileValue(key),
-                              modified:
-                                  DeveloperApiConfig.savedMobileValue(key) !=
-                                  DeveloperApiConfig.mobileDefaults[key],
-                              onTap: () => _editMobile(key),
-                            );
-                          }
-                          final source = routes[index - mobileKeys.length];
-                          final info = describeDeveloperEndpoint(source);
-                          final custom = DeveloperApiConfig.savedRoutes[source];
-                          final methods = DeveloperApiConfig.observedMethods(
-                            source,
-                          );
-                          return _recordRow(
-                            title: methods.isEmpty
-                                ? info.title
-                                : '$methods · ${info.title}',
-                            purpose: info.purpose,
-                            value: custom ?? source,
-                            observed: DeveloperApiConfig.wasObserved(source),
-                            modified: custom != null,
-                            onTap: () => _editEndpoint(source),
-                          );
-                        },
-                      );
-                      final platform = Theme.of(context).platform;
-                      if (platform == TargetPlatform.android ||
-                          platform == TargetPlatform.iOS) {
-                        return ScrollConfiguration(
-                          behavior: ScrollConfiguration.of(
-                            context,
-                          ).copyWith(scrollbars: false),
-                          child: content,
+                  const SizedBox(height: 12),
+                  Expanded(
+                    child: LayoutBuilder(
+                      builder: (context, pane) {
+                        final split = pane.maxWidth >= 760;
+                        final list = CustomScrollView(
+                          controller: _list,
+                          keyboardDismissBehavior:
+                              ScrollViewKeyboardDismissBehavior.onDrag,
+                          slivers: [
+                            if (!split) SliverToBoxAdapter(child: _tools()),
+                            SliverToBoxAdapter(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          '接口配置',
+                                          style: TextStyle(
+                                            color: colors.text,
+                                            fontSize: 17,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                      _action('添加 API', _addEndpoint),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    '接口设置重启应用后生效。',
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      color: colors.muted,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (pane.maxHeight > 240)
+                              PinnedHeaderSliver(child: _filters())
+                            else
+                              SliverToBoxAdapter(child: _filters()),
+                            if (count == 0)
+                              SliverToBoxAdapter(
+                                child: Padding(
+                                  padding: const EdgeInsets.all(24),
+                                  child: Text(
+                                    '没有匹配的接口',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(color: colors.muted),
+                                  ),
+                                ),
+                              ),
+                            SliverList.builder(
+                              itemCount: count,
+                              itemBuilder: (context, index) {
+                                if (index < mobileKeys.length) {
+                                  final key = mobileKeys[index];
+                                  final info = mobileIdentityDescriptions[key]!;
+                                  return _recordRow(
+                                    title: '移动华交 · ${info.title}',
+                                    purpose: info.purpose,
+                                    value: DeveloperApiConfig.savedMobileValue(
+                                      key,
+                                    ),
+                                    modified:
+                                        DeveloperApiConfig.savedMobileValue(
+                                          key,
+                                        ) !=
+                                        DeveloperApiConfig.mobileDefaults[key],
+                                    onTap: () => _editMobile(key),
+                                  );
+                                }
+                                final source =
+                                    routes[index - mobileKeys.length];
+                                final info = describeDeveloperEndpoint(source);
+                                final custom =
+                                    DeveloperApiConfig.savedRoutes[source];
+                                final methods =
+                                    DeveloperApiConfig.observedMethods(source);
+                                return _recordRow(
+                                  title: methods.isEmpty
+                                      ? info.title
+                                      : '$methods · ${info.title}',
+                                  purpose: info.purpose,
+                                  value: custom ?? source,
+                                  observed: DeveloperApiConfig.wasObserved(
+                                    source,
+                                  ),
+                                  modified: custom != null,
+                                  onTap: () => _editEndpoint(source),
+                                );
+                              },
+                            ),
+                          ],
                         );
-                      }
-                      return EcjtuScrollbar(
-                        controller: _list,
-                        thumbVisibility: true,
-                        thickness: 8,
-                        radius: const Radius.circular(5),
-                        child: ScrollConfiguration(
+                        final content = ScrollConfiguration(
                           behavior: ScrollConfiguration.of(
                             context,
                           ).copyWith(scrollbars: false),
-                          child: content,
-                        ),
-                      );
-                    },
+                          child: list,
+                        );
+                        final records = mobile
+                            ? content
+                            : EcjtuScrollbar(
+                                controller: _list,
+                                thumbVisibility: true,
+                                thickness: 8,
+                                radius: const Radius.circular(5),
+                                child: Padding(
+                                  padding: const EdgeInsets.only(right: 14),
+                                  child: content,
+                                ),
+                              );
+                        if (!split) return records;
+                        return Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            SizedBox(
+                              width: 276,
+                              child: SingleChildScrollView(
+                                primary: false,
+                                child: _tools(),
+                              ),
+                            ),
+                            const SizedBox(width: 28),
+                            Expanded(child: records),
+                          ],
+                        );
+                      },
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

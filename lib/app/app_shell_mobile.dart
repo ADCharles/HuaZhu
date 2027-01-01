@@ -937,6 +937,7 @@ extension _AppShellMobile on _AppShellState {
     return showMobileSheet<void>(
       context: _aiWorkspaceKey.currentContext ?? context,
       builder: (sheet) => StatefulBuilder(builder: (_, update) {
+        _mobileSettingsRoute = ModalRoute.of(sheet);
         void back() {
           if (sections.length == base) {
             Navigator.pop(sheet);
@@ -964,7 +965,7 @@ extension _AppShellMobile on _AppShellState {
           )),
         );
       }),
-    );
+    ).whenComplete(() => _mobileSettingsRoute = null);
   }
 
   void _openMobileSettings(SettingsSection section) {

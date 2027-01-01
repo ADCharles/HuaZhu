@@ -52,6 +52,15 @@ void main() {
       of: button,
       matching: find.byType(Opacity),
     ).first;
+    final held = await t.startGesture(t.getCenter(button));
+    await t.pump(const Duration(milliseconds: 160));
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await t.pump();
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await held.up();
+    await t.pumpAndSettle();
+    expect(panel, findsNothing);
+    expect(t.getRect(aperture), resting);
     for (final hold in [135, 32, 0]) {
       final touch = await t.startGesture(t.getCenter(button));
       await t.pump();
@@ -68,17 +77,23 @@ void main() {
       await t.pump();
       var mixFrames = 0;
       var landed = false;
+      var peak = 0.0;
+      final positions = <Offset>[];
       for (var i = 0; i < 45; i++) {
         await t.pump(const Duration(milliseconds: 8));
-        if (panel.evaluate().isEmpty) break;
-        expect((t.getCenter(glyph) - resting.center).distance, lessThan(.01));
+        final center = t.getCenter(aperture);
+        positions.add(center - resting.center);
+        if (panel.evaluate().isEmpty) continue;
+        expect((t.getCenter(glyph) - center).distance, lessThan(.01));
+        if (center.dy < resting.center.dy) peak = resting.center.dy - center.dy > peak
+            ? resting.center.dy - center.dy : peak;
         final opacity = t.widget<Opacity>(buttonFade).opacity;
         if (opacity > 0 && opacity < 1) mixFrames++;
         if (opacity == 1) {
           final bounds = t.getRect(panel);
-          expect((bounds.topLeft - resting.topLeft).distance, lessThan(.01));
+          expect((bounds.topLeft - t.getRect(aperture).topLeft).distance, lessThan(.01));
           expect(
-            (bounds.bottomRight - resting.bottomRight).distance,
+            (bounds.bottomRight - t.getRect(aperture).bottomRight).distance,
             lessThan(.01),
           );
           landed = true;
@@ -86,10 +101,36 @@ void main() {
       }
       expect(mixFrames, greaterThan(2));
       expect(landed, isTrue);
+      if (hold != 0) {
+        expect(positions[19].dx, closeTo(-.17 * resting.width, .5));
+        expect(positions[25].dx, greaterThan(positions[19].dx));
+        expect(positions[25].dy, lessThan(positions[19].dy));
+        expect(peak, closeTo(.17 * resting.height, .5));
+        expect(positions[36].dy, lessThan(-1.0));
+        expect(positions.last.dy, greaterThan(positions[36].dy));
+      }
+      for (var i = 1; i < positions.length; i++) {
+        expect((positions[i]-positions[i-1]).distance, lessThan(1.6));
+      }
       await t.pumpAndSettle();
       expect(t.getRect(aperture), resting);
       expect(button.hitTestable(), findsOneWidget);
     }
+    await t.tap(button);
+    await t.pumpAndSettle();
+    await t.tapAt(const Offset(45, 520));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 302));
+    final returning = t.getCenter(aperture);
+    expect(returning.dy, lessThan(resting.center.dy));
+    await t.tap(button);
+    await t.pump();
+    expect((t.getCenter(aperture) - returning).distance, lessThan(.1));
+    await t.pumpAndSettle();
+    expect(panel, findsOneWidget);
+    await t.tapAt(const Offset(45, 520));
+    await t.pumpAndSettle();
+    expect(t.getRect(aperture), resting);
   });
 
   testWidgets(
@@ -303,14 +344,21 @@ void main() {
       expect(find.text('刷新'), findsNothing);
       await t.tap(find.text('复制网址'));
       await t.pump();
+      double? previousDistance;
       for (var frame = 0; frame < 35; frame++) {
         await t.pump(const Duration(milliseconds: 16));
         final returned = find.byTooltip('网页操作').hitTestable();
         if (returned.evaluate().isNotEmpty) {
-          expect(t.getRect(returned), menu);
+          final live = t.getRect(returned);
+          expect(live.width, closeTo(menu.width, .001));
+          expect(live.height, closeTo(menu.height, .001));
+          final distance = (live.center - menu.center).distance;
+          expect(distance, lessThanOrEqualTo((previousDistance ?? 5.0) + .05));
+          previousDistance = distance;
         }
       }
       await t.pumpAndSettle();
+      expect(previousDistance, closeTo(0, .01));
       expect(t.getRect(find.byTooltip('网页操作')), menu);
       expect(actions, ['back', 'share', 'ai', 'reload', 'copy']);
       t.view.viewInsets = const FakeViewPadding(bottom: 220);

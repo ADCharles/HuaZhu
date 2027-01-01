@@ -69,6 +69,7 @@ class NoticesCalendarPage extends StatefulWidget {
     required this.loadSchoolCalendars,
     required this.loadSchoolCalendarFile,
     required this.onBack,
+    this.onOpenLink,
     this.initialNoticeId,
     this.onInitialNoticeConsumed,
     this.initialCalendarOpen = false,
@@ -97,6 +98,7 @@ class NoticesCalendarPage extends StatefulWidget {
   final SchoolCalendarsLoader loadSchoolCalendars;
   final SchoolCalendarFileLoader loadSchoolCalendarFile;
   final VoidCallback onBack;
+  final ValueChanged<Uri>? onOpenLink;
   final String? initialNoticeId;
   final VoidCallback? onInitialNoticeConsumed;
   final bool initialCalendarOpen;
@@ -1098,6 +1100,10 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
                 baseUrl: detail.contentBaseUrl,
                 loadAsset: _assetLoader(detail.source),
                 onTapUrl: (href) async {
+                  // Let the HTML renderer scroll to anchors within this notice.
+                  if (href.startsWith('#') || href.startsWith('${detail.contentBaseUrl ?? ''}#')) {
+                    return false;
+                  }
                   final file = NoticesCalendarClient.inlineAttachment(detail, href);
                   if (file != null) {
                     if (_canPreview(file)) {
@@ -1105,6 +1111,9 @@ class NoticesCalendarPageState extends State<NoticesCalendarPage> {
                     } else {
                       await _downloadNoticeAsset(file, _assetLoader(detail.source));
                     }
+                  } else {
+                    final url = noticeWebLink(href, base: detail.contentBaseUrl);
+                    if (url != null) widget.onOpenLink?.call(url);
                   }
                   return true;
                 },

@@ -10,6 +10,7 @@ uniform vec4 uLens;  // half width, half height, press progress, device scale
 uniform vec4 uTrackColor;
 uniform vec4 uSurface;
 uniform vec4 uFill;  // active slider color and pressed white fraction
+uniform vec2 uLensToTrack;
 out vec4 fragColor;
 
 float trackMask(vec2 p, float width, float height, float soft) {
@@ -20,7 +21,9 @@ float trackMask(vec2 p, float width, float height, float soft) {
 }
 
 vec4 textureBilinear(vec2 uv, vec2 size, vec2 invSize) {
-    vec2 p = (uv - 0.5) * size;
+    // Match LayerBackdrop's inverse layer transform. Only the lens grows,
+    // so sample the stationary track in its own coordinates after refraction.
+    vec2 p = (uv - 0.5) * size * uLensToTrack;
     float progress = uLens.z;
     float endScale = mix(0.75, 1.0, uTrack.w);
     vec2 scale = mix(vec2(2.0/3.0, 0.0), vec2(endScale), progress);

@@ -15,7 +15,7 @@ class SettingsStorage {
   static Future<void>? _pendingWrite;
 
   Future<void> unlockFullDeveloperMode() async {
-    if (!AppEdition.isDevelopment) return;
+    if (!AppEdition.supportsFullDeveloperMode) return;
     final preferences = await SharedPreferences.getInstance();
     await preferences.setBool(_fullDeveloperModeKey, true);
     await preferences.setBool(_dataControlsUnlockedKey, true);
@@ -90,6 +90,7 @@ class SettingsStorage {
       'ecjtu.settings.cache.calendar_persistent';
   static const _smartWorkCachePersistentKey =
       'ecjtu.settings.cache.smart_work_persistent';
+  static const _showRetiredMobileAppsKey = 'ecjtu.settings.developer.retired_mobile_apps';
   static const _mobileAppsCachePersistentKey =
       'ecjtu.settings.cache.mobile_apps_persistent';
   static const _showCalendarCacheViewerKey =
@@ -153,6 +154,7 @@ class SettingsStorage {
     _calendarCachePersistentKey,
     _smartWorkCachePersistentKey,
     _mobileAppsCachePersistentKey,
+    _showRetiredMobileAppsKey,
     _showAllScheduleViewsKey,
     _autoRefreshKey,
     _lazyDataSettingsKey,
@@ -226,12 +228,12 @@ class SettingsStorage {
       values[_dataControlsUnlockedKey] = preferences.getBool(
         _dataControlsUnlockedKey,
       );
-      values[_fullDeveloperModeKey] = preferences.getBool(
-        _fullDeveloperModeKey,
-      ) == true ||
-          preferences.getBool(_legacyFullDeveloperModeKey) == true ||
-          values[_fullDeveloperModeKey] == true ||
-          values[_legacyFullDeveloperModeKey] == true;
+      values[_fullDeveloperModeKey] =
+          preferences.getBool(_fullDeveloperModeKey) == true ||
+          (AppEdition.isDevelopment &&
+              (preferences.getBool(_legacyFullDeveloperModeKey) == true ||
+                  values[_fullDeveloperModeKey] == true ||
+                  values[_legacyFullDeveloperModeKey] == true));
       values[_originalLoginKey] = preferences.getBool(_originalLoginKey);
       values[_experimentalMultiAccountKey] =
           preferences.getBool(_experimentalMultiAccountKey) ??
@@ -383,6 +385,7 @@ class SettingsStorage {
       key(_mobileAppsCachePersistentKey),
       settings.mobileAppsCachePersistent,
     );
+    await setBool(key(_showRetiredMobileAppsKey), settings.showRetiredMobileApps);
     await setBool(key(_autoReloginKey), settings.autoRelogin);
     await setBool(
       key(_offlineModeAutoRefreshMigratedKey),
@@ -597,6 +600,7 @@ class SettingsStorage {
           values[_calendarCachePersistentKey] as bool? ?? false,
       smartWorkCachePersistent:
           values[_smartWorkCachePersistentKey] as bool? ?? false,
+      showRetiredMobileApps: values[_showRetiredMobileAppsKey] as bool? ?? false,
       mobileAppsCachePersistent:
           values[_mobileAppsCachePersistentKey] as bool? ?? false,
       showCalendarCacheViewer:
@@ -616,7 +620,7 @@ class SettingsStorage {
       httpProxy: values[_httpProxyKey] as String? ?? '',
       dataControlsUnlocked: values[_dataControlsUnlockedKey] as bool? ?? false,
       fullDeveloperMode:
-          AppEdition.isDevelopment &&
+          AppEdition.supportsFullDeveloperMode &&
           (values[_fullDeveloperModeKey] as bool? ?? false),
       customCalendarEnabled:
           values[_customCalendarEnabledKey] as bool? ?? false,

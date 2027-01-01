@@ -318,7 +318,7 @@ void main() {
               );
             }
             controlsBelow = below;
-            for (final label in ['←  昨天', '选择日期', '明天  →']) {
+            for (final label in ['昨天', '选择日期', '明天']) {
               final text = find.text(label);
               final button = find
                   .ancestor(
@@ -462,7 +462,7 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          final labels = ['←  昨天', '选择日期', '明天  →'];
+          final labels = ['昨天', '选择日期', '明天'];
           final buttons = [
             for (final label in [labels.first, labels.last])
               tester.widget<TextButton>(

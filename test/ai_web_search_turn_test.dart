@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:huazhu/features/ai/agent_instructions_store.dart';
 import 'package:huazhu/features/ai/ai_bridge.dart';
+import 'package:huazhu/features/ai/ai_chat_settings_port.dart';
 import 'package:huazhu/features/ai/ai_privacy.dart';
 import 'package:huazhu/features/ai/chat_controller.dart';
 import 'package:huazhu/features/ai/chat_session_store.dart';
@@ -78,6 +79,96 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     FlutterSecureStorage.setMockInitialValues({});
+  });
+
+  test('模型搜索经过配置序列化，优先级与外部来源独立', () {
+    final original = configFor(_responses);
+    const external = WebSearchEngine.tavily;
+    const native = WebSearchEngine.native;
+    const cases = {
+      AiSearchMode.disabled: <WebSearchEngine>[],
+      AiSearchMode.modelFirst: [native, external],
+      AiSearchMode.externalFirst: [external, native],
+      AiSearchMode.modelOnly: [native],
+      AiSearchMode.externalOnly: [external],
+    };
+    for (final e in cases.entries) {
+      final profile = AiModelProfile(
+        modelCapabilities: original.modelCapabilities.copyWith(
+          searchMode: e.key,
+          searchAdapter: 'grok',
+        ),
+      );
+      final restored = aiSettingsProfileFromMap(
+        profile.toJson(),
+      ).applyTo(original);
+      final settings = _tavily.forModel(restored);
+      expect(settings.sources, e.value);
+      if (e.key != AiSearchMode.disabled) {
+        expect(settings.overrideFor(restored), ProviderWebSearch.grok);
+      }
+      expect(_tavily.forModel(original).sources, [external]);
+      expect(_tavily.overrideFor(original), isNull);
+    }
+  });
+
+  test('未收录的新型号按服务协议发起独立检索，保留用户配置的地址和名称', () async {
+    for (final (host, model, adapter) in [
+      ('api.openai.com', 'gpt-future', ProviderWebSearch.openAI),
+      ('api.x.ai', 'grok-future', ProviderWebSearch.grok),
+      ('custom.invalid', 'my-deployment', ProviderWebSearch.openAI),
+    ]) {
+      final config = configFor(_chat).copyWith(
+        model: model,
+        baseUrl: Uri.https(host, '/v1').toString(),
+        modelCapabilities: configFor(
+          _chat,
+        ).modelCapabilities.copyWith(searchMode: AiSearchMode.modelOnly),
+      );
+      final target = _tavily.forModel(config).nativeConfigFor(config)!;
+      expect(target.model, model);
+      expect(target.endpoint.host, host);
+      expect(target.endpoint.path, '/v1/responses');
+      expect(ProviderWebSearch.match(target), adapter);
+      final route = await _open(_tavily, config);
+      expect(route.routed, isTrue);
+      expect(route.directConfig, isNull);
+    }
+  });
+
+  test('中转别名在实际调用时检索，只生成文本时依照开关换源', () async {
+    final base = configFor(_responses);
+    final config = base.copyWith(
+      model: 'search-alias',
+      modelCapabilities: base.modelCapabilities.copyWith(
+        searchMode: AiSearchMode.modelFirst,
+      ),
+    );
+    final route = await _open(_tavily.copyWith(automatic: true), config);
+    final order = <String>[];
+    final result = await route.run(
+      query: '节日日期',
+      cancellation: AiChatCancellation(),
+      privacy: AiPrivacyPolicy(),
+      config: config,
+      provider: AiProviderClient(
+        clientFactory: () => MockClient((r) async {
+          order.add(r.url.host);
+          final body = jsonDecode(utf8.decode(r.bodyBytes)) as Map;
+          expect(body['model'], config.model);
+          expect(body['tools'].last['type'], 'web_search');
+          return jsonResponse(replyFor(_responses, text: '没有搜索事件'));
+        }),
+      ),
+      client: WebSearchClient(
+        client: MockClient((r) async {
+          order.add(r.url.host);
+          return jsonResponse(_result);
+        }),
+      ),
+    );
+    expect(order, ['custom.invalid', 'api.tavily.com']);
+    expect(jsonEncode(result), contains('fixture.invalid/doc'));
   });
 
   for (final protocol in AiProviderProtocol.values) {
@@ -184,8 +275,8 @@ void main() {
     expect(tools.any((v) => v['name'] == 'search_web'), isFalse);
   });
 
-  for (final alias in ['openai/gpt-5.4', 'xai/grok-4']) {
-    test('自动识别 $alias 中转站，只发关键词到同一前缀的 Responses，保留 Chat 主请求', () async {
+  for (final alias in ['openai/gpt-5.4', 'xai/grok-4', 'custom-deployment']) {
+    test('中转站 $alias 只发关键词到同一前缀的 Responses，保留 Chat 主请求', () async {
       final config = configFor(_chat).copyWith(
         model: alias,
         baseUrl: 'https://relay.invalid/vendor/v1/chat/completions',
@@ -365,8 +456,8 @@ void main() {
           sources: [WebSearchEngine.native, WebSearchEngine.bing],
         ),
         config,
-      )).enabled,
-      isFalse,
+      )).routed,
+      isTrue,
     );
     expect(
       (await _open(

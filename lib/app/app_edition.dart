@@ -23,7 +23,7 @@ class AppEdition {
       : isPro
       ? 'stable'
       : 'other';
-  static const bool supportsFullDeveloperMode = isDevelopment || isTest;
+  static const bool supportsFullDeveloperMode = isDevelopment || isPro;
   static const int testRevision = int.fromEnvironment(
     'ECJTU_TEST_REVISION',
     defaultValue: 1,

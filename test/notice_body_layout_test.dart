@@ -125,6 +125,61 @@ void main() {
     expect(styles['单元格']!.fontWeight, FontWeight.normal);
     expect(styles['单元格']!.fontSize, 16);
   });
+
+  test('notice links keep the page origin and reject non-web actions', () {
+    final base = Uri.parse('https://example.org/notices/item');
+    expect(noticeWebLink('../guide?year=2026#credits', base: base),
+        Uri.parse('https://example.org/guide?year=2026#credits'));
+    expect(noticeWebLink('//example.com/path', base: base)?.scheme, 'https');
+    for (final href in ['', '#section', 'javascript:alert(1)', 'file:///private',
+        'data:text/html,hello', 'https://user:pass@example.org']) {
+      expect(noticeWebLink(href, base: base), isNull);
+    }
+  });
+
+  testWidgets('diagonal header separates column and row labels without a bitmap row', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1352, 530);
+    addTearDown(tester.view.reset);
+    final capture = GlobalKey();
+    var loads = 0;
+    final urls = <String>[];
+    await tester.pumpWidget(MaterialApp(
+      theme: EcjtuTheme.dark.copyWith(platform: TargetPlatform.windows),
+      home: RepaintBoundary(key: capture, child: Scaffold(
+        body: Padding(
+          padding: const EdgeInsets.all(16),
+          child: NoticeBody(
+            content: '''
+<table border="1" cellspacing="0" style="font-family:KaiTi;font-size:21px">
+<tr><td><p><img width="133" height="49" src="line.png"></p>
+<p align="right"><span>专业</span></p><p>模块</p></td>
+<td>工、理学分</td><td>经、管、法（学分）</td><td>文、艺术（学分）</td><td>教育（体育）（学分）</td></tr>
+<tr align="center"><td>身心健康类</td><td>2</td><td>2</td><td>2</td><td>–</td></tr>
+<tr align="center"><td>科学技术类<br>（科技创新类）</td><td>–</td><td>2</td><td>2</td><td>2</td></tr>
+<tr align="center"><td>人文艺术类<br>（美学教育类）</td><td>2</td><td>2</td><td>–</td><td>2</td></tr>
+<tr align="center"><td>经管法学类<br>（经管文法类）</td><td>2</td><td>–</td><td>2</td><td>2</td></tr>
+</table><a href="../guide">课程说明</a>''',
+            baseUrl: Uri.parse('https://example.org/notices/item'),
+            loadAsset: (_) async { loads++; return Uint8List(0); },
+            onTapUrl: (url) async { urls.add(url); return true; },
+          ),
+        ),
+      )),
+    ));
+    await tester.pumpAndSettle();
+    final line = find.byKey(const ValueKey('notice-diagonal-header'));
+    expect(line, findsOneWidget);
+    expect(loads, 0);
+    final rect = tester.getRect(line);
+    expect(rect.height, lessThan(105));
+    expect(rect.width, greaterThan(100));
+    expect(tester.getCenter(find.text('专业', findRichText: true)).dy,
+        lessThan(tester.getCenter(find.text('模块', findRichText: true)).dy));
+    await tester.tap(find.text('课程说明', findRichText: true));
+    await tester.pumpAndSettle();
+    expect(urls, ['https://example.org/guide']);
+  });
   testWidgets('notice fonts preserve Word and document styles', (tester) async {
     final styles = await _noticeTextStyles(tester, r'''
 <html><head><style><!--

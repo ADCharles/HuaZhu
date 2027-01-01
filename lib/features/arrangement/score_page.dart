@@ -92,6 +92,7 @@ class _ScoresPageState extends State<ScoresPage> {
   final _scoreScroll = ScrollController();
   final _courseAnchor = ValueNotifier<double?>(null);
   final _courseSearchFieldKey = GlobalKey();
+  final _courseSearchFocus = FocusNode();
   final _courseDisclosureFocus = FocusNode();
   final _targetGpaController = TextEditingController(text: '4.00');
   final _plannedScoreControllers = <String, TextEditingController>{};
@@ -113,6 +114,7 @@ class _ScoresPageState extends State<ScoresPage> {
   set _courseQuery(String value) => _courseQueryValue.value = value;
   bool _showScoreDetails = false;
   Widget? _scoreDirectory;
+  ScoreDetailsPage? _scoreDetails;
   final _plannerStorage = ScorePlannerStorage();
   String _plannerStudentId = '';
   bool _plannerLoaded = false;
@@ -188,6 +190,7 @@ class _ScoresPageState extends State<ScoresPage> {
     _scoreScroll.dispose();
     _courseAnchor.dispose();
     _courseSearchVisibility.dispose();
+    _courseSearchFocus.dispose();
     _courseQueryValue.dispose();
     _courseDisclosureFocus.dispose();
     _targetGpaController.dispose();
@@ -282,7 +285,10 @@ class _ScoresPageState extends State<ScoresPage> {
     if (!widget.ownsScroll) {
       const EcjtuPageScrollScope(false).dispatch(context);
     }
-    setState(() => _showScoreDetails = false);
+    setState(() {
+      _showScoreDetails = false;
+      _scoreDetails = null;
+    });
   }
 
   void _openScoreDetails() {
@@ -296,12 +302,21 @@ class _ScoresPageState extends State<ScoresPage> {
     setState(() => _showScoreDetails = true);
   }
 
-  Widget _details() => ScoreDetailsPage(
-    snapshot: widget.snapshot,
-    onRequestDetails: widget.onRequestDetails,
-    active: widget.active,
-    onBack: _closeScoreDetails,
-  );
+  Widget _details() {
+    final details = _scoreDetails;
+    if (details != null &&
+        identical(details.snapshot, widget.snapshot) &&
+        details.active == widget.active &&
+        details.onRequestDetails == widget.onRequestDetails) {
+      return details;
+    }
+    return _scoreDetails = ScoreDetailsPage(
+      snapshot: widget.snapshot,
+      onRequestDetails: widget.onRequestDetails,
+      active: widget.active,
+      onBack: _closeScoreDetails,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -553,6 +568,13 @@ class _ScoresPageState extends State<ScoresPage> {
     onDetails: withDetails ? _openScoreDetails : null,
   );
 
+  // Below the tablet breakpoint the text metrics depend only on width.
+  // Subscribing to pane height here would recalculate the plan on each IME tick.
+  Size _scoreTextSize(BuildContext context) {
+    final width = MediaQuery.widthOf(context);
+    return width < 600 ? Size.fromWidth(width) : MediaQuery.sizeOf(context);
+  }
+
   Widget _buildAcademicWarning(
     BuildContext context, {
     required ScoreSummary history,
@@ -572,7 +594,7 @@ class _ScoresPageState extends State<ScoresPage> {
       remainingSemesters: plannedTerms,
       targetGpa: 2.5,
     );
-    final size = MediaQuery.sizeOf(context);
+    final size = _scoreTextSize(context);
     final dark = Theme.of(context).brightness == Brightness.dark;
     final critical = history.gpa < 2.2;
     final border = dark
@@ -879,7 +901,7 @@ class _ScoresPageState extends State<ScoresPage> {
     required String term,
     required bool hasRegistrations,
   }) {
-    final size = MediaQuery.sizeOf(context);
+    final size = _scoreTextSize(context);
     final compact = EcjtuMetrics.isCompact(size);
     final plannerTitleSize = EcjtuMetrics.fontLabelFor(size);
     final plannerCaptionSize = EcjtuMetrics.fontCaptionFor(size);
@@ -1132,7 +1154,7 @@ class _ScoresPageState extends State<ScoresPage> {
 
   Widget _buildPlanRow(BuildContext context, GoalSuggestion suggestion) {
     final course = suggestion.course;
-    final size = MediaQuery.sizeOf(context);
+    final size = _scoreTextSize(context);
     final suggestionTitleSize = EcjtuMetrics.fontSmallFor(size);
     final suggestionCaptionSize = EcjtuMetrics.fontMicroFor(size);
     final suggestionControlSize = EcjtuMetrics.fontSmallFor(size);
@@ -1373,15 +1395,16 @@ class _ScoresPageState extends State<ScoresPage> {
     List<String> options,
   ) => ValueListenableBuilder<bool>(
     valueListenable: _courseSearchVisibility,
-    builder: (context, _, _) => _buildCourseHeading(context, count, options),
+    child: _termSelect(context, options),
+    builder: (context, _, term) => _buildCourseHeading(context, count, term!),
   );
 
   Widget _buildCourseHeading(
     BuildContext context,
     int count,
-    List<String> options,
+    Widget term,
   ) {
-    final size = MediaQuery.sizeOf(context);
+    final size = Size.fromWidth(MediaQuery.widthOf(context));
     final compact = EcjtuMetrics.isCompact(size);
     final detailCountSize = EcjtuMetrics.fontCaptionFor(size);
     final dark = Theme.of(context).brightness == Brightness.dark;
@@ -1484,12 +1507,12 @@ class _ScoresPageState extends State<ScoresPage> {
               )
             : _CourseSearchField(
                 key: _courseSearchFieldKey,
+                focusNode: _courseSearchFocus,
                 value: _courseQuery,
                 onChanged: _updateCourseQuery,
                 active: _courseSearchOpen,
               );
         final gap = constraints.maxWidth < 455 ? 6.0 : 10.0;
-        final term = _termSelect(options);
         final phone = !inline && EcjtuMetrics.phoneLayout(context);
         final leading = <Widget>[
           title,
@@ -1541,6 +1564,8 @@ class _ScoresPageState extends State<ScoresPage> {
                           Expanded(
                             child: EcjtuSearchReveal(
                               visible: _courseSearchOpen,
+                              focusNode: _courseSearchFocus,
+                              deferAndroidKeyboard: true,
                               fadeOnClose: false,
                               inline: true,
                               child: field,
@@ -1573,6 +1598,8 @@ class _ScoresPageState extends State<ScoresPage> {
             if (!inline)
               EcjtuSearchReveal(
                 visible: _courseSearchOpen,
+                focusNode: _courseSearchFocus,
+                deferAndroidKeyboard: true,
                 fadeOnClose: false,
                 child: Padding(
                   padding: const EdgeInsets.only(top: 14),
@@ -1585,8 +1612,9 @@ class _ScoresPageState extends State<ScoresPage> {
     );
   }
 
-  Widget _termSelect(List<String> options) {
-    final fontSize = EcjtuMetrics.fontSmallFor(MediaQuery.sizeOf(context));
+  Widget _termSelect(BuildContext context, List<String> options) {
+    final size = Size.fromWidth(MediaQuery.widthOf(context));
+    final fontSize = EcjtuMetrics.fontSmallFor(size);
     final painter = TextPainter(
       text: TextSpan(
         text: _termLabel(_selectedTerm),
@@ -1617,7 +1645,7 @@ class _ScoresPageState extends State<ScoresPage> {
     BuildContext context, {
     double? cardWidth,
   }) {
-    final size = MediaQuery.sizeOf(context);
+    final size = Size.fromWidth(MediaQuery.widthOf(context));
     final compact = EcjtuMetrics.isCompact(size);
     final theme = Theme.of(context);
     final dark = theme.brightness == Brightness.dark;
@@ -1747,7 +1775,7 @@ class _ScoresPageState extends State<ScoresPage> {
 
   Widget _courseSliver(BuildContext context, List<ScoreRecord> records) {
     const inset = EdgeInsets.only(top: 12);
-    if (!EcjtuMetrics.isCompact(MediaQuery.sizeOf(context))) {
+    if (MediaQuery.widthOf(context) >= EcjtuMetrics.compactBreakpoint) {
       return SliverToBoxAdapter(
         child: ClipRect(
           child: Padding(
@@ -1808,7 +1836,7 @@ class _ScoresPageState extends State<ScoresPage> {
   }
 
   Widget _buildCourseList(BuildContext context, List<ScoreRecord> records) {
-    final compact = EcjtuMetrics.isCompact(MediaQuery.sizeOf(context));
+    final compact = MediaQuery.widthOf(context) < EcjtuMetrics.compactBreakpoint;
     if (compact && EcjtuMetrics.phoneLayout(context)) {
       final byTerm = <String, List<ScoreRecord>>{};
       for (final record in records) {
@@ -2614,7 +2642,14 @@ class _CourseSearchButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (EcjtuMetrics.phoneLayout(context)) {
-      return EcjtuSearchAction(active: active, label: '搜索课程', onPressed: onPressed);
+      return TextFieldTapRegion(
+        enabled: Theme.of(context).platform == TargetPlatform.android,
+        child: EcjtuSearchAction(
+          active: active,
+          label: '搜索课程',
+          onPressed: onPressed,
+        ),
+      );
     }
     final dark = Theme.of(context).brightness == Brightness.dark;
     final normalBackground = EcjtuColors.surfaceFrom(
@@ -2677,13 +2712,14 @@ class _CourseSearchButton extends StatelessWidget {
 class _CourseSearchField extends StatefulWidget {
   const _CourseSearchField({
     super.key,
+    required this.focusNode,
     required this.value,
     required this.onChanged,
     required this.active,
   });
 
   final bool active;
-
+  final FocusNode focusNode;
   final String value;
   final ValueChanged<String> onChanged;
 
@@ -2700,23 +2736,17 @@ class _CourseSearchFieldState extends State<_CourseSearchField> {
     ),
   );
   late final TextEditingController _controller;
-  final _focus = FocusNode();
+  FocusNode get _focus => widget.focusNode;
 
   @override
   void initState() {
     super.initState();
     _controller = TextEditingController(text: widget.value);
     _controller.addListener(_onEditingChanged);
-    if (widget.active) _focusAfterLayout();
-  }
-
-  void _focusAfterLayout() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && widget.active) _focus.requestFocus();
-    });
   }
 
   void _onEditingChanged() {
+    if (!widget.active) return;
     final editing = _controller.value;
     if (editing.composing.isValid && !editing.composing.isCollapsed) {
       final composing = editing.composing.textInside(editing.text);
@@ -2728,14 +2758,8 @@ class _CourseSearchFieldState extends State<_CourseSearchField> {
   @override
   void didUpdateWidget(covariant _CourseSearchField oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.active != widget.active) {
-      if (widget.active) {
-        _focusAfterLayout();
-      } else {
-        _focus.unfocus();
-      }
-    }
-    if (oldWidget.value != widget.value && _controller.text != widget.value) {
+    if ((oldWidget.active != widget.active || oldWidget.value != widget.value) &&
+        _controller.text != widget.value) {
       _controller.value = TextEditingValue(
         text: widget.value,
         selection: TextSelection.collapsed(offset: widget.value.length),
@@ -2745,7 +2769,6 @@ class _CourseSearchFieldState extends State<_CourseSearchField> {
 
   @override
   void dispose() {
-    _focus.dispose();
     _controller.dispose();
     super.dispose();
   }
