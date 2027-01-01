@@ -142,7 +142,7 @@ class _MobileBrowserFrameState extends State<MobileBrowserFrame> {
                     child: _BrowserEdge(
                       upper: true,
                       builder: (context, ink) =>
-                          _header(context, ink, progress),
+                          _header(context, ink, progress, headerHeight),
                     ),
                   ),
                   Positioned(
@@ -174,6 +174,7 @@ class _MobileBrowserFrameState extends State<MobileBrowserFrame> {
     BuildContext context,
     Color ink,
     ValueListenable<int> progress,
+    double headerHeight,
   ) {
     final uri = Uri.tryParse(widget.address);
     final host = uri != null && (uri.scheme == 'http' || uri.scheme == 'https')
@@ -330,7 +331,9 @@ class _MobileBrowserFrameState extends State<MobileBrowserFrame> {
                     platformViewBackdrop:
                         !retainedMenu && NativeBackdrop.enabled,
                     alignment: liquid.GlassMenuAlignment.topRight,
-                    screenPadding: const EdgeInsets.all(12),
+                    // The retained raster starts below the chrome. Placing
+                    // actions above it would expose the title through the lens.
+                    screenPadding: EdgeInsets.fromLTRB(12, headerHeight + 6, 12, 12),
                     showTriggerGhost: false,
                     enableInteractionGlow: false,
                     interactionScale: 1,

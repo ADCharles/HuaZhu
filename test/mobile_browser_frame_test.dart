@@ -20,6 +20,7 @@ void main() {
     });
     t.view.devicePixelRatio = 2.75;
     t.view.physicalSize = const Size(1080, 2440);
+    t.view.padding = const FakeViewPadding(top: 66);
     addTearDown(t.view.reset);
     await NativeBackdrop.initialize((_) async => Uint8List(0));
     await t.pumpWidget(
@@ -48,6 +49,7 @@ void main() {
     final resting = t.getRect(aperture);
     final glyph = find.byWidget(popover.sourceForeground!);
     final panel = find.byKey(const ValueKey('anchored-menu'));
+    final viewport = find.byKey(const ValueKey('browser-viewport'));
     final buttonFade = find.ancestor(
       of: button,
       matching: find.byType(Opacity),
@@ -73,6 +75,9 @@ void main() {
         await t.pumpAndSettle();
       }
       expect(panel, findsOneWidget);
+      if (hold != 0) {
+        expect(t.getRect(panel).top, greaterThanOrEqualTo(t.getRect(viewport).top));
+      }
       await t.tapAt(const Offset(45, 520));
       await t.pump();
       var mixFrames = 0;
@@ -129,11 +134,20 @@ void main() {
     await t.pumpAndSettle();
     expect(panel, findsOneWidget);
     expect(t.getRect(panel).right, closeTo(resting.right, .01));
-    expect(t.getRect(panel).top, closeTo(
-        resting.top.clamp(popover.screenPadding.top, double.infinity), .01));
+    expect(t.getRect(panel).top, closeTo(t.getRect(viewport).top + 6, .01));
     await t.tapAt(const Offset(45, 520));
     await t.pumpAndSettle();
     expect(t.getRect(aperture), resting);
+
+    t.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    await t.pumpAndSettle();
+    await t.tap(button);
+    await t.pumpAndSettle();
+    expect(t.getRect(panel).top, closeTo(t.getRect(viewport).top + 6, .01));
+    expect(t.getRect(panel).right, closeTo(t.getRect(aperture).right, .01));
+    await t.tapAt(const Offset(45, 520));
+    await t.pumpAndSettle();
   });
 
   testWidgets(
