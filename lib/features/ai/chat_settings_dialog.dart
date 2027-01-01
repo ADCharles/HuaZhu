@@ -1741,7 +1741,7 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
         'ai-streaming',
         () => _streaming,
         (value) => _streaming = value,
-        detail: '开启时边生成边显示，关闭时一次显示完整回复。',
+        detail: '开启时边生成边显示，关闭时整段显示。',
         allowDuringTest: true,
       ),
       _compressionSwitch,
@@ -2577,17 +2577,25 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
     ),
   );
 
-  Widget _sheetRowLabel(String title, String? detail) {
+  Widget _sheetRow(String title, Widget control, String? detail) {
     final colors = EcjtuGlass.of(context);
-    final label = Text(
-      title,
-      style: TextStyle(fontSize: 16, color: colors.text),
-    );
-    if (detail == null) return label;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    final row = Row(
       children: [
-        label,
+        Expanded(
+          child: Text(title, style: TextStyle(fontSize: 16, color: colors.text)),
+        ),
+        const SizedBox(width: 12),
+        if (control is TextFormField)
+          SizedBox(width: 96, child: control)
+        else
+          control,
+      ],
+    );
+    if (detail == null) return row;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        row,
         const SizedBox(height: 4),
         Text(
           detail,
@@ -2606,16 +2614,7 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
   }) => CupertinoSheetRoute.hasParentSheet(context)
       ? Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          child: Row(
-            children: [
-              Expanded(child: _sheetRowLabel(title, detail)),
-              const SizedBox(width: 12),
-              if (control is TextFormField)
-                SizedBox(width: 96, child: control)
-              else
-                control,
-            ],
-          ),
+          child: _sheetRow(title, control, detail),
         )
       : SettingsRow(
           title: title,

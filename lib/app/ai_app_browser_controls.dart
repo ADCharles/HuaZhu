@@ -1,7 +1,8 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io' show Platform;
 import 'dart:math';
+
+import 'package:flutter/foundation.dart' show listEquals;
 
 import '../features/ai/ai_models.dart';
 import '../features/web/web_page_controls.dart';
@@ -76,12 +77,25 @@ class AiBrowserTab {
 class AiAppBrowserControls {
   AiAppBrowserControls({
     required this.readTabs,
+    this.readMobileTab,
     this.refresh,
     this.mobileOpen,
     bool? android,
   }) : _android = android ?? Platform.isAndroid;
   final bool _android;
   final Future<String> Function(Uri)? mobileOpen;
+  // A null ID asks for the active tab. A miss must stay a miss after an account change.
+  final AiBrowserTab? Function(String? id)? readMobileTab;
+
+  AiBrowserTab? _mobileTab(String? id) {
+    final find = readMobileTab;
+    final tab = find == null
+        ? readTabs().where((t) => id == null ? t.active : t.id == id).firstOrNull
+        : find(id);
+    if (tab == null || (id == null ? !tab.active : tab.id != id)) return null;
+    return tab;
+  }
+
   Map<String, Object?> _last = const {};
   final _popups = <String, Completer<String>>{};
 
@@ -94,7 +108,7 @@ class AiAppBrowserControls {
     final watch = Stopwatch()..start();
     while (true) {
       AiActionInvocation.checkActive();
-      final tab = readTabs().where((t) => t.id == id).firstOrNull;
+      final tab = _mobileTab(id);
       if (tab == null) return null;
       if (tab.controls.mobileReady || watch.elapsedMilliseconds >= 2200) {
         return {
@@ -111,17 +125,30 @@ class AiAppBrowserControls {
   final Future<void> Function()? refresh;
   final List<AiBrowserTab> Function() readTabs;
   int _revision = 0;
-  String _signature = '';
+  List<(String, bool, bool)>? _signature;
 
-  Map<String, Object?> status() {
-    final tabs = readTabs().map((tab) => tab.describe()).toList();
-    final signature = jsonEncode([
-      for (final t in tabs) [t['tabId'], t['active'], t['canGoBack']],
-    ]);
-    if (signature != _signature) {
+  void _trackTabs(List<(String, bool, bool)> signature) {
+    if (!listEquals(_signature, signature)) {
       _signature = signature;
       _revision++;
     }
+  }
+
+  List<AiBrowserTab> _tabsForAction() {
+    final tabs = readTabs();
+    _trackTabs([
+      for (final tab in tabs)
+        (tab.id, tab.active, tab.active && tab.controls.snapshot['canGoBack'] == true),
+    ]);
+    return tabs;
+  }
+
+  Map<String, Object?> status() {
+    final tabs = readTabs().map((tab) => tab.describe()).toList();
+    _trackTabs([
+      for (final t in tabs)
+        (t['tabId'] as String, t['active'] == true, t['canGoBack'] == true),
+    ]);
     return {
       'available': tabs.isNotEmpty,
       'revision': _revision,
@@ -160,8 +187,8 @@ class AiAppBrowserControls {
     int remainingMs() =>
         budget - max<int>(waited, watch.elapsedMilliseconds);
 
+    AiActionInvocation.checkActive();
     while (true) {
-      checkTab();
       var remaining = remainingMs();
       if (remaining <= 0) return pending;
       var delay = 160;
@@ -191,6 +218,7 @@ class AiAppBrowserControls {
       }
       delay = min<int>(delay, remaining);
       await Future<void>.delayed(Duration(milliseconds: delay));
+      checkTab();
       waited += delay;
     }
   }
@@ -214,31 +242,32 @@ class AiAppBrowserControls {
       final watch = Stopwatch()..start();
       while (true) {
         AiActionInvocation.checkActive();
-        final tab = readTabs().where((t) => t.id == id).firstOrNull;
+        final tab = _mobileTab(id);
         if (tab == null || !tab.active) {
           throw const AiToolException('controls_stale', '网页已切换，请核对当前标签');
         }
-        final state = tab.describe();
+        final state = tab.controls.snapshot;
         if (state['loadFailed'] == true) {
           throw const AiToolException('browser_load_failed', '网页加载失败，请核对网页地址和连接状态');
         }
-        if (state['loaded'] == true || watch.elapsedMilliseconds >= 2200) {
-          _last = {'tabId': id, 'openedTab': state, 'next': 'browser.read'};
+        if ((state['ready'] == true && state['loaded'] == true) ||
+            watch.elapsedMilliseconds >= 2200) {
+          _last = {'tabId': id, 'openedTab': tab.describe(), 'next': 'browser.read'};
           break;
         }
         await Future<void>.delayed(const Duration(milliseconds: 80));
       }
       return;
     }
-    final tab = readTabs()
-        .where((t) => t.id == args['tabId'] && t.active)
-        .firstOrNull;
-    if (tab == null || !tab.controls.mobileReady) {
+    final id = args['tabId'];
+    final tab = id is String ? _mobileTab(id) : null;
+    if (tab == null || !tab.active || !tab.controls.mobileReady) {
       throw const AiToolException('controls_stale', '请核对当前标签并等待原网页就绪');
     }
-    bool currentTab() => readTabs().any(
-      (t) => t.id == tab.id && t.active && identical(t.controls, tab.controls),
-    );
+    bool currentTab() {
+      final current = _mobileTab(tab.id);
+      return current != null && current.active && identical(current.controls, tab.controls);
+    }
     final popup = operation == 'click' ? Completer<String>() : null;
     if (popup != null) _popups[tab.id] = popup;
     try {
@@ -282,7 +311,7 @@ class AiAppBrowserControls {
               (result['children'] as List?)?.isNotEmpty != true &&
               loading.hasMatch(result['text']?.toString() ?? '');
           final pending = result['pending'] == true ||
-              (result.containsKey('readyState') && tab.describe()['loading'] == true);
+              (result.containsKey('readyState') && tab.controls.snapshot['loading'] == true);
           if (dialog && (!empty || watch.elapsedMilliseconds >= 900)) break;
           if (!empty && !pending && (stable > 0 || !result.containsKey('readyState'))) break;
           if (watch.elapsedMilliseconds >= 6000) {
@@ -311,8 +340,15 @@ class AiAppBrowserControls {
           (result['blockedFrames'] as num? ?? 0) > 0) {
         result = {...result, 'frameStatus': '部分子页面的内容无法直接读取，加载情况未知。'};
       }
+      var localChange = false;
+      if (result['localChange'] == true) {
+        result = Map.of(result)..remove('localChange');
+        final state = tab.controls.snapshot;
+        localChange = state['ready'] == true && state['loaded'] == true &&
+            state['loading'] == false && state['loadFailed'] != true;
+      }
       if (popup != null &&
-          (popup.isCompleted || result['dispatched'] == true)) {
+          (popup.isCompleted || (result['dispatched'] == true && !localChange))) {
         final opened = await popup.future.timeout(
           const Duration(milliseconds: 1000),
           onTimeout: () => '',
@@ -385,7 +421,7 @@ class AiAppBrowserControls {
               : AiActionKind.button,
           isAvailable: () =>
               op == 'open' ||
-              readTabs().any((tab) => tab.active && tab.controls.mobileReady),
+              _mobileTab(null)?.controls.mobileReady == true,
           arguments: [
             if (op == 'open')
               AiActionArgument(
@@ -486,11 +522,11 @@ class AiAppBrowserControls {
       throw const AiToolException('invalid_arguments', '网页标签参数不正确');
     }
     await refresh?.call();
-    final state = status();
-    if (operation != 'select' && args['revision'] != state['revision']) {
+    final tabs = _tabsForAction();
+    if (operation != 'select' && args['revision'] != _revision) {
       throw const AiToolException('controls_stale', '网页标签已变化，请重新读取');
     }
-    final tab = readTabs().where((tab) => tab.id == args['tabId']).firstOrNull;
+    final tab = tabs.where((tab) => tab.id == args['tabId']).firstOrNull;
     if (tab == null) throw const AiToolException('controls_stale', '网页标签已关闭');
     if (operation == 'close') {
       await tab.close();
@@ -501,8 +537,9 @@ class AiAppBrowserControls {
         throw const AiToolException('control_unavailable', '网页当前不能后退');
       }
       await tab.beforeBack();
-      if (status()['revision'] != args['revision'] ||
-          !readTabs().any(
+      final currentTabs = _tabsForAction();
+      if (_revision != args['revision'] ||
+          !currentTabs.any(
             (current) =>
                 current.id == tab.id &&
                 current.active &&

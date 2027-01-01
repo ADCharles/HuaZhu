@@ -930,7 +930,7 @@ extension _AppShellAi on _AppShellState {
     invoke: (args) async {
       _dismissAiPage();
       _aiAttribution!.bindPage(features: _aiPageFeatures);
-      await _aiControls!.invoke(args);
+      await _aiControls!.invoke(args, frameHandledByCaller: true);
       _aiAttribution!.bindPage(features: _aiPageFeatures);
       await WidgetsBinding.instance.endOfFrame;
     },

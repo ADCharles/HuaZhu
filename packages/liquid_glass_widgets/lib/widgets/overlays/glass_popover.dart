@@ -301,7 +301,7 @@ class GlassPopover extends StatefulWidget {
   /// The glyph of a glass trigger. The morph surface supplies its only rim.
   final Widget? sourceForeground;
 
-  /// Scales the glyph and lens travel together, without changing their size or timing.
+  /// Scales the source and lens travel together without changing size or timing.
   final double sourceReturnDistanceFactor;
   final List<BoxShadow>? sourceShadow;
   final bool inScene;

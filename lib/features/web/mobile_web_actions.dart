@@ -3,7 +3,7 @@ import 'dart:convert';
 /// Only structured arguments cross the model boundary. Node references are
 /// revalidated in the same JS turn as the requested action.
 String mobileWebScript(Map<String, Object?> input) =>
-    '(() => {const arg = ${jsonEncode(input)};\n$_body';
+    '(() => {const arg = ${jsonEncode(input)};\n$_body})()';
 
 const _surface = r'''
 function* points(doc,node){
@@ -90,7 +90,9 @@ function activeDialog(doc){
 }
 ''';
 
-const _body = _surface + r'''
+const _body = _surface + _actions;
+
+const _actions = r'''
 const fail = error => ({error});
 if (!/^https?:$/.test(location.protocol)) return fail('unsupported_page');
 const clean = s => String(s || '').replace(/\s+/g,' ').trim().slice(0,120)
@@ -231,8 +233,11 @@ let chars=0, blockedFrames=0, limited=false, dialogInfo=null;
 const refKey=Symbol.for('huazhu.mobile.controlRefs');
 const offset=arg.offset||0;
 const settling=arg.android && arg.op==='read';
-const acting=arg.android && (arg.op==='click'||arg.op==='fill');
-const targetFrame=acting ? Number(arg.ref?.split('.')[0]) : -1;
+const acting=arg.op==='click'||arg.op==='fill';
+const targeted=acting || arg.op==='scroll';
+const targetFrame=acting ? Number(arg.ref?.split('.')[0]) : Number(arg.frame||0);
+if(targeted && (!Number.isInteger(targetFrame) || targetFrame<0 || targetFrame>=64))
+  return fail('stale_element');
 let retryAfter=0;
 if(settling && document.readyState!=='complete')
   return {pending:true,readyState:document.readyState};
@@ -243,23 +248,27 @@ if(settling){
     if(remaining>0)return {pending:true,readyState:document.readyState,retryAfter:Math.ceil(remaining)};
   }
 }
-for(const doc of docs){
+// Assign the same breadth-first indexes as a read, stopping at the requested document.
+for(const [index,doc] of docs.entries()){
+  if(targeted && docs.length>targetFrame && index!==targetFrame) continue;
   const dialog=activeDialog(doc);
-  dialogs.push(dialog);
+  dialogs[index]=dialog;
+  if(targeted && index===targetFrame) break;
   if(settling) retryAfter=Math.max(retryAfter,readDelay(doc,dialog||doc.body,dialog));
   for(const frame of (dialog||doc).querySelectorAll('iframe')){
     if(docs.length<64 && frame.contentDocument && visible(frame) && hit(doc,frame))
       docs.push(frame.contentDocument);
     else blockedFrames++;
+    if(targeted && docs.length>targetFrame) break;
   }
 }
 if(retryAfter) return {pending:true,readyState:document.readyState,retryAfter};
 // A child dialog must not fall behind the parent's first page of controls.
-const order=docs.map((_,i)=>i).sort((a,b)=>Number(!!dialogs[b])-Number(!!dialogs[a]));
+if(targeted && !docs[targetFrame])return fail('stale_element');
+const order=targeted ? [targetFrame] :
+  docs.map((_,i)=>i).sort((a,b)=>Number(!!dialogs[b])-Number(!!dialogs[a]));
 for(const d of order){
   const doc=docs[d], win=doc.defaultView, dialog=dialogs[d];
-  if(acting && d!==targetFrame) continue;
-  if(arg.android && arg.op==='scroll' && d!==(arg.frame||0)) continue;
   if(!doc.body || !win) continue;
   const scope=dialog||doc.body;
   const version=hash(win.location.href+'|'+win.performance.timeOrigin);
@@ -291,14 +300,19 @@ for(const d of order){
         el=el.parentElement;
       }
     }
-    if(dialog){
-      for(const el of dialog.querySelectorAll('*')){
-        if(canScroll(el) && /auto|scroll/.test(win.getComputedStyle(el)[horizontal?'overflowX':'overflowY']) && hit(doc,el))
-          candidates.add(el);
+    function* scrollTargets(){
+      yield* candidates;
+      if(dialog){
+        const walk=doc.createTreeWalker(dialog,NodeFilter.SHOW_ELEMENT);
+        for(let el=walk.nextNode();el;el=walk.nextNode()){
+          if(!candidates.has(el) && canScroll(el) &&
+             /auto|scroll/.test(win.getComputedStyle(el)[horizontal?'overflowX':'overflowY']) && hit(doc,el))
+            yield el;
+        }
       }
+      if(root && !candidates.has(root)) yield root;
     }
-    if(root) candidates.add(root);
-    for(const target of candidates){
+    for(const target of scrollTargets()){
       if(!canScroll(target)) continue;
       const before=target[prop];
       const amount=sign*Math.round((horizontal?target.clientWidth:target.clientHeight)*.8);
@@ -330,7 +344,7 @@ for(const d of order){
   });
   let n; const rows=new WeakSet(),delegates=new WeakSet();
   while(n=saved ? path.pop() : walk.nextNode()){
-    if(settling && limited && chars>=2200)break;
+    if(limited && chars>=2200)break;
     if(n.nodeType===3){
       if(arg.op!=='read' || chars>=2200 || !n.data.slice(0,512).trim()) continue;
       const p=n.parentElement;
@@ -390,7 +404,7 @@ for(const d of order){
       n.dataset?.id,n.dataset?.href,n.getAttribute('data-key'),n.getAttribute('onclick'),
       n.matches('input,select,textarea')?'':n.textContent.slice(0,512)].join('|'));
     if(arg.op==='read'){
-      if(settling && typeof WeakRef==='function' && items.length>=offset && items.length<offset+20){
+      if(typeof WeakRef==='function' && items.length>=offset && items.length<offset+20){
         const targets=refs.targets??(refs.targets=new Map());
         const id=refs.nodes.get(n);
         targets.delete(id);
@@ -430,7 +444,16 @@ for(const d of order){
     if(arg.op==='click'){
       if(n.matches('a[href]') && !/^(https?|javascript):$/.test(n.protocol)) return fail('unsupported_link');
       const clickable=target.el instanceof win.HTMLElement ? target.el : n;
+      const toggle=n.matches('input[type=checkbox],input[type=radio]') ? n :
+        n.matches('summary') && n.parentElement?.localName==='details' ? n.parentElement : null;
+      const local=toggle && doc.readyState==='complete' && !n.onclick && !n.onchange &&
+        !clickable.closest('a,button,[onclick],[onchange],[formtarget],[data-href],[role=link]');
+      const prop=toggle===n ? 'checked' : 'open';
+      const before=local && toggle[prop], url=local && win.location.href;
       clickable.click();
+      if(local && n.isConnected && n.ownerDocument===doc && toggle.isConnected &&
+         doc.readyState==='complete' && win.location.href===url && toggle[prop]===!before)
+        return {dispatched:true,label,localChange:true};
     }else if(arg.op==='fill'){
       if(n.readOnly || !n.matches('input,textarea,select') ||
          !['text','search','email','tel','number','url','textarea','select-one'].includes(type)) return fail('not_editable');
@@ -453,7 +476,6 @@ const pending=!settling && (document.readyState!=='complete'||Array.from(documen
   '[aria-busy="true"],[role="progressbar"],.loading,.spinner')).slice(0,20).some(visible));
 return {pending,readyState:document.readyState,...(settling?{settled:true}:{}),...(dialogInfo?{dialog:dialogInfo}:{}),selected,text:lines.join('\n'),items:items.slice(offset,offset+20),
   nextOffset:items.length>offset+20?offset+20:null,limited,blockedFrames,frames:docs.length};
-})()
 ''';
 
 String mobileFrameListener(String token) =>
@@ -467,7 +489,7 @@ String mobileFrameListener(String token) =>
        !event.ports[0] || !event.origin.startsWith('https://') ||
        !event.origin.endsWith('.chaoxing.com')) return;
     const port = event.ports[0];
-    const run=arg=>(()=>{$_body;
+    const run=arg=>{$_body};
     let pending;
     port.onmessage = ({data}) => {
       if(!data || data.key !== key) return;
@@ -494,20 +516,22 @@ String mobileFrameListener(String token) =>
 String mobileFrameCall(Map<String, Object?> args, String token) =>
     '''
 const arg=${jsonEncode(args)}, key=${jsonEncode(token)};
-const local=()=>{return ${mobileWebScript(args)};};
-if(location.protocol!=='https:' || !location.hostname.endsWith('.chaoxing.com'))return local();
 $_surface
+const local=()=>{$_actions};
+const id=Number(arg.ref?.split('.')[0] || arg.frame || 0);
+if(!Number.isInteger(id) || id<0)return {error:'stale_element'};
+if(location.protocol!=='https:' || !location.hostname.endsWith('.chaoxing.com') ||
+   (arg.op!=='read' && id<100))return local();
+const output=id<100 ? local() : null;
+if(output && !output.items)return output;
 const frames=Array.from(document.querySelectorAll('iframe')).filter(f=>f.contentWindow &&
   !f.contentDocument && visible(f));
-function reachable(frame){
-  const dialog=activeDialog(document);
+function reachable(frame,dialog=activeDialog(document)){
   return frame.isConnected && (!dialog || dialog.contains(frame)) &&
     Array.from(points(document,frame)).some(([x,y])=>document.elementFromPoint(x,y)===frame);
 }
-const id=Number(arg.ref?.split('.')[0] || arg.frame || 0);
-if(arg.op!=='read' && id<100)return local();
-async function connect(frame) {
-  if(!reachable(frame))return {error:'obscured'};
+async function connect(frame,dialog) {
+  if(!reachable(frame,dialog))return {error:'obscured'};
   const pair=new MessageChannel(), port=pair.port1;
   return new Promise(resolve=>{
     const finish=data=>{clearTimeout(timer);port.close();resolve(data);};
@@ -537,9 +561,9 @@ if(id>=100){
   if(result.items) for(const item of result.items)item.ref=id+'.'+item.ref;
   return result;
 }
-const output=local();
-if(!output.items || !frames.length)return output;
-const responses=await Promise.all(frames.slice(0,12).map(connect));
+if(!frames.length)return output;
+const dialog=activeDialog(document);
+const responses=await Promise.all(frames.slice(0,12).map(frame=>connect(frame,dialog)));
 if(arg.android && responses.some(data=>data?.pending))
   return {pending:true,readyState:document.readyState,
     retryAfter:Math.max(160,...responses.map(data=>Number(data?.retryAfter)||0))};

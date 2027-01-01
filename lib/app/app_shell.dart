@@ -1669,7 +1669,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   Widget get _rootPages => _buildRootPage(_selected);
 
-  Widget _buildRootPage(AppTab tab, {bool settingsDirectory = false, ({SettingsSection? section, ValueChanged<SettingsSection> select, VoidCallback back, ValueChanged<bool> manage})? sheet}) {
+  Widget _buildRootPage(AppTab tab, {bool settingsDirectory = false, ({SettingsSection? section, bool hasParent, ValueChanged<SettingsSection> select, VoidCallback back, ValueChanged<bool> manage})? sheet}) {
     if (tab == AppTab.calendar) {
       final diaryAccount = _runtime.activeAccount?.studentId ?? '';
       if (!BusinessAccess.home) return const FeatureUnavailable(RemoteFeature.calendar,inline:true);
@@ -1925,6 +1925,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             (settingsDirectory || !_mobileDetailTabs.contains(AppTab.settings)),
         onSelectSection: sheet?.select ?? (_desktopShell ? null : _openMobileSettings),
         onSectionBack: sheet?.back ?? (_desktopShell ? null : _mobileBack),
+        sheetHasParent: sheet?.hasParent ?? false,
         visible: sheet != null ||
             _selected == AppTab.settings &&
             (_desktopShell ||

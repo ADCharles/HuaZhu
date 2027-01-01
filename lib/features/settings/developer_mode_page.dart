@@ -12,7 +12,13 @@ import 'package:flutter/services.dart';
 import '../../data/developer_api_config.dart';
 import '../../theme/ecjtu_theme.dart';
 import '../../theme/ecjtu_glass.dart';
+import 'package:flutter/cupertino.dart' show CupertinoIcons, CupertinoSheetRoute;
+import '../../widgets/ecjtu_flat_rectangle.dart';
+import '../../widgets/ecjtu_mobile_shell.dart' show EcjtuMobileCell;
 import '../../widgets/mobile_chrome_button.dart';
+import '../../widgets/mobile_glass_search.dart';
+import '../../widgets/mobile_sheet.dart' show mobileSheetColor;
+import '../../widgets/mobile_sheet_header.dart';
 import 'settings_rows.dart';
 import '../../widgets/ecjtu_widgets.dart';
 import '../arrangement/arrangement_controls.dart';
@@ -29,13 +35,42 @@ class DeveloperModePage extends StatefulWidget {
   const DeveloperModePage({
     super.key,
     this.inspectAiCatalog,
+    this.controller,
     this.showRetiredMobileApps = false,
     this.onRetiredMobileAppsChanged,
     required this.onOpenExistingControls,
   });
+  final ScrollController? controller;
   final VoidCallback onOpenExistingControls;
   final bool showRetiredMobileApps;
   final ValueChanged<bool>? onRetiredMobileAppsChanged;
+
+  static Widget topAction(ScrollController controller) => Builder(
+    builder: (context) => Tooltip(
+      message: '回到顶部',
+      child: MobileChromeButton(
+        icon: Icon(
+          Icons.vertical_align_top_rounded,
+          size: 22,
+          color: MobileChromeButton.ink(context),
+        ),
+        onTap: () => _toTop(context, controller),
+      ),
+    ),
+  );
+
+  static void _toTop(BuildContext context, ScrollController controller) {
+    if (!controller.hasClients) return;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      controller.jumpTo(0);
+    } else {
+      controller.animateTo(
+        0,
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
 
   @override
   State<DeveloperModePage> createState() => _DeveloperModePageState();
@@ -43,8 +78,11 @@ class DeveloperModePage extends StatefulWidget {
 
 class _DeveloperModePageState extends State<DeveloperModePage> {
   final _search = TextEditingController();
-  final _list = ScrollController();
-  String _category = '全部';
+  late final _list = widget.controller ?? ScrollController();
+  final _category = ValueNotifier<String>('全部');
+  final _query = ValueNotifier<String>('');
+  late final _filtersChanged = Listenable.merge([_category, _query]);
+  final _searchFocus = FocusNode();
   bool _agentBoundaryTest = false;
   late bool _showRetired = widget.showRetiredMobileApps;
   @override
@@ -82,7 +120,10 @@ class _DeveloperModePageState extends State<DeveloperModePage> {
   @override
   void dispose() {
     _search.dispose();
-    _list.dispose();
+    _category.dispose();
+    _query.dispose();
+    _searchFocus.dispose();
+    if (widget.controller == null) _list.dispose();
     super.dispose();
   }
 
@@ -689,8 +730,8 @@ class _DeveloperModePageState extends State<DeveloperModePage> {
     final colors = EcjtuGlass.of(context);
     final canShowRetired = widget.onRetiredMobileAppsChanged != null;
     Widget group(List<Widget> rows) => Material(
-      color: colors.card,
-      borderRadius: BorderRadius.circular(colors.mobile ? 16 : 10),
+      color: colors.mobile ? EcjtuColors.surfaceFor(context) : colors.card,
+      borderRadius: BorderRadius.circular(colors.mobile ? 18 : 10),
       clipBehavior: Clip.antiAlias,
       child: Column(children: rows),
     );
@@ -746,22 +787,44 @@ class _DeveloperModePageState extends State<DeveloperModePage> {
           ]),
           const SizedBox(height: 14),
         ],
-        group([
-          if (AppEdition.isDevelopment) ...[
-            action(Icons.notes_rounded, '系统提示词', _editSystemPrompts),
-            Divider(height: 1, indent: 48, color: colors.panelBorder),
-          ],
-          action(Icons.tune_rounded, '其他设置', widget.onOpenExistingControls),
-        ]),
-        const SizedBox(height: 12),
-        Wrap(
-          spacing: 10,
-          runSpacing: 8,
-          children: [
-            _action('复制配置', _copyConfiguration),
-            _action('恢复默认', _restore),
-          ],
-        ),
+        if (colors.mobile)
+          group([
+            if (AppEdition.isDevelopment)
+              EcjtuMobileCell(
+                label: '系统提示词',
+                onTap: _editSystemPrompts,
+                showBottomBorder: true,
+              ),
+            EcjtuMobileCell(
+              label: '其他设置',
+              onTap: widget.onOpenExistingControls,
+              showBottomBorder: true,
+            ),
+            EcjtuMobileCell(
+              label: '复制配置',
+              onTap: _copyConfiguration,
+              showBottomBorder: true,
+            ),
+            EcjtuMobileCell(label: '恢复默认', onTap: _restore),
+          ])
+        else ...[
+          group([
+            if (AppEdition.isDevelopment) ...[
+              action(Icons.notes_rounded, '系统提示词', _editSystemPrompts),
+              Divider(height: 1, indent: 48, color: colors.panelBorder),
+            ],
+            action(Icons.tune_rounded, '其他设置', widget.onOpenExistingControls),
+          ]),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            children: [
+              _action('复制配置', _copyConfiguration),
+              _action('恢复默认', _restore),
+            ],
+          ),
+        ],
         const SizedBox(height: 16),
       ],
     );
@@ -769,23 +832,23 @@ class _DeveloperModePageState extends State<DeveloperModePage> {
 
   final _filterKey = GlobalKey();
 
-  void _showMatches() {
+  void _showDesktopMatches() {
     final filter = _filterKey.currentContext;
     if (filter != null) {
       Scrollable.ensureVisible(filter, alignment: 0);
     }
   }
 
-  Widget _filters() {
+  Widget _desktopFilters() {
     final category = EcjtuSelectBox<String>(
       compactMenu: true,
-      value: _category,
+      value: _category.value,
       items: _categories,
       labelBuilder: (value) => value,
       height: 42,
       onChanged: (value) {
-        setState(() => _category = value);
-        _showMatches();
+        setState(() => _category.value = value);
+        _showDesktopMatches();
       },
     );
     final search = EcjtuTextField(
@@ -798,7 +861,7 @@ class _DeveloperModePageState extends State<DeveloperModePage> {
       ),
       onChanged: (_) {
         setState(() {});
-        _showMatches();
+        _showDesktopMatches();
       },
       decoration: _inputDecoration(
         '搜索名称、用途或地址',
@@ -837,19 +900,6 @@ class _DeveloperModePageState extends State<DeveloperModePage> {
     );
   }
 
-  void _toTop() {
-    if (!_list.hasClients) return;
-    if (MediaQuery.disableAnimationsOf(context)) {
-      _list.jumpTo(0);
-      return;
-    }
-    _list.animateTo(
-      0,
-      duration: const Duration(milliseconds: 260),
-      curve: Curves.easeOutCubic,
-    );
-  }
-
   Widget _recordRow({
     required String title,
     required String purpose,
@@ -857,7 +907,30 @@ class _DeveloperModePageState extends State<DeveloperModePage> {
     required VoidCallback onTap,
     bool observed = false,
     bool modified = false,
+    bool last = false,
   }) {
+    if (EcjtuMetrics.phoneLayout(context)) {
+      return Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: onTap,
+          child: SettingsRow(
+            title: [
+              title,
+              if (modified) '已修改',
+              if (observed) '本次已请求',
+            ].join(' · '),
+            detail: '$purpose\n$value',
+            showBottomBorder: !last,
+            trailing: Icon(
+              CupertinoIcons.chevron_forward,
+              size: 16,
+              color: EcjtuGlass.of(context).muted,
+            ),
+          ),
+        ),
+      );
+    }
     final ink = EcjtuColors.textFor(context);
     final muted = EcjtuColors.mutedFor(context);
     return InkWell(
@@ -944,33 +1017,194 @@ class _DeveloperModePageState extends State<DeveloperModePage> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final query = _search.text.trim().toLowerCase();
+  Widget _records(String category, String query, {required bool mobile}) {
+    final colors = EcjtuGlass.of(context);
     final routes = DeveloperApiConfig.endpoints.where((url) {
-      final info = describeDeveloperEndpoint(url);
       final categoryMatches =
-          _category == '全部' ||
-          (_category == '本次请求' && DeveloperApiConfig.wasObserved(url)) ||
-          (_category == '交大主页' && DeveloperApiConfig.isCampusRequest(url)) ||
-          _categoryOf(url) == _category;
-      final textMatches =
-          query.isEmpty ||
-          '$url ${info.title} ${info.purpose}'.toLowerCase().contains(query);
-      return categoryMatches && textMatches;
+          category == '全部' ||
+          (category == '本次请求' && DeveloperApiConfig.wasObserved(url)) ||
+          (category == '交大主页' && DeveloperApiConfig.isCampusRequest(url)) ||
+          _categoryOf(url) == category;
+      if (!categoryMatches || query.isEmpty) return categoryMatches;
+      final info = describeDeveloperEndpoint(url);
+      return '$url ${info.title} ${info.purpose}'.toLowerCase().contains(query);
     }).toList();
-    final mobileKeys = (_category == '全部' || _category == '移动华交')
+    final mobileKeys = (category == '全部' || category == '移动华交')
         ? DeveloperApiConfig.mobileDefaults.keys.where((key) {
+            if (query.isEmpty) return true;
             final info = mobileIdentityDescriptions[key]!;
-            return query.isEmpty ||
-                '$key ${info.title} ${info.purpose} ${DeveloperApiConfig.savedMobileValue(key)}'
+            return '$key ${info.title} ${info.purpose} ${DeveloperApiConfig.savedMobileValue(key)}'
                     .toLowerCase()
                     .contains(query);
           }).toList()
         : <String>[];
-    final mobile = EcjtuMetrics.phoneLayout(context);
-    final colors = EcjtuGlass.of(context);
     final count = mobileKeys.length + routes.length;
+    if (count == 0) {
+      return SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            '没有匹配的接口',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: colors.muted),
+          ),
+        ),
+      );
+    }
+    final list = SliverList.builder(
+      itemCount: count,
+      itemBuilder: (context, index) {
+        if (index < mobileKeys.length) {
+          final key = mobileKeys[index];
+          final info = mobileIdentityDescriptions[key]!;
+          final value = DeveloperApiConfig.savedMobileValue(key);
+          return _recordRow(
+            last: index == count - 1,
+            title: '移动华交 · ${info.title}',
+            purpose: info.purpose,
+            value: value,
+            modified: value != DeveloperApiConfig.mobileDefaults[key],
+            onTap: () => _editMobile(key),
+          );
+        }
+        final source = routes[index - mobileKeys.length];
+        final info = describeDeveloperEndpoint(source);
+        final custom = DeveloperApiConfig.savedRoutes[source];
+        final methods = DeveloperApiConfig.observedMethods(source);
+        return _recordRow(
+          last: index == count - 1,
+          title: methods.isEmpty
+              ? info.title
+              : '$methods · ${info.title}',
+          purpose: info.purpose,
+          value: custom ?? source,
+          observed: DeveloperApiConfig.wasObserved(source),
+          modified: custom != null,
+          onTap: () => _editEndpoint(source),
+        );
+      },
+    );
+    if (!mobile) return list;
+    return DecoratedSliver(
+      decoration: EcjtuFlatRectangle(
+        color: EcjtuColors.surfaceFor(context),
+        radius: 18,
+      ),
+      sliver: list,
+    );
+  }
+
+  void _updateQuery(String value) => _query.value = value.trim().toLowerCase();
+
+  Widget _mobileList(BuildContext context) {
+    final sheet = CupertinoSheetRoute.hasParentSheet(context);
+    final colors = EcjtuGlass.of(context);
+    final background = sheet ? mobileSheetColor(context) : colors.mobileCanvas;
+    final metrics = EcjtuMetrics.columnForContext(
+      context,
+      MediaQuery.sizeOf(context),
+    );
+    final search = MobileGlassSearch(
+      controller: _search,
+      placeholder: '搜索名称、用途或地址',
+      focusNode: _searchFocus,
+      onChanged: _updateQuery,
+    );
+    return Padding(
+      padding: EdgeInsets.only(
+        top: sheet ? MobileSheetViewport.inset - metrics.topPadding : 0,
+      ),
+      child: NotificationListener<ScrollStartNotification>(
+        onNotification: (event) {
+          if (event.dragDetails != null &&
+              event.metrics.axis == Axis.vertical &&
+              _searchFocus.hasFocus) {
+            _searchFocus.unfocus();
+          }
+          return false;
+        },
+        child: EcjtuPageSlivers(
+          controller: _list,
+          contentFrameMaxWidth: 1040,
+          slivers: [
+            SliverToBoxAdapter(child: _tools()),
+            SliverToBoxAdapter(
+              child: Material(
+                color: EcjtuColors.surfaceFor(context),
+                borderRadius: BorderRadius.circular(18),
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  children: [
+                    EcjtuMobileCell(
+                      label: '添加 API',
+                      onTap: _addEndpoint,
+                      showBottomBorder: true,
+                    ),
+                    SettingsRow(
+                      title: '接口配置',
+                      detail: '接口设置重启应用后生效。',
+                      showBottomBorder: false,
+                      trailing: SizedBox(
+                        width: 150,
+                        child: ValueListenableBuilder<String>(
+                          valueListenable: _category,
+                          builder: (_, category, _) => EcjtuSelectBox<String>(
+                            compactMenu: true,
+                            value: category,
+                            items: _categories,
+                            labelBuilder: (value) => value,
+                            onChanged: (value) => _category.value = value,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            PinnedHeaderSliver(
+              child: ColoredBox(
+                color: background,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: search,
+                ),
+              ),
+            ),
+            ListenableBuilder(
+              listenable: _filtersChanged,
+              builder: (_, _) =>
+                  _records(_category.value, _query.value, mobile: true),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (EcjtuMetrics.phoneLayout(context)) {
+      final list = _mobileList(context);
+      if (widget.controller != null) return list;
+      return Scaffold(
+        backgroundColor: EcjtuGlass.of(context).mobileCanvas,
+        body: SafeArea(
+          child: Column(
+            children: [
+              MobileSheetHeader(
+                title: '开发者模式',
+                close: false,
+                onBack: () => Navigator.of(context).maybePop(),
+                trailing: DeveloperModePage.topAction(_list),
+              ),
+              Expanded(child: list),
+            ],
+          ),
+        ),
+      );
+    }
+    final colors = EcjtuGlass.of(context);
     return Scaffold(
       backgroundColor: EcjtuColors.pageFor(context),
       body: SafeArea(
@@ -978,12 +1212,7 @@ class _DeveloperModePageState extends State<DeveloperModePage> {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 1080),
             child: Padding(
-              padding: EdgeInsets.fromLTRB(
-                mobile ? 16 : 24,
-                mobile ? 8 : 20,
-                mobile ? 16 : 24,
-                8,
-              ),
+              padding: const EdgeInsets.fromLTRB(24, 20, 24, 8),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -991,21 +1220,10 @@ class _DeveloperModePageState extends State<DeveloperModePage> {
                     title: '开发者模式',
                     backTitle: '返回设置',
                     onBack: () => Navigator.of(context).pop(),
-                    trailing: mobile
-                        ? Tooltip(
-                            message: '回到顶部',
-                            child: MobileChromeButton(
-                              icon: const Icon(
-                                Icons.vertical_align_top_rounded,
-                                size: 22,
-                              ),
-                              onTap: _toTop,
-                            ),
-                          )
-                        : SmartWorkHeaderAction(
-                            label: '回到顶部',
-                            onPressed: _toTop,
-                          ),
+                    trailing: SmartWorkHeaderAction(
+                      label: '回到顶部',
+                      onPressed: () => DeveloperModePage._toTop(context, _list),
+                    ),
                   ),
                   const SizedBox(height: 12),
                   Expanded(
@@ -1049,60 +1267,13 @@ class _DeveloperModePageState extends State<DeveloperModePage> {
                               ),
                             ),
                             if (pane.maxHeight > 240)
-                              PinnedHeaderSliver(child: _filters())
+                              PinnedHeaderSliver(child: _desktopFilters())
                             else
-                              SliverToBoxAdapter(child: _filters()),
-                            if (count == 0)
-                              SliverToBoxAdapter(
-                                child: Padding(
-                                  padding: const EdgeInsets.all(24),
-                                  child: Text(
-                                    '没有匹配的接口',
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(color: colors.muted),
-                                  ),
-                                ),
-                              ),
-                            SliverList.builder(
-                              itemCount: count,
-                              itemBuilder: (context, index) {
-                                if (index < mobileKeys.length) {
-                                  final key = mobileKeys[index];
-                                  final info = mobileIdentityDescriptions[key]!;
-                                  return _recordRow(
-                                    title: '移动华交 · ${info.title}',
-                                    purpose: info.purpose,
-                                    value: DeveloperApiConfig.savedMobileValue(
-                                      key,
-                                    ),
-                                    modified:
-                                        DeveloperApiConfig.savedMobileValue(
-                                          key,
-                                        ) !=
-                                        DeveloperApiConfig.mobileDefaults[key],
-                                    onTap: () => _editMobile(key),
-                                  );
-                                }
-                                final source =
-                                    routes[index - mobileKeys.length];
-                                final info = describeDeveloperEndpoint(source);
-                                final custom =
-                                    DeveloperApiConfig.savedRoutes[source];
-                                final methods =
-                                    DeveloperApiConfig.observedMethods(source);
-                                return _recordRow(
-                                  title: methods.isEmpty
-                                      ? info.title
-                                      : '$methods · ${info.title}',
-                                  purpose: info.purpose,
-                                  value: custom ?? source,
-                                  observed: DeveloperApiConfig.wasObserved(
-                                    source,
-                                  ),
-                                  modified: custom != null,
-                                  onTap: () => _editEndpoint(source),
-                                );
-                              },
+                              SliverToBoxAdapter(child: _desktopFilters()),
+                            _records(
+                              _category.value,
+                              _search.text.trim().toLowerCase(),
+                              mobile: false,
                             ),
                           ],
                         );
@@ -1112,18 +1283,16 @@ class _DeveloperModePageState extends State<DeveloperModePage> {
                           ).copyWith(scrollbars: false),
                           child: list,
                         );
-                        final records = mobile
-                            ? content
-                            : EcjtuScrollbar(
-                                controller: _list,
-                                thumbVisibility: true,
-                                thickness: 8,
-                                radius: const Radius.circular(5),
-                                child: Padding(
-                                  padding: const EdgeInsets.only(right: 14),
-                                  child: content,
-                                ),
-                              );
+                        final records = EcjtuScrollbar(
+                          controller: _list,
+                          thumbVisibility: true,
+                          thickness: 8,
+                          radius: const Radius.circular(5),
+                          child: Padding(
+                            padding: const EdgeInsets.only(right: 14),
+                            child: content,
+                          ),
+                        );
                         if (!split) return records;
                         return Row(
                           crossAxisAlignment: CrossAxisAlignment.start,

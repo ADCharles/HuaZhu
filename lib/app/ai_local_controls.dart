@@ -2,9 +2,9 @@ import '../widgets/mobile_chrome_button.dart';
 import '../widgets/ecjtu_text_field.dart';
 import 'package:huazhu/widgets/ecjtu_text_context_menu.dart';
 import 'dart:async';
-import 'dart:convert';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart' show CupertinoButton, CupertinoSwitch;
 import '../widgets/ecjtu_mobile_shell.dart' show EcjtuMobileNavigationBar;
@@ -103,7 +103,6 @@ class AiLocalControls {
   final _pendingCallbacks = <(Element, String), Future<void>>{};
   final _uiInvocations = <_AiControlInvocation>{};
   static final _callbackZoneKey = Object();
-  Element? _activeSurface;
 
   List<Map<String, Object?>> get _navigation => [
     for (final c in _controls)
@@ -116,7 +115,7 @@ class AiLocalControls {
       AiControlsScope(wrapDialog: wrapDialog, child: child);
 
   Widget wrapDialog(BuildContext origin, Widget child) {
-    _discover();
+    _syncRoot(_ControlScan());
     return _AiLocalDialogSurface(
       adapter: this,
       origin: origin,
@@ -162,59 +161,47 @@ class AiLocalControls {
     _serial = 0;
     _root = null;
     _controls = [];
-    _activeSurface = null;
     ++_revision;
   }
 
-  Map<String, Object?> listControls() {
-    _discover();
+  Map<String, Object?> listControls({String query = '', int? limit}) {
+    _discover(_ControlScan());
+    final navigation = _navigation;
+    final filter = query.trim().toLowerCase();
+    final controls = <Map<String, Object?>>[];
+    var total = 0;
+    for (final control in _controls) {
+      if (filter.isNotEmpty &&
+          !'${control.label} ${control.texts}'.toLowerCase().contains(filter)) {
+        continue;
+      }
+      total++;
+      if (limit == null || controls.length < limit) {
+        controls.add(control.describe(_revision));
+      }
+    }
     return {
       'available': _root != null,
       'revision': _revision,
       'actionId': actionId,
-      if (_navigation.isNotEmpty) 'navigation': _navigation,
-      'controls': [
-        for (final control in _controls) control.describe(_revision),
-      ],
+      if (navigation.isNotEmpty) 'navigation': navigation,
+      if (limit != null) 'total': total,
+      'controls': controls,
     };
   }
 
   Map<String, Object?> readPage({int limit = 100}) {
-    _discover();
-    final root = _activeSurface;
+    final scan = _ControlScan();
+    final (root, viewport) = _discover(scan);
     final navigation = _navigation;
     final texts = <String>[for (final item in navigation) item['label'] as String];
-    final viewport = root == null ? null : _bounds(root.findRenderObject());
-    if (root != null && viewport != null) {
-      void visit(Element element) {
-        if (texts.length >= limit ||
-            !element.mounted ||
-            _blocked(element.widget) ||
-            _hidden(element.widget))
-          return;
-        final widget = element.widget;
-        if (widget is EcjtuMobileNavigationBar) return;
-        if (widget is TextField || widget is EditableText) return;
-        if (widget is Text || widget is RichText) {
-          if (!_visible(element, viewport)) return;
-          final raw = widget is Text
-              ? widget.data ?? widget.textSpan?.toPlainText() ?? ''
-              : (widget as RichText).text.toPlainText();
-          final value = _safeLabel(raw);
-          if (value.isNotEmpty && !texts.contains(value)) texts.add(value);
-          return;
-        }
-        element.visitChildren(visit);
-      }
-
-      visit(root);
-    }
+    final images = _readContent(scan, root, viewport, texts: texts, limit: limit);
     return {
       'available': root != null,
       'revision': _revision,
       'texts': texts,
       if (navigation.isNotEmpty) 'navigation': navigation,
-      'images': _pageImages().keys.indexed
+      'images': images.keys.indexed
           .map(
             (item) => {
               'id': item.$2,
@@ -227,36 +214,66 @@ class AiLocalControls {
   }
 
   Map<String, Element> _pageImages() {
-    final root = _activeSurface;
-    final viewport = root == null ? null : _bounds(root.findRenderObject());
+    final scan = _ControlScan();
+    final (root, viewport) = _resolveSurface(scan);
+    return _readContent(scan, root, viewport);
+  }
+
+  Map<String, Element> _readContent(
+    _ControlScan scan,
+    Element? root,
+    Rect? viewport, {
+    List<String>? texts,
+    int limit = 0,
+  }) {
     final images = <String, Element>{};
     if (root == null || viewport == null) return images;
-    void visit(Element element) {
-      if (images.length >= AiAttachmentReader.maxAttachments ||
+    final seen = texts?.toSet();
+    void visit(Element element, bool readText, bool readImages) {
+      readText = readText && texts != null && texts.length < limit;
+      readImages = readImages && images.length < AiAttachmentReader.maxAttachments;
+      if ((!readText && !readImages) ||
           !element.mounted ||
           _blocked(element.widget) ||
-          _hidden(element.widget))
+          _hidden(element.widget)) {
         return;
+      }
       final widget = element.widget;
-      if ((widget is EcjtuCachedImage ||
-              widget is Image && widget.image is MemoryImage) &&
-          _visible(element, viewport)) {
+      if (readText) {
+        if (widget is EcjtuMobileNavigationBar ||
+            widget is TextField || widget is EditableText) {
+          readText = false;
+        } else if (widget is Text || widget is RichText) {
+          if (_visible(scan, element, viewport)) {
+            final raw = widget is Text
+                ? widget.data ?? widget.textSpan?.toPlainText() ?? ''
+                : (widget as RichText).text.toPlainText();
+            final value = _safeLabel(raw);
+            if (value.isNotEmpty && seen!.add(value)) texts!.add(value);
+          }
+          readText = false;
+        }
+      }
+      if (readImages &&
+          (widget is EcjtuCachedImage || widget is Image && widget.image is MemoryImage) &&
+          _visible(scan, element, viewport)) {
         final id = (_ids[element] ??= {}).putIfAbsent(
           'image',
           () => 'im_${_nonce}_${(++_serial).toRadixString(16)}',
         );
         images[id] = element;
-        return;
+        readImages = false;
       }
-      element.visitChildren(visit);
+      if (readText || readImages) {
+        element.visitChildren((child) => visit(child, readText, readImages));
+      }
     }
 
-    visit(root);
+    visit(root, texts != null, true);
     return images;
   }
 
   Future<List<AiChatAttachment>> readImages(Map<String, Object?> args) async {
-    _discover();
     final visible = _pageImages();
     final requested =
         (args['imageIds'] as List?)?.cast<String>() ?? visible.keys.toList();
@@ -274,7 +291,6 @@ class AiLocalControls {
         final bytes = widget is EcjtuCachedImage
             ? await EcjtuImageCache.read(widget.url)
             : ((widget as Image).image as MemoryImage).bytes;
-        _discover();
         if (!element.mounted ||
             !identical(element.widget, widget) ||
             !identical(_pageImages()[id], element)) {
@@ -319,7 +335,10 @@ class AiLocalControls {
   Map<String, Object?> describe(String controlId, int revision) =>
       _resolve(controlId, revision).describe(_revision);
 
-  Future<void> invoke(Map<String, Object?> args) async {
+  Future<void> invoke(
+    Map<String, Object?> args, {
+    bool frameHandledByCaller = false,
+  }) async {
     if (args.keys.any(
           (key) => !const {'controlId', 'revision', 'value'}.contains(key),
         ) ||
@@ -334,13 +353,15 @@ class AiLocalControls {
     final id = args['controlId'] as String;
     final revision = args['revision'] as int;
     final value = args['value'] as String?;
-    final approved = _resolve(id, revision);
-    approved.validate(value);
+    final hook = beforeInvoke;
+    final approved = hook == null ? null : _resolve(id, revision);
+    approved?.validate(value);
 
     Future<void> dispatch() async {
-      await beforeInvoke?.call();
+      if (hook != null) await hook();
+      AiActionInvocation.checkActive();
       final fresh = _resolve(id, revision);
-      if (!identical(approved.element, fresh.element)) _stale();
+      if (approved != null && !identical(approved.element, fresh.element)) _stale();
       fresh.validate(value);
       if (_pendingCallbacks.containsKey((fresh.element, fresh.operation))) {
         throw const AiToolException('action_busy', '此控件的上一项操作仍在进行');
@@ -351,6 +372,9 @@ class AiLocalControls {
           () => fresh.apply(value),
           zoneValues: {_callbackZoneKey: invocation},
         );
+        if (fresh.operation == 'scroll' && !frameHandledByCaller) {
+          await WidgetsBinding.instance.endOfFrame;
+        }
       } finally {
         invocation.dispose();
       }
@@ -370,7 +394,7 @@ class AiLocalControls {
   }
 
   _Control _resolve(String id, int revision) {
-    _discover();
+    _discover(_ControlScan());
     if (revision != _revision) _stale();
     for (final control in _controls) {
       if (control.id == id) {
@@ -383,7 +407,7 @@ class AiLocalControls {
     _stale();
   }
 
-  void _discover() {
+  (Element?, Rect?) _syncRoot(_ControlScan scan) {
     final context = rootContext();
     Element? root = context is Element && context.mounted ? context : null;
     if (root != null) {
@@ -399,11 +423,16 @@ class AiLocalControls {
     }
     final viewport = root == null ? null : _bounds(root.findRenderObject());
     if (viewport == null || viewport.isEmpty) root = null;
-    if (root != null && !_visible(root, viewport!)) root = null;
+    if (root != null && !_visible(scan, root, viewport, bounds: viewport)) root = null;
     if (!identical(root, _root)) {
       reset();
       _root = root;
     }
+    return (root, viewport);
+  }
+
+  (Element?, Rect?) _resolveSurface(_ControlScan scan) {
+    final (root, viewport) = _syncRoot(scan);
     Element? surface = root;
     Rect? surfaceViewport = viewport;
     if (root != null) {
@@ -411,7 +440,7 @@ class AiLocalControls {
         if (!dialog.mounted) continue;
         final element = dialog.context as Element;
         final bounds = _bounds(element.findRenderObject());
-        if (bounds == null || !_visible(element, bounds)) continue;
+        if (bounds == null || !_visible(scan, element, bounds, bounds: bounds)) continue;
         surface =
             dialog.epoch == _nonce &&
                 dialog.admitted &&
@@ -422,7 +451,11 @@ class AiLocalControls {
         surfaceViewport = bounds;
       }
     }
-    _activeSurface = surface;
+    return (surface, surfaceViewport);
+  }
+
+  (Element?, Rect?) _discover(_ControlScan scan) {
+    final (surface, surfaceViewport) = _resolveSurface(scan);
     final found = <_Control>[];
     if (surface != null) {
       void visit(Element element) {
@@ -434,10 +467,10 @@ class AiLocalControls {
         final widget = element.widget;
         if (_supported(widget)) {
           // Own the subtree, including disabled controls' internal gestures.
-          if (!_visible(element, surfaceViewport!)) return;
+          if (!_visible(scan, element, surfaceViewport!)) return;
           if (widget is Scrollable || _typedControl(widget) || !_containsProtected(element)) {
-            final texts = _childrenTexts(element);
-            final label = _label(element, texts);
+            final texts = _childrenTexts(scan, element);
+            final label = _label(scan, element, texts);
             final nodes = _buildControls(element, label, texts);
             final ids = _ids[element] ??= {};
             for (final control in nodes) {
@@ -461,6 +494,7 @@ class AiLocalControls {
     }
     if (!_sameInventory(found, _controls)) ++_revision;
     _controls = found;
+    return (surface, surfaceViewport);
   }
 
   static bool _sameInventory(List<_Control> a, List<_Control> b) {
@@ -468,7 +502,7 @@ class AiLocalControls {
     for (var i = 0; i < a.length; ++i) {
       if (!identical(a[i].element, b[i].element) ||
           !identical(a[i].widget, b[i].widget) ||
-          a[i].signature != b[i].signature ||
+          !a[i].sameDescriptor(b[i]) ||
           !_sameBindings(a[i].bindings, b[i].bindings)) {
         return false;
       }
@@ -614,7 +648,12 @@ class AiLocalControls {
     return rect.isFinite ? rect : null;
   }
 
-  static bool _visible(Element element, Rect viewport) {
+  static bool _visible(
+    _ControlScan scan,
+    Element element,
+    Rect? viewport, {
+    Rect? bounds,
+  }) {
     final overlays = <RenderObject>{};
     element.visitAncestorElements((ancestor) {
       if (ancestor.widget is Overlay) {
@@ -624,9 +663,9 @@ class AiLocalControls {
       return true;
     });
     final render = element.findRenderObject();
-    final bounds = _bounds(render);
+    bounds ??= _bounds(render);
     if (bounds == null) return false;
-    var visible = bounds.intersect(viewport);
+    var visible = viewport == null ? bounds : bounds.intersect(viewport);
     RenderObject? child = render;
     while (child != null) {
       if ((child is RenderOffstage && child.offstage) ||
@@ -643,11 +682,12 @@ class AiLocalControls {
       if (parent == null) break;
       if (overlays.contains(parent)) {
         // Overlay keeps maintained opaque-route descendants mounted but offstage.
-        var onstage = false;
-        parent.visitChildrenForSemantics((candidate) {
-          if (identical(candidate, child)) onstage = true;
+        final onstage = scan.overlays.putIfAbsent(parent, () {
+          final children = Set<RenderObject>.identity();
+          parent.visitChildrenForSemantics(children.add);
+          return children;
         });
-        if (!onstage) return false;
+        if (!onstage.contains(child)) return false;
       }
       if (parent is RenderIndexedStack) {
         RenderBox? selected = parent.firstChild;
@@ -656,12 +696,15 @@ class AiLocalControls {
         }
         if (parent.index == null || !identical(selected, child)) return false;
       }
-      final clip = parent.describeApproximatePaintClip(child);
-      if (clip != null) {
-        visible = visible.intersect(
-          MatrixUtils.transformRect(parent.getTransformTo(null), clip),
-        );
+      var clip = scan.clips[child];
+      if (clip == null) {
+        final local = parent.describeApproximatePaintClip(child);
+        if (local != null) {
+          clip = MatrixUtils.transformRect(parent.getTransformTo(null), local);
+          scan.clips[child] = clip;
+        }
       }
+      if (clip != null) visible = visible.intersect(clip);
       if (parent is RenderView) {
         visible = visible.intersect(Offset.zero & parent.size);
       }
@@ -671,24 +714,24 @@ class AiLocalControls {
     return !visible.isEmpty;
   }
 
+  static final _spaces = RegExp(r'\s+');
+  static final _assetName = RegExp(
+    r'^\S+\.(?:svg|png|jpe?g|gif|webp|ico)$',
+    caseSensitive: false,
+  );
+  static final _address = RegExp(
+    r'(?:[a-z][a-z0-9+.-]*://|[a-z]:[\\/]|\\\\|(?:^|\s)/[\w.])',
+    caseSensitive: false,
+  );
+
   static String _safeLabel(String value) {
-    final text = value.replaceAll(RegExp(r'\s+'), ' ').trim();
-    if (RegExp(
-      r'^\S+\.(?:svg|png|jpe?g|gif|webp|ico)$',
-      caseSensitive: false,
-    ).hasMatch(text))
-      return '';
-    // Never turn a displayed URL or filesystem path into a tool argument/label.
-    if (RegExp(
-      r'(?:[a-z][a-z0-9+.-]*://|[a-z]:[\\/]|\\\\|(?:^|\s)/[\w.])',
-      caseSensitive: false,
-    ).hasMatch(text)) {
-      return '';
-    }
+    if (value.isEmpty) return '';
+    final text = value.replaceAll(_spaces, ' ').trim();
+    if (_assetName.hasMatch(text) || _address.hasMatch(text)) return '';
     return text.length <= 160 ? text : text.substring(0, 160);
   }
 
-  static List<String> _childrenTexts(Element owner) {
+  static List<String> _childrenTexts(_ControlScan scan, Element owner) {
     final texts = <String>[];
     final widget = owner.widget;
     final Widget? content = switch (widget) {
@@ -726,10 +769,11 @@ class AiLocalControls {
 
     findContent(owner);
     if (source == null) return texts;
-    return _localTexts(source!, owner: owner);
+    return _localTexts(scan, source!, owner: owner);
   }
 
   static List<String> _localTexts(
+    _ControlScan scan,
     Element source, {
     Element? owner,
     int maxDepth = 18,
@@ -749,8 +793,7 @@ class AiLocalControls {
         _ => '',
       };
       if (raw.isNotEmpty) {
-        final bounds = _bounds(element.findRenderObject());
-        if (bounds == null || !_visible(element, bounds)) return;
+        if (!_visible(scan, element, null)) return;
         final label = _safeLabel(raw);
         if (label.isNotEmpty && !texts.contains(label)) texts.add(label);
         if (label.isNotEmpty || widget is Text || widget is RichText) return;
@@ -771,7 +814,7 @@ class AiLocalControls {
     return texts;
   }
 
-  static String _label(Element element, List<String> texts) {
+  static String _label(_ControlScan scan, Element element, List<String> texts) {
     final widget = element.widget;
     String? own;
     if (widget is IconButton) own = widget.tooltip;
@@ -780,7 +823,10 @@ class AiLocalControls {
     if (widget is TextField) {
       own = widget.decoration?.labelText ?? widget.decoration?.hintText;
     }
-    if (own != null && _safeLabel(own).isNotEmpty) return _safeLabel(own);
+    if (own != null) {
+      final label = _safeLabel(own);
+      if (label.isNotEmpty) return label;
+    }
     String? nearby;
     var depth = 0;
     Element branch = element;
@@ -802,16 +848,24 @@ class AiLocalControls {
       }
       if (widget is Flex) {
         if (texts.isNotEmpty) return false;
-        final siblings = <Element>[];
-        parent.visitChildren(siblings.add);
-        final index = siblings.indexOf(branch);
+        final (siblings, positions) = scan.flexChildren.putIfAbsent(parent, () {
+          final children = <Element>[];
+          final indexes = Map<Element, int>.identity();
+          parent.visitChildren((child) {
+            indexes[child] = children.length;
+            children.add(child);
+          });
+          return (children, indexes);
+        });
+        final index = positions[branch];
+        if (index == null) return false;
         final candidates = [
           for (var offset = 1; offset <= 3; ++offset)
             if (index - offset >= 0) siblings[index - offset],
           if (index + 1 < siblings.length) siblings[index + 1],
         ];
         for (final sibling in candidates) {
-          final labels = _localTexts(sibling, maxDepth: 8, budget: 64);
+          final labels = _localTexts(scan, sibling, maxDepth: 8, budget: 64);
           if (labels.isNotEmpty) {
             nearby = labels.join(' · ');
             break;
@@ -907,7 +961,6 @@ class AiLocalControls {
                   .clamp(position.minScrollExtent, position.maxScrollExtent)
                   .toDouble(),
             );
-            await WidgetsBinding.instance.endOfFrame;
           },
           operation: 'scroll',
           bindings: [position],
@@ -1026,7 +1079,7 @@ class AiLocalControls {
           if (!choices.contains(value)) _invalid();
         }, (value) => _call(change, [choices.indexOf(value!)]),
           constraints: {
-            'choices': choices,
+            'choices': [...choices],
             if (selected >= 0 && selected < choices.length)
               'value': choices[selected],
           },
@@ -1035,11 +1088,12 @@ class AiLocalControls {
     }
     if (widget is EcjtuSelectBox) {
       final choices = <String>[];
+      final seen = <String>{};
       var valid = widget.items.isNotEmpty;
       for (final item in widget.items) {
         final raw = _selectLabel(widget, item);
         final safe = _safeLabel(raw);
-        if (safe.isEmpty || raw.length > 160 || choices.contains(raw)) {
+        if (safe.isEmpty || raw.length > 160 || !seen.add(raw)) {
           valid = false;
         }
         choices.add(safe.isEmpty ? '' : raw);
@@ -1219,6 +1273,14 @@ String _selectLabel(EcjtuSelectBox widget, Object? item) {
   return Function.apply(builder, [item]) as String;
 }
 
+// Geometry is valid only during one synchronous inspection. In particular,
+// never carry clips or overlay membership across an approval or async read.
+class _ControlScan {
+  final clips = Map<RenderObject, Rect>.identity();
+  final overlays = Map<RenderObject, Set<RenderObject>>.identity();
+  final flexChildren = Map<Element, (List<Element>, Map<Element, int>)>.identity();
+}
+
 class _Control {
   _Control({
     required this.element,
@@ -1246,7 +1308,24 @@ class _Control {
   final void Function(String?) validate;
   final Future<void> Function(String?) apply;
 
-  String get signature => jsonEncode(describe(0));
+  bool sameDescriptor(_Control other) {
+    if (id != other.id || type != other.type || label != other.label ||
+        enabled != other.enabled || operation != other.operation ||
+        !listEquals(texts, other.texts) ||
+        constraints.length != other.constraints.length) {
+      return false;
+    }
+    for (final key in constraints.keys) {
+      if (!other.constraints.containsKey(key)) return false;
+      final a = constraints[key], b = other.constraints[key];
+      if (a is List && b is List) {
+        if (!listEquals(a, b)) return false;
+      } else if (a != b || a.runtimeType != b.runtimeType) {
+        return false;
+      }
+    }
+    return true;
+  }
 
   Map<String, Object?> describe(int revision) => {
     'controlId': id,

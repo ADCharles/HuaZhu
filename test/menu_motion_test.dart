@@ -6,6 +6,63 @@ import 'package:liquid_glass_widgets/src/liquidum/menu_morph.dart';
 import 'package:liquid_glass_widgets/utils/glass_morph_controller.dart';
 
 void main() {
+  test('the lens stays attached while its center clears a rounded corner', () {
+    for (final sign in [-1.0, 1.0]) {
+      final joint = LiquidumMenuMorph.connectedLens(
+        body: const Rect.fromLTWH(0, 0, 100, 140),
+        corner: 42,
+        center: Offset(96, 70 + sign * 105),
+        radius: 10,
+        diameter: 52,
+        blend: 22,
+      );
+      final corner = Offset(58, 70 + sign * 28);
+      final gap = (joint.center - corner).distance - 42 - 10;
+      expect(gap, lessThan(joint.blend / 2));
+      expect((joint.center.dy - 70).sign, sign);
+    }
+  });
+
+  test('the closing lobe trails the icon until their outlines merge', () {
+    for (final (ms, dx) in [(208, -28), (225, -20), (250, -10)]) {
+      for (final sign in [-1.0, 1.0]) {
+        final contour = LiquidumMenuMorph.closingContour(
+          body: Rect.fromCircle(center: Offset(0, 25 * sign), radius: 20),
+          lens: Rect.fromCircle(center: Offset.zero, radius: 26),
+          travel: Offset(-99, 140 * sign),
+          seconds: ms / 1000,
+          start: 1,
+        );
+        expect(contour.center.dx * 3, closeTo(dx.toDouble(), 2));
+        expect(contour.center.dy.sign, sign);
+      }
+    }
+  });
+
+  test('return samples follow the moving source on both axes', () {
+    // Time from release in ms, diameter and measured center offset in points.
+    for (final (ms, diameter, dx, dy) in const [
+      (158, 44.0, -7.5, -5.33),
+      (200, 44.0, -4.17, -7.5),
+      (242, 44.0, -1.83, -7.17),
+      (300, 44.0, -.33, -5.0),
+      (383, 44.0, .33, -1.83),
+      (150, 52.0, -7.5, .17),
+      (192, 52.0, -4.17, 3.83),
+      (233, 52.0, -2.0, 4.67),
+      (317, 52.0, -.17, 3.0),
+      (400, 52.0, .33, 1.17),
+    ]) {
+      final offset = LiquidumMenuMorph.buttonReturn(
+        travel: Offset(-90, diameter == 44 ? 146 : -141),
+        diameter: diameter,
+        seconds: ms / 1000,
+      ).shift;
+      expect((offset - Offset(dx, dy)).distance, lessThan(.85),
+          reason: '$diameter pt at $ms ms');
+    }
+  });
+
   test('button return mirrors with the anchor and scales only the travel', () {
     for (final ms in [0, 132, 158, 208, 283, 419, 518, 540]) {
       final normal = LiquidumMenuMorph.buttonReturn(

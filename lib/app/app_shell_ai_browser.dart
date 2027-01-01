@@ -25,27 +25,9 @@ extension _AppShellAiBrowser on _AppShellState {
         closeTab: _closePlaywrightTab,
       );
     }
-    _aiBrowserControls = AiAppBrowserControls(
-      refresh: _refreshCefPlaywrightTabs,
-      mobileOpen: Platform.isAndroid || Platform.isIOS ? (uri) async {
-        final existing = _webPaneTabs.where((tab) =>
-            tab.request.studentId == _runtime.activeAccount?.studentId &&
-            (tab.localControls.snapshot['url'] ?? tab.request.initialUrl) == uri.toString()).firstOrNull;
-        if (existing != null) {
-          await _presentWebPaneTab(existing.id);
-          if (existing.localControls.snapshot['loadFailed'] == true) {
-            await WidgetsBinding.instance.endOfFrame;
-            if (mounted && _activeWebPaneTabId == existing.id &&
-                _runtime.activeAccount?.studentId == existing.request.studentId) {
-              await existing.localControls.retryFailedGet(uri);
-            }
-          }
-          return existing.aiId;
-        }
-        return (await _openPlaywrightUrl(uri)).id;
-      } : null,
-      readTabs: () => !RemoteFeatures.browser ? const <AiBrowserTab>[] : [
-        if (_usesCefBrowser &&
+    List<AiBrowserTab> tabs({String? mobileId, bool activeOnly = false}) =>
+        !RemoteFeatures.browser ? const <AiBrowserTab>[] : [
+        if (mobileId == null && !activeOnly && _usesCefBrowser &&
             _cefPlaywrightRevision == _authenticationRevision)
           for (final tab in _cefPlaywrightTabs)
             if (!bridge.protectedBrowserTab(tab) && _cefPlaywrightWindows[tab.id]?['privateWindow'] != true &&
@@ -60,7 +42,9 @@ extension _AppShellAiBrowser on _AppShellState {
                 beforeBack: () {},
               ),
         for (final tab in _webPaneTabs)
-          if (tab.request.studentId == _runtime.activeAccount?.studentId)
+          if ((mobileId == null || tab.aiId == mobileId) &&
+              (!activeOnly || tab.id == _activeWebPaneTabId) &&
+              tab.request.studentId == _runtime.activeAccount?.studentId)
           AiBrowserTab(
             id: tab.aiId,
             title: tab.pageTitle ?? tab.request.title,
@@ -90,7 +74,29 @@ extension _AppShellAiBrowser on _AppShellState {
               );
             },
           ),
-      ],
+      ];
+
+    _aiBrowserControls = AiAppBrowserControls(
+      refresh: _refreshCefPlaywrightTabs,
+      mobileOpen: Platform.isAndroid || Platform.isIOS ? (uri) async {
+        final existing = _webPaneTabs.where((tab) =>
+            tab.request.studentId == _runtime.activeAccount?.studentId &&
+            (tab.localControls.snapshot['url'] ?? tab.request.initialUrl) == uri.toString()).firstOrNull;
+        if (existing != null) {
+          await _presentWebPaneTab(existing.id);
+          if (existing.localControls.snapshot['loadFailed'] == true) {
+            await WidgetsBinding.instance.endOfFrame;
+            if (mounted && _activeWebPaneTabId == existing.id &&
+                _runtime.activeAccount?.studentId == existing.request.studentId) {
+              await existing.localControls.retryFailedGet(uri);
+            }
+          }
+          return existing.aiId;
+        }
+        return (await _openPlaywrightUrl(uri)).id;
+      } : null,
+      readTabs: () => tabs(),
+      readMobileTab: (id) => tabs(mobileId: id, activeOnly: id == null).firstOrNull,
     );
     for (final action in _aiBrowserControls!.actions()) {
       bridge.registerAction(action);

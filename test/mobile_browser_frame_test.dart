@@ -128,6 +128,9 @@ void main() {
     expect((t.getCenter(aperture) - returning).distance, lessThan(.1));
     await t.pumpAndSettle();
     expect(panel, findsOneWidget);
+    expect(t.getRect(panel).right, closeTo(resting.right, .01));
+    expect(t.getRect(panel).top, closeTo(
+        resting.top.clamp(popover.screenPadding.top, double.infinity), .01));
     await t.tapAt(const Offset(45, 520));
     await t.pumpAndSettle();
     expect(t.getRect(aperture), resting);

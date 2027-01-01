@@ -201,28 +201,13 @@ extension _AppShellAiData on _AppShellState {
         result['cached']=false;
         result.addAll(_aiBrowserControls!.status());
       case 'controls':
-        final inventory = _aiControls!.listControls();
-        final controls = (inventory['controls'] as List)
-            .cast<Map<String, Object?>>();
-        final query = (args['query'] as String? ?? '').trim().toLowerCase();
-        final filtered = controls
-            .where(
-              (c) =>
-                  query.isEmpty ||
-                  '${c['label']} ${c['childrenTexts']}'.toLowerCase().contains(
-                    query,
-                  ),
-            )
-            .toList();
-        result.addAll({
-          'available': inventory['available'],
-          if (inventory.containsKey('navigation')) 'navigation': inventory['navigation'],
-          if (_profileRoute?.isCurrent == true) 'sidebar': {'open': true, 'closeAction': 'sidebar.close'},
-          'revision': inventory['revision'],
-          'actionId': inventory['actionId'],
-          'total': filtered.length,
-          'controls': filtered.take(limit).toList(),
-        });
+        result.addAll(_aiControls!.listControls(
+          query: args['query'] as String? ?? '',
+          limit: limit,
+        ));
+        if (_profileRoute?.isCurrent == true) {
+          result['sidebar'] = {'open': true, 'closeAction': 'sidebar.close'};
+        }
       case 'schedule_range':
         final from = args['fromDate'] == null
             ? DateUtils.dateOnly(DateTime.now())

@@ -10,10 +10,55 @@ import '../../utils/liquidum_spring.dart';
 /// Liquidum's vertical launch spring opens the menu. On return the center
 /// follows the contracting bounds all the way to the trigger.
 class LiquidumMenuMorph {
+  // The sheet accelerates away from its anchor before its corners relax.
+  // Keep this impulse bounded by travel so a short menu doesn't overshoot by
+  // the same number of pixels as a full-height menu.
+  static double openingLead(double seconds, double travel) {
+    final t = seconds / .06;
+    if (t <= 0 || t >= 6) return 0;
+    final pulse = t * math.exp(1 - t);
+    return travel * .17 * pulse * pulse * pulse * pulse;
+  }
+
   // The small circle becomes visible while the menu is still contracting.
   // Its horizontal travel settles before the vertical recoil. Both are in
   // units of the trigger diameter, mirrored for menus above the button.
   static const returnDuration = .54;
+
+  // The shader joins two rounded rectangles with a smooth minimum. At
+  // distance k/2 the bridge closes completely. Constrain the emerging lens
+  // to its nearest corner until the free trajectory is inside that range.
+  static ({Offset center, double blend}) connectedLens({
+    required Rect body,
+    required double corner,
+    required Offset center,
+    required double radius,
+    required double diameter,
+    required double blend,
+  }) {
+    if (radius <= 0 || diameter <= 0) return (center: center, blend: blend);
+    final r = math.min(body.shortestSide * .5, corner);
+    final halfX = body.width * .5 - r;
+    final halfY = body.height * .5 - r;
+    final local = center - body.center;
+    final nearest = body.center + Offset(
+      local.dx.clamp(-halfX, halfX),
+      local.dy.clamp(-halfY, halfY),
+    );
+    final delta = center - nearest;
+    final distance = delta.distance;
+    if (distance <= r) return (center: center, blend: blend);
+    final growth = (radius / (diameter * .08)).clamp(0.0, 1.0);
+    final separation = ((distance - r) / (2 * radius)).clamp(0.0, 1.0);
+    final k = math.max(blend, diameter * growth * separation);
+    final reveal = ((2 * radius / diameter - .46) / .19).clamp(0.0, 1.0);
+    final reach = r + radius + k * (.11 + .225 * reveal);
+    return (
+      center: distance > reach ? nearest + delta * (reach / distance) : center,
+      blend: k,
+    );
+  }
+
   static ({Offset shift, double scale}) buttonReturn({
     required Offset travel,
     required double diameter,
@@ -21,22 +66,72 @@ class LiquidumMenuMorph {
     double start = 1,
     double distanceFactor = 1,
   }) {
-    if (seconds <= .10 || seconds >= returnDuration || start <= 0) {
-      return (shift: Offset.zero, scale: seconds <= .10 ? 0.0 : 1.0);
+    const liftOff = .02;
+    const release = .14;
+    if (seconds <= liftOff || seconds >= returnDuration || start <= 0) {
+      return (shift: Offset.zero, scale: seconds <= liftOff ? 0.0 : 1.0);
     }
-    final t = math.max(0.0, seconds - .158);
-    final enter = ((seconds - .10) / .058).clamp(0.0, 1.0);
-    final exit = ((returnDuration - seconds) / .08).clamp(0.0, 1.0);
-    final amplitude = diameter * distanceFactor * start.clamp(0.0, 1.0) * enter * exit;
-    final x = math.exp(-10.5 * t) *
-        (.173 * math.cos(7.28 * t) - .067 * math.sin(7.28 * t));
-    final y = math.exp(-10.23 * t) *
-        (.113 * math.cos(7.95 * t) + .464 * math.sin(7.95 * t));
-    final growth = math.max(0.0, seconds - .128);
+    final t = seconds - release;
+    final fade = ((returnDuration - seconds) / .08).clamp(0.0, 1.0);
+    final exit = fade * fade * (3 - 2 * fade);
+    final amplitude = diameter * distanceFactor * start.clamp(0.0, 1.0) * exit;
+    // Match the velocity at separation. A linear ramp into a spring changes
+    // direction abruptly just as the icon becomes legible.
+    double axis(double a, double b, double omega, double damping) {
+      if (t >= 0) {
+        return math.exp(-damping * t) *
+            (a * math.cos(omega * t) + b * math.sin(omega * t));
+      }
+      const duration = release - liftOff;
+      final u = (seconds - liftOff) / duration;
+      final velocity = b * omega - a * damping;
+      return u * u * (a * (3 - 2 * u) + duration * velocity * (u - 1));
+    }
+    // The wider toolbar lens has less travel per diameter. Interpolate the
+    // displacement and velocity of the 44–52 pt controls, not their clocks.
+    final size = ((diameter - 44) / 8).clamp(0.0, 1.0);
+    final x = axis(.214 - .052 * size, -.052 + .009 * size, 7.25, 10.3);
+    final y = axis(.057 - .073 * size, .586 - .223 * size, 7.9, 10.3);
+    final growth = math.max(0.0, seconds - .096);
     return (
       shift: Offset(travel.dx.sign * x, -travel.dy.sign * y) * amplitude,
-      scale: 1 - math.exp(-29 * growth) * exit,
+      scale: 1 - math.exp(-17 * growth) * exit,
     );
+  }
+
+  // The retracting lobe and the returning control have distinct centers.
+  // Keep the neck oblique until the smaller lobe is absorbed by the lens.
+  static Rect closingContour({
+    required Rect body,
+    required Rect lens,
+    required Offset travel,
+    required double seconds,
+    required double start,
+  }) {
+    final u = ((seconds - .118) / .065).clamp(0.0, 1.0);
+    if (u == 0) return body;
+    final mix = u * u * (3 - 2 * u) * start.clamp(0.0, 1.0);
+    final remaining = math.max(0.0, .267 - seconds);
+    final x = lens.center.dx + travel.dx * (remaining / .60);
+    final size = ((lens.shortestSide - 44) / 8).clamp(0.0, 1.0);
+    final lift = travel.dy.sign * (1 - size) * lens.shortestSide * .10;
+    // Shorten the neck before handing off to the restored button. Changing
+    // the whole bounds here would also pull the leading edge sideways.
+    final v = ((seconds - .205) / .065).clamp(0.0, 1.0);
+    final pull = v * v * (3 - 2 * v);
+    final y = lerpDouble(body.center.dy + lift, lens.center.dy,
+        pull * (.41 - size * .11))!;
+    final phase = (seconds - .206) / .043;
+    final rim = math.max(0.0, 1 - phase * phase);
+    final width = body.width +
+        (lens.width == lens.height ? size * lens.width * .075 * rim * rim : 0);
+    final round = math.min(body.height, width);
+    final tail = Rect.fromCenter(
+      center: Offset(x, y),
+      width: width,
+      height: round,
+    );
+    return Rect.lerp(body, tail, mix)!;
   }
 
   static const _returnOmega = 12.85;

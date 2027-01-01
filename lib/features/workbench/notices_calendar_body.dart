@@ -530,34 +530,62 @@ class _NoticeBodyState extends State<NoticeBody> {
       ).hasMatch(cell.outerHtml);
       final image = cell.querySelectorAll('img').singleOrNull;
       if (!officeLine && image == null) continue;
-      final paragraphs = cell.querySelectorAll('p').where((p) => p.text.trim().isNotEmpty).toList();
       final right = RegExp(r'''(?:text-align\s*:|align\s*=\s*["']?)\s*right''', caseSensitive: false)
           .hasMatch(cell.innerHtml);
       final floating = image != null && RegExp(
         r'position\s*:\s*absolute|float\s*:|v:shapes|_x0000_[is]\d+',
         caseSensitive: false,
       ).hasMatch(image.outerHtml);
-      if (!officeLine && !right && !floating) continue;
-      final words = cell.innerHtml.replaceAll(RegExp(r'<br\s*/?>|</(?:p|div)>', caseSensitive: false), '\n');
-      final labels = paragraphs.length == 2
-          ? paragraphs.map((p) => p.text.trim()).toList()
-          : html_parser.parseFragment(words).text
-              ?.split(RegExp(r'[\r\n]+|[\u00a0\u3000 ]{2,}'))
-              .map((v) => v.trim()).where((v) => v.isNotEmpty).toList();
-      if (labels == null || labels.length != 2 ||
-          labels.any((v) => v.runes.length > 12)) continue;
-      final blocks = <dom.Element>[];
-      for (var i = 0; i < 2; i++) {
-        final block = dom.Element.tag('div');
-        if (paragraphs.length == 2) {
-          final original = paragraphs[i].querySelector('span,font') ?? paragraphs[i];
-          block.attributes.addAll(original.attributes);
-        }
-        block.attributes['style'] = '${block.attributes['style'] ?? ''};margin:0;text-align:${i == 0 ? 'right' : 'left'}';
-        block.text = labels[i];
-        blocks.add(block);
+      if (!officeLine && !floating) {
+        final w = double.tryParse(image?.attributes['width'] ?? '');
+        final h = double.tryParse(image?.attributes['height'] ?? '');
+        if (!right || w == null || h == null || w <= h) continue;
       }
-      cell.nodes..clear()..addAll(blocks);
+      // Word often puts the drawing in its own, differently styled run.
+      // Preserve the inline tree and the paragraphs carrying inherited styles.
+      final blocks = cell.querySelectorAll('p,div').where((p) =>
+          p.text.trim().isNotEmpty && p.querySelector('p,div') == null).toList();
+      if (blocks.length < 2) {
+        final container = blocks.singleOrNull ?? cell;
+        final br = container.querySelectorAll('br').singleOrNull;
+        if (br == null) continue;
+        final lines = [dom.Element.tag('div'), dom.Element.tag('div')];
+        var index = 0;
+        void split(dom.Node node, List<dom.Element> parents) {
+          if (node == br) {
+            index = 1;
+          } else if (node is dom.Element && node.contains(br)) {
+            final copies = [node.clone(false), node.clone(false)];
+            for (var i = 0; i < 2; i++) {
+              parents[i].append(copies[i]);
+            }
+            for (final child in node.nodes) {
+              split(child, copies);
+            }
+          } else if (node != image) {
+            parents[index].append(node.clone(true));
+          }
+        }
+        for (final child in container.nodes) {
+          split(child, lines);
+        }
+        if (lines.any((p) => p.text.trim().isEmpty || p.text.trim().runes.length > 12)) continue;
+        // A block inside a p implicitly closes it when the HTML is reparsed.
+        final parent = container.localName == 'p'
+            ? (dom.Element.tag('div')..attributes.addAll(container.attributes))
+            : container;
+        if (parent != container) container.replaceWith(parent);
+        parent.nodes..clear()..addAll(lines);
+        blocks..clear()..addAll(lines);
+      }
+      if (blocks.length != 2 || blocks.any((p) => p.text.trim().runes.length > 12)) continue;
+      for (final drawing in cell.querySelectorAll('*').where((e) =>
+          const {'v:line', 'line', 'img'}.contains(e.localName))) {
+        drawing.remove();
+      }
+      for (final (i, block) in blocks.indexed) {
+        block.attributes['style'] = '${block.attributes['style'] ?? ''};margin:0;text-align:${i == 0 ? 'right' : 'left'}';
+      }
       cell.attributes['data-diagonal-header'] = 'down';
       for (final header in row.children) {
         if (!header.attributes.containsKey('valign') &&

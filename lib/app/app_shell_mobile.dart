@@ -934,10 +934,13 @@ extension _AppShellMobile on _AppShellState {
   Future<void> _settingsDrawer({SettingsSection? initial}) {
     final sections = <SettingsSection>[if (initial != null) initial];
     final base = sections.length;
+    ModalRoute<void>? owner;
     return showMobileSheet<void>(
       context: _aiWorkspaceKey.currentContext ?? context,
+      // Reading ModalRoute.of from the sheet builder subscribes the entire
+      // settings tree to every change in route status, including child dialogs.
+      onRouteCreated: (route) => _mobileSettingsRoute = owner = route,
       builder: (sheet) => StatefulBuilder(builder: (_, update) {
-        _mobileSettingsRoute = ModalRoute.of(sheet);
         void back() {
           if (sections.length == base) {
             Navigator.pop(sheet);
@@ -945,12 +948,8 @@ extension _AppShellMobile on _AppShellState {
             update(sections.removeLast);
           }
         }
-        return PopScope<void>(
-          canPop: sections.length == base,
-          onPopInvokedWithResult: (popped, _) {
-            if (!popped && sections.isNotEmpty) back();
-          },
-          child: _buildRootPage(AppTab.settings, sheet: (
+        return _buildRootPage(AppTab.settings, sheet: (
+            hasParent: sections.length > base,
             section: sections.lastOrNull,
             select: (section) => update(() => sections.add(section)),
             back: back,
@@ -962,10 +961,11 @@ extension _AppShellMobile on _AppShellState {
                 stillSelected: () => sections.lastOrNull == section,
               ));
             },
-          )),
-        );
+          ));
       }),
-    ).whenComplete(() => _mobileSettingsRoute = null);
+    ).whenComplete(() {
+      if (identical(_mobileSettingsRoute, owner)) _mobileSettingsRoute = null;
+    });
   }
 
   void _openMobileSettings(SettingsSection section) {

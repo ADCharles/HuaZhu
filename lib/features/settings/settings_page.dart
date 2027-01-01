@@ -13,6 +13,7 @@ import '../../widgets/mobile_account_drawer.dart';
 import '../../widgets/ecjtu_flat_rectangle.dart';
 import '../../widgets/ecjtu_scaled_surface.dart';
 import '../../widgets/ecjtu_search_reveal.dart';
+import '../../widgets/ecjtu_ios_search_navigation.dart' show EcjtuIosSearchNavigation;
 import '../../platform/ios_platform.dart';
 import 'package:huazhu/widgets/ecjtu_text_field.dart';
 import '../../widgets/ecjtu_navigation_motion.dart';
@@ -148,6 +149,7 @@ class SettingsPage extends StatefulWidget {
     this.accountManagement,
     this.visible = true,
     this.onSectionBack,
+    this.sheetHasParent = false,
     this.mobileHome = false,
     this.onSelectSection,
   });
@@ -157,6 +159,7 @@ class SettingsPage extends StatefulWidget {
   final bool allowAiControls;
   final bool visible;
   final VoidCallback? onSectionBack;
+  final bool sheetHasParent;
   final bool mobileHome;
   final ValueChanged<SettingsSection>? onSelectSection;
   final Widget? accountManagement;
@@ -236,7 +239,8 @@ class SettingsPageState extends State<SettingsPage>
   final _controlRows = <_SettingsField, (Object?, SettingsRow)>{};
   _SheetSettingsList? _sheetAppearance;
   Widget? _sheetDirectory;
-  final _directoryLists = <bool, Widget>{};
+  final _directoryLists = <(bool, bool), Widget>{};
+  final _sheetDetails = <SettingsSection, (Record, _SheetSettingsList)>{};
   Widget? _directorySummary;
   Record? _summaryInputs;
   Record? _directoryInputs;
@@ -244,6 +248,10 @@ class SettingsPageState extends State<SettingsPage>
   Record? _aboutInputs;
   bool _scoresCopied = false;
   int _developerTapCount = 0;
+  bool _developerOpen = false;
+  late final _developerScroll = _own(
+    createMobileSheetScrollController(context),
+  );
   int _selectedCacheCategory = 0;
   late final _calendarUrlController = _own(
     TextEditingController(text: widget.account?.calendarUrl ?? ''),
@@ -268,6 +276,7 @@ class SettingsPageState extends State<SettingsPage>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _sheetAppearance = null;
+    _sheetDetails.clear();
     _sheetDirectory = null;
     _directorySummary = null;
     _sheetAbout = null;
@@ -282,6 +291,13 @@ class SettingsPageState extends State<SettingsPage>
     if (oldWidget.settings != widget.settings ||
         oldWidget.account?.studentId != widget.account?.studentId) {
       _settings = widget.settings;
+    }
+    if (widget.mobileHome ||
+        !widget.visible ||
+        widget.focusSection != oldWidget.focusSection ||
+        widget.account?.studentId != oldWidget.account?.studentId ||
+        !_fullDeveloperModeAvailable) {
+      _developerOpen = false;
     }
     final custom = _customCalendarEditor;
     if (custom != null &&
@@ -379,6 +395,7 @@ class SettingsPageState extends State<SettingsPage>
   @override
   Widget build(BuildContext context) {
     if (!_sheet) return _body(context);
+
     final sheet = Builder(builder: _buildSheet);
     return Builder(
       builder: (context) {
@@ -399,23 +416,29 @@ class SettingsPageState extends State<SettingsPage>
     final body = _body(context);
     final home = widget.mobileHome;
     final searching = home && _searchSettings;
-    final title = home
-        ? '设置'
-        : _title(widget.focusSection ?? SettingsSection.data);
+    final developer = _developerOpen && _fullDeveloperModeAvailable;
+    final title = developer
+        ? '开发者模式'
+        : home ? '设置' : _title(widget.focusSection ?? SettingsSection.data);
     final header = _sheetHeaders.putIfAbsent(
       (title, home, _searchSettings),
       () => RepaintBoundary(
         child: MobileSheetHeader(
           close: home,
           title: title,
-          onBack: () => _changeSection(widget.onSectionBack),
+          backLabel: developer ? '返回数据管理' : null,
+          onBack: () => _changeSection(
+            developer ? _closeDeveloperMode : widget.onSectionBack,
+          ),
           editorActive: searching,
           editorProgress: home ? _searchProgress : null,
           leadingVisibility: _leadingVisibility,
           titleVisibility: !_searchSettings
               ? null
               : home ? ReverseAnimation(_directoryCover) : _directoryCover,
-          trailing: home
+          trailing: developer
+              ? _developerTopAction()
+              : home
               ? TextFieldTapRegion(
                   child: Builder(
                     builder: (context) => _searchAction(context, searching),
@@ -426,9 +449,18 @@ class SettingsPageState extends State<SettingsPage>
       ),
     );
     return PopScope(
-      canPop: !searching,
+      // A single handler owns nested back events so a developer page or
+      // search consumes only its own level, including predictive back.
+      canPop: !searching && !developer && !widget.sheetHasParent,
       onPopInvokedWithResult: (popped, _) {
-        if (!popped && searching && _searchSettings) _toggleSearch();
+        if (popped) return;
+        if (developer) {
+          _changeSection(_closeDeveloperMode);
+        } else if (searching && _searchSettings) {
+          _toggleSearch();
+        } else if (widget.sheetHasParent) {
+          _changeSection(widget.onSectionBack);
+        }
       },
       child: MobileSheetViewport(
         headerOverContent: home ? _headerOverContent : null,
@@ -564,18 +596,18 @@ class SettingsPageState extends State<SettingsPage>
     _resetDirectoryScroll();
     setState(() {
       _searchSettings = !_searchSettings;
-      if (MediaQuery.disableAnimationsOf(context)) {
-        _searchMotion.value = _searchSettings ? 1 : 0;
-      } else if (_searchSettings) {
-        _searchMotion.forward();
-      } else {
-        _searchMotion.reverse();
-      }
-      _directorySearching.value = _searchSettings;
-      if (!_searchSettings) {
-        if (Theme.of(context).platform != TargetPlatform.android) {
-          _settingsSearchFocus.unfocus();
+      if (_sheet) {
+        if (MediaQuery.disableAnimationsOf(context)) {
+          _searchMotion.value = _searchSettings ? 1 : 0;
+        } else if (_searchSettings) {
+          _searchMotion.forward();
+        } else {
+          _searchMotion.reverse();
         }
+        _directorySearching.value = _searchSettings;
+      }
+      if (!_searchSettings) {
+        if (!_deferSearchBlur) _settingsSearchFocus.unfocus();
         if (_settingsSearchController.text.isNotEmpty) {
           _settingsSearchController.clear();
         }
@@ -607,31 +639,51 @@ class SettingsPageState extends State<SettingsPage>
   bool get _deferSearchBlur =>
       _sheet && Theme.of(context).platform == TargetPlatform.android;
 
-  Widget _body(BuildContext context) => EcjtuPageEntrance(
-    searchFocus: _deferSearchBlur && _searchSettings ? _settingsSearchFocus : null,
-    identity: widget.mobileHome
-        ? 'settings-directory'
-        : widget.focusSection ?? SettingsSection.data,
-    enabled:
-        EcjtuGlass.of(context).mobile &&
-        !EcjtuMobileWorkspace.usesSplitNavigation(context),
-    onBack: widget.onSectionBack,
-    depth: widget.mobileHome
-        ? 0
-        : const {
-            SettingsSection.terms,
-            SettingsSection.privacy,
-            SettingsSection.personalInformation,
-            SettingsSection.openSource,
-          }.contains(widget.focusSection)
-        ? 2
-        : 1,
-    child: _buildSettings(context),
-  );
+  Widget _body(BuildContext context) {
+    final mobile = EcjtuMetrics.phoneLayout(context);
+    final developer = mobile && _developerOpen && _fullDeveloperModeAvailable;
+    final page = EcjtuPageEntrance(
+      searchFocus: _deferSearchBlur && _searchSettings ? _settingsSearchFocus : null,
+      identity: developer
+          ? 'settings-developer'
+          : widget.mobileHome
+          ? 'settings-directory'
+          : widget.focusSection ?? SettingsSection.data,
+      enabled: mobile &&
+          (!EcjtuMobileWorkspace.usesSplitNavigation(context) ||
+              (!widget.mobileHome && widget.focusSection == SettingsSection.data)),
+      onBack: developer ? _closeDeveloperMode : widget.onSectionBack,
+      depth: widget.mobileHome
+          ? 0
+          : developer || const {
+              SettingsSection.terms,
+              SettingsSection.privacy,
+              SettingsSection.personalInformation,
+              SettingsSection.openSource,
+            }.contains(widget.focusSection)
+          ? 2
+          : 1,
+      child: developer ? _mobileDeveloperPage(context) : _buildSettings(context),
+    );
+    if (!mobile || _sheet) return page;
+    return PopScope(
+      canPop: !developer,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped && developer) _changeSection(_closeDeveloperMode);
+      },
+      child: page,
+    );
+  }
 
-  Widget _phoneHeading(String title, {VoidCallback? search, String backLabel = '返回设置'}) {
+  Widget _phoneHeading(
+    String title, {
+    VoidCallback? search,
+    String backLabel = '返回设置',
+    VoidCallback? onBack,
+    Widget? trailing,
+  }) {
     final ink = MobileChromeButton.ink(context);
-    final back = widget.onSectionBack;
+    final back = onBack ?? widget.onSectionBack;
     return Row(children: [
       if (back != null)
         MobileChromeButton(
@@ -641,7 +693,9 @@ class SettingsPageState extends State<SettingsPage>
       else const SizedBox(width: 44),
       Expanded(child: Text(title, textAlign: TextAlign.center,
         style: TextStyle(fontSize: 21, fontWeight: FontWeight.w600, color: EcjtuGlass.of(context).text))),
-      if (search != null)
+      if (trailing != null)
+        trailing
+      else if (search != null)
         MobileChromeButton(
           icon: Icon(CupertinoIcons.search, semanticLabel: '搜索设置', color: ink, size: 23),
           onTap: search,
@@ -652,7 +706,7 @@ class SettingsPageState extends State<SettingsPage>
 
   Widget _buildSettings(BuildContext context) {
     if (EcjtuGlass.of(context).mobile && widget.mobileHome) {
-      if (!_sheet) return _buildMobileHome(_settingsQuery.value);
+      if (!_sheet) return _buildMobileHome();
       // The nested navigator keeps the directory mounted underneath details.
       final reduced = MediaQuery.disableAnimationsOf(context);
       final summaryInputs = (
@@ -669,6 +723,7 @@ class SettingsPageState extends State<SettingsPage>
       final inputs = (
         _directorySummary,
         _settings.experimentalMultiAccount,
+        widget.aiConnectionContent != null,
         reduced,
         ifSearching: _searchSettings
             ? (
@@ -691,11 +746,10 @@ class SettingsPageState extends State<SettingsPage>
         summary: _directorySummary!,
         directory: ValueListenableBuilder<String>(
           valueListenable: _settingsQuery,
-          child: Column(children: _directoryFooter()),
-          builder: (_, query, footer) {
+          builder: (_, query, _) {
             if (query.isEmpty) {
               return _directoryLists.putIfAbsent(
-                _settings.experimentalMultiAccount,
+                (_settings.experimentalMultiAccount, widget.aiConnectionContent != null),
                 () => _SheetSettingsList._rows(
                   _directoryRows(''),
                   footer: ValueListenableBuilder<bool>(
@@ -708,7 +762,10 @@ class SettingsPageState extends State<SettingsPage>
             final cells = _directoryRows(query);
             if (results == null || !listEquals(previousCells, cells)) {
               previousCells = cells;
-              results = _SheetSettingsList._rows(cells, footer: footer);
+              results = _SheetSettingsList._rows(
+                cells,
+                footer: const SizedBox(height: 12),
+              );
             }
             return results!;
           },
@@ -760,6 +817,33 @@ class SettingsPageState extends State<SettingsPage>
           if (_sheetAbout != null && _aboutInputs == inputs) return _sheetAbout!;
           _aboutInputs = inputs;
         }
+        final Record? inputs = switch (section) {
+          SettingsSection.data => (
+            _settings.autoRefresh,
+            _settings.autoSmartWorkRefresh,
+            _settings.showDataSyncControls,
+            _settings.autoRelogin,
+            _settings.offlineMode,
+            _fullDeveloperModeAvailable,
+            widget.account?.studentId,
+            widget.syncItems,
+            widget.diaryAccount.isEmpty,
+            widget.onRefreshHistoricalData != null,
+            widget.onExportScores != null,
+            _actionInProgress,
+            _scoresCopied,
+          ),
+          SettingsSection.components => (
+            _settings,
+            RemoteFeatures.preview,
+            EcjtuTextField.usesSystemSearch,
+          ),
+          _ => null,
+        };
+        if (inputs != null) {
+          final cached = _sheetDetails[section];
+          if (cached != null && cached.$1 == inputs) return cached.$2;
+        }
         final rows = switch (section) {
           SettingsSection.data => _buildDataSettings().children,
           SettingsSection.appearance => _buildDisplaySettings().children,
@@ -799,6 +883,7 @@ class SettingsPageState extends State<SettingsPage>
                   )
                 : null,
           );
+          if (inputs != null) _sheetDetails[section] = (inputs, list);
           if (section == SettingsSection.appearance) _sheetAppearance = list;
           if (section == SettingsSection.about) _sheetAbout = list;
           return list;
@@ -1152,88 +1237,61 @@ class SettingsPageState extends State<SettingsPage>
       ),
   ];
 
-  Widget _buildMobileHome(String search) {
-    final query = search.trim().toLowerCase();
-    final cells = _directoryRows(query);
-    final footer = _directoryFooter();
+  Widget _buildMobileHome() {
+    final heading = SizedBox(
+      height: EcjtuMetrics.pageHeaderHeightFor(context),
+      child: _phoneHeading('设置', backLabel: '返回', search: _toggleSearch),
+    );
+    void updateQuery(String query) => _settingsQuery.value = query;
+    final field = MobileGlassSearch(
+      placeholder: '搜索设置',
+      controller: _settingsSearchController,
+      focusNode: _settingsSearchFocus,
+      onChanged: updateQuery,
+    );
+    Widget search(String query) => EcjtuSearchLayout(
+      visible: _searchSettings,
+      query: query,
+      placeholder: '搜索设置',
+      onActiveChanged: (active) {
+        if (active != _searchSettings) _toggleSearch();
+      },
+      onQueryChanged: updateQuery,
+      focusNode: _settingsSearchFocus,
+      heading: heading,
+      field: field,
+    );
+    List<Widget>? previous;
+    Widget? results;
     return EcjtuPageColumn(
-      key: ValueKey(_searchSettings),
+      controller: _sheetScrollFor(null),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          EcjtuSearchLayout(
-            visible: _searchSettings,
-            query: search,
-            placeholder: '搜索设置',
-            onActiveChanged: (active) => setState(() {
-              _searchSettings = active;
-            }),
-            onQueryChanged: (value) =>
-                setState(() => _settingsQuery.value = value),
-            focusNode: _settingsSearchFocus,
-            heading: SizedBox(
-              height: EcjtuMetrics.pageHeaderHeightFor(context),
-              child: EcjtuMetrics.phoneLayout(context)
-                  ? _phoneHeading('设置', backLabel: '返回', search: _toggleSearch)
-                  : EcjtuSectionTitle(
-                      '设置',
-                      action: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (widget.onSectionBack != null &&
-                              EcjtuMetrics.phoneLayout(context))
-                            EcjtuVisibleDirectoryScope(
-                              visible: false,
-                              child: EcjtuBackAction(
-                                label: '返回',
-                                onPressed: widget.onSectionBack,
-                              ),
-                            ),
-                          EcjtuSearchAction(
-                            label: '搜索设置',
-                            active: _searchSettings,
-                            onPressed: () => setState(() {
-                              _searchSettings = !_searchSettings;
-                              if (!_searchSettings) {
-                                _settingsQuery.value = '';
-                                _settingsSearchController.clear();
-                              }
-                            }),
-                          ),
-                        ],
-                      ),
-                    ),
-            ),
-            field: EcjtuMetrics.phoneLayout(context)
-                ? MobileGlassSearch(
-                    placeholder: '搜索设置',
-                    controller: _settingsSearchController,
-                    focusNode: _settingsSearchFocus,
-                    onChanged: (value) =>
-                        setState(() => _settingsQuery.value = value),
-                  )
-                : SizedBox(
-                    height: 44,
-                    child: EcjtuTextField(
-                      controller: _settingsSearchController,
-                      focusNode: _settingsSearchFocus,
-                      textInputAction: TextInputAction.search,
-                      decoration: const InputDecoration(
-                        hintText: '搜索设置',
-                        prefixIcon: Icon(Icons.search_rounded),
-                      ),
-                      onChanged: (value) =>
-                          setState(() => _settingsQuery.value = value),
-                    ),
-                  ),
-          ),
+          if (EcjtuIosSearchNavigation.supported)
+            ValueListenableBuilder<String>(
+              valueListenable: _settingsQuery,
+              builder: (_, query, _) => search(query),
+            )
+          else
+            search(_settingsQuery.value),
           SizedBox(height: EcjtuMetrics.pageHeaderGapFor(context)),
-          if (!_searchSettings && query.isEmpty) ..._directoryHeader(),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(12),
-            child: Column(children: cells),
+          if (!_searchSettings) ..._directoryHeader(),
+          ValueListenableBuilder<String>(
+            valueListenable: _settingsQuery,
+            builder: (_, value, _) {
+              final cells = _directoryRows(value.trim().toLowerCase());
+              if (results == null || !listEquals(previous, cells)) {
+                previous = cells;
+                results = ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: Column(children: cells),
+                );
+              }
+              return results!;
+            },
           ),
-          ...footer,
+          ..._directoryFooter(),
         ],
       ),
     );
@@ -2633,31 +2691,80 @@ class SettingsPageState extends State<SettingsPage>
       AppEdition.supportsFullDeveloperMode && _settings.fullDeveloperMode;
 
   Widget _fullDeveloperModeEntry() => AiProtectedControls(
-    child: _AboutSettingsActionRow(
-      title: '开发者模式',
-      showChevron: true,
-      onTap: _openFullDeveloperMode,
-    ),
+    child: EcjtuMetrics.phoneLayout(context)
+        ? _SettingsPanel(
+            child: EcjtuMobileCell(
+              label: '开发者模式',
+              onTap: _openFullDeveloperMode,
+            ),
+          )
+        : _AboutSettingsActionRow(
+            title: '开发者模式',
+            showChevron: true,
+            onTap: _openFullDeveloperMode,
+          ),
   );
 
-  Future<void> _openFullDeveloperMode() {
-    if (!_fullDeveloperModeAvailable) {
-      return Future.value();
-    }
-    return Navigator.of(context, rootNavigator: true).push<void>(
-      MaterialPageRoute(
-        builder: (routeContext) => AiProtectedControls(
-          child: DeveloperModePage(
-            showRetiredMobileApps: _settings.showRetiredMobileApps,
-            onRetiredMobileAppsChanged: (value) =>
-                _update(_settings.copyWith(showRetiredMobileApps: value)),
-            inspectAiCatalog: widget.inspectAiCatalog,
-            onOpenExistingControls: () => _showExperimentalFeatures(
-              presentationContext: routeContext,
-            ),
+  Widget _developerPage(BuildContext pageContext, {ScrollController? scroll}) =>
+      AiProtectedControls(
+        child: DeveloperModePage(
+          controller: scroll,
+          showRetiredMobileApps: _settings.showRetiredMobileApps,
+          onRetiredMobileAppsChanged: (value) =>
+              _update(_settings.copyWith(showRetiredMobileApps: value)),
+          inspectAiCatalog: widget.inspectAiCatalog,
+          onOpenExistingControls: () => _showExperimentalFeatures(
+            presentationContext: pageContext,
           ),
         ),
-      ),
+      );
+
+  Widget _developerTopAction() => AiProtectedControls(
+    child: DeveloperModePage.topAction(_developerScroll),
+  );
+
+  Widget _mobileDeveloperPage(BuildContext context) {
+    final body = Builder(
+      builder: (pageContext) => _developerPage(pageContext, scroll: _developerScroll),
+    );
+    if (_sheet) return body;
+    final metrics = EcjtuMetrics.columnForContext(context, MediaQuery.sizeOf(context));
+    return Column(
+      children: [
+        Padding(
+          padding: EdgeInsets.fromLTRB(
+            metrics.horizontalPadding, metrics.topPadding, metrics.horizontalPadding, 0,
+          ),
+          child: _phoneHeading(
+            '开发者模式',
+            backLabel: '返回数据管理',
+            onBack: _closeDeveloperMode,
+            trailing: _developerTopAction(),
+          ),
+        ),
+        Expanded(child: body),
+      ],
+    );
+  }
+
+  void _closeDeveloperMode() {
+    if (!mounted || !_developerOpen) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() => _developerOpen = false);
+  }
+
+  Future<void> _openFullDeveloperMode() async {
+    if (!mounted || !_fullDeveloperModeAvailable || _developerOpen) return;
+    if (EcjtuMetrics.phoneLayout(context)) {
+      if (widget.mobileHome || !widget.visible ||
+          (widget.focusSection != null && widget.focusSection != SettingsSection.data)) {
+        return;
+      }
+      _changeSection(() => setState(() => _developerOpen = true));
+      return;
+    }
+    await Navigator.of(context, rootNavigator: true).push<void>(
+      MaterialPageRoute(builder: (routeContext) => _developerPage(routeContext)),
     );
   }
 
@@ -3348,13 +3455,6 @@ class _SettingsDirectoryState extends State<_SettingsDirectory> {
     widget.progress.addStatusListener(_settled);
   }
 
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    // The directory stays mounted under the detail, including during a
-    // cancelled swipe. Its secondary animation tracks both directions.
-    widget.cover.parent = ModalRoute.of(context)?.secondaryAnimation;
-  }
 
   void _settled(AnimationStatus status) {
     if (status.isCompleted || status.isDismissed) setState(() {});
@@ -3383,7 +3483,7 @@ class _SettingsDirectoryState extends State<_SettingsDirectory> {
     // paints above its zero-height slot while the viewport slides into place.
     final progress = widget.progress;
     final compact = !progress.isDismissed;
-    return ClipRect(
+    final viewport = ClipRect(
       clipper: _DirectoryClip(progress),
       child: AnimatedBuilder(
         animation: progress,
@@ -3420,6 +3520,11 @@ class _SettingsDirectoryState extends State<_SettingsDirectory> {
         ),
       ),
     );
+    // Only the header binding depends on route changes during a push or swipe.
+    return Builder(builder: (context) {
+      widget.cover.parent = ModalRoute.of(context)?.secondaryAnimation;
+      return viewport;
+    });
   }
 }
 

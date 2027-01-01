@@ -137,6 +137,31 @@ void main() {
     }
   });
 
+  testWidgets('diagonal header preserves authored fonts after a drawing run', (tester) async {
+    final styles = await _noticeTextStyles(tester, '''
+<style>p.heading { font-family:楷体; font-size:21px; }</style>
+<table><tr><td><p align="right" class="heading">
+<span style="font-family:Arial;font-size:12px"><img width="133" height="49" src="line.png"></span>
+<strong><span>专业</span></strong></p>
+<p class="heading"><span>模块</span></p></td><td>学分</td></tr></table>''');
+    for (final label in ['专业', '模块']) {
+      expect(styles[label]!.fontFamily, 'KaiTi');
+      expect(styles[label]!.fontSize, 21);
+    }
+    expect(styles['专业']!.fontWeight, FontWeight.bold);
+  });
+
+  testWidgets('diagonal header retains nested formatting across a line break', (tester) async {
+    final styles = await _noticeTextStyles(tester, '''
+<table><tr><td style="mso-diagonal-down:solid 1pt">
+<p style="font-family:楷体;font-size:21px"><span><strong>类别</strong><br>名称</span></p>
+</td><td>数量</td></tr></table>''');
+    for (final name in ['类别', '名称']) {
+      expect(styles[name]!.fontFamily, 'KaiTi');
+      expect(styles[name]!.fontSize, 21);
+    }
+  });
+
   testWidgets('diagonal header separates column and row labels without a bitmap row', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1352, 530);
@@ -152,8 +177,8 @@ void main() {
           child: NoticeBody(
             content: '''
 <table border="1" cellspacing="0" style="font-family:KaiTi;font-size:21px">
-<tr><td><p><img width="133" height="49" src="line.png"></p>
-<p align="right"><span>专业</span></p><p>模块</p></td>
+<tr><td><p align="right"><span style="font-family:Arial;font-size:12px"><img width="133" height="49" src="line.png"></span>
+<span>专业</span></p><p>模块</p></td>
 <td>工、理学分</td><td>经、管、法（学分）</td><td>文、艺术（学分）</td><td>教育（体育）（学分）</td></tr>
 <tr align="center"><td>身心健康类</td><td>2</td><td>2</td><td>2</td><td>–</td></tr>
 <tr align="center"><td>科学技术类<br>（科技创新类）</td><td>–</td><td>2</td><td>2</td><td>2</td></tr>

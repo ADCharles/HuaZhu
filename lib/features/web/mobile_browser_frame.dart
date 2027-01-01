@@ -330,7 +330,6 @@ class _MobileBrowserFrameState extends State<MobileBrowserFrame> {
                     platformViewBackdrop:
                         !retainedMenu && NativeBackdrop.enabled,
                     alignment: liquid.GlassMenuAlignment.topRight,
-                    anchorGap: 8,
                     screenPadding: const EdgeInsets.all(12),
                     showTriggerGhost: false,
                     enableInteractionGlow: false,

@@ -96,6 +96,7 @@ ScrollController createMobileSheetScrollController(BuildContext context) {
 Future<T?> showMobileSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
+  ValueChanged<ModalRoute<T>>? onRouteCreated,
   double heightFactor = .93,
   bool handOffAfterDismissal = false,
 }) {
@@ -138,6 +139,7 @@ Future<T?> showMobileSheet<T>({
     ),
     handOffAfterDismissal: handOffAfterDismissal,
   );
+  onRouteCreated?.call(route);
   final result = Navigator.of(context, rootNavigator: true).push<T>(route);
   return handOffAfterDismissal ? route.completed : result;
 }
