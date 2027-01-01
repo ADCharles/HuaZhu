@@ -1503,15 +1503,14 @@ class _GlassPopoverState extends State<GlassPopover>
           ? const Interval(.002, .011, curve: Curves.easeInOutSine)
               .transform(progress)
           : 1.0;
-      // A row has a wider resting footprint than a circular lens. Keep its
-      // horizontal span while the same teardrop contracts along its path.
-      final body = _bareSource && tw > th
-          ? Rect.fromCenter(
-              center: closedGeo.rect.center,
-              width: lerpDouble(tw, restingRect.width, progress)!,
-              height: closedGeo.rect.height,
-            )
-          : closedGeo.rect;
+      // The source lens owns the width of a row. Stretching the other lobe
+      // to the same width leaves a second capsule beneath the label.
+      final body = closedGeo.rect;
+      final core = Rect.fromCenter(
+        center: trigger.center + push,
+        width: compactCore,
+        height: compactCore,
+      );
       final contour = _liquidMenu
           ? LiquidumMenuMorph.closingContour(
               body: body,
@@ -1524,7 +1523,7 @@ class _GlassPopoverState extends State<GlassPopover>
       return (
         rect: landing == 1
             ? contour
-            : Rect.lerp(trigger.shift(push), contour, landing)!,
+            : Rect.lerp(_liquidMenu ? core : trigger.shift(push), contour, landing)!,
         radius: lerpDouble(compactCore * .5, closedGeo.borderRadius, landing)!,
         blobADriftX: 0.0,
         blobADriftY: 0.0,
@@ -1905,10 +1904,13 @@ class _GlassPopoverState extends State<GlassPopover>
               )
             : (center: sourceCenter, blend: blend);
         final layerBlend = joint.blend;
+        final span = _bareSource && _morphController.isClosing
+            ? (blobAWidth - compactCore) * (1 - blobAScale)
+            : 0.0;
         final sourceLens = showBlobA || (_bareSource && !_morphController.isClosing)
             ? Rect.fromCenter(
                 center: joint.center,
-                width: blobAWidth * blobAScale,
+                width: (blobAWidth + span) * blobAScale,
                 height: blobAHeight * blobAScale,
               )
             : Rect.zero;
