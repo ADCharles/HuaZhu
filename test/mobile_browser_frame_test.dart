@@ -1,5 +1,6 @@
 import 'dart:ui' as ui;
 
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/services.dart';
 import 'package:liquid_glass_widgets/kyant_backdrop.dart' show NativeBackdrop;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
@@ -50,6 +51,24 @@ void main() {
     final glyph = find.byWidget(popover.sourceForeground!);
     final panel = find.byKey(const ValueKey('anchored-menu'));
     final viewport = find.byKey(const ValueKey('browser-viewport'));
+    Future<void> checkToolbarSample() async {
+      final layer = t.element(find.byKey(const ValueKey('browser-backdrop')))
+          .findAncestorRenderObjectOfType<RenderRepaintBoundary>()!;
+      final edge = t.getRect(viewport).top.floor();
+      final alpha = await t.runAsync(() async {
+        final image = await layer.toImage();
+        try {
+          final bytes = (await image.toByteData())!;
+          int opacity(int y) => bytes.getUint8((y * image.width + image.width ~/ 2) * 4 + 3);
+          return (opacity(edge - 2), opacity(edge + 2));
+        } finally {
+          image.dispose();
+        }
+      });
+      // With no page frame yet only the toolbar should be opaque.
+      expect(alpha, (255, 0));
+    }
+    await checkToolbarSample();
     final buttonFade = find.ancestor(
       of: button,
       matching: find.byType(Opacity),
@@ -142,6 +161,7 @@ void main() {
     t.platformDispatcher.textScaleFactorTestValue = 1.6;
     addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
     await t.pumpAndSettle();
+    await checkToolbarSample();
     await t.tap(button);
     await t.pumpAndSettle();
     expect(t.getRect(panel).top, closeTo(t.getRect(viewport).top + 6, .01));

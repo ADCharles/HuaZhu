@@ -55,10 +55,8 @@ import '../../app/app_edition.dart';
 import 'web_view_runtime.dart';
 
 class AuthenticatedWebPage extends StatefulWidget {
-  static Future<void> prepareAndroidProvider({bool reserveView = false}) =>
-      reserveView && MobileBrowserFrame.usesRetainedMenu
-          ? android.AndroidInAppWebViewController.reserveDirectView()
-          : android.AndroidInAppWebViewController.prepareWebViewProvider();
+  static Future<void> prepareAndroidProvider() =>
+      android.AndroidInAppWebViewController.prepareWebViewProvider();
 
   const AuthenticatedWebPage({
     super.key,
@@ -1534,12 +1532,6 @@ class _AuthenticatedWebPageState extends State<AuthenticatedWebPage> {
       windows: Platform.isWindows,
       mobileViewport: mobileViewport,
     );
-    if (_standaloneAndroidPage &&
-        _usesWebRaster &&
-        android.AndroidInAppWebViewController.supportsDirectComposition) {
-      settings.useHybridComposition = true;
-      settings.hardwareAcceleration = false;
-    }
     final requestHeaders = BrowserPageConfiguration.navigationHeaders(
       _request,
       windows: Platform.isWindows,

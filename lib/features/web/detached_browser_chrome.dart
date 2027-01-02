@@ -820,10 +820,9 @@ class _DetachedBrowserChromeState extends State<DetachedBrowserChrome> {
             : extensionList
                 ? Rect.fromLTRB(bounds.left, bounds.top, bounds.right, bounds.bottom + 300)
                 : bounds;
-        // A late capture may still populate this popup, but must never hold
-        // its input or overwrite the backdrop of a newer tab or menu.
-        await _readMenuBackground(epoch, _state['active'], background)
-            .timeout(const Duration(milliseconds: 40), onTimeout: () {});
+        // The native cutout exposes the entire final rect, including the
+        // area outside the moving glass. Paint the page there first.
+        await _readMenuBackground(epoch, _state['active'], background);
         if (_disposed || epoch != _menuEpoch) return;
         _pageMenu.prepareCapturedMenu(bounds);
         await WidgetsBinding.instance.endOfFrame;

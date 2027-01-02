@@ -160,6 +160,7 @@ class GlassPopover extends StatefulWidget {
     this.sourceForeground,
     this.sourceReturnDistanceFactor = 1,
     this.sourceShadow,
+    this.sourceGlassColor,
     this.inScene = false,
     this.arrowEdge,
     this.autoAdjustToScreen = true,
@@ -304,6 +305,7 @@ class GlassPopover extends StatefulWidget {
   /// Scales the source and lens travel together without changing size or timing.
   final double sourceReturnDistanceFactor;
   final List<BoxShadow>? sourceShadow;
+  final Color? sourceGlassColor;
   final bool inScene;
 
   /// Preferred edge of the popover carrying the directional arrow when

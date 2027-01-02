@@ -6,6 +6,44 @@ import 'package:liquid_glass_widgets/src/liquidum/menu_morph.dart';
 import 'package:liquid_glass_widgets/utils/glass_morph_controller.dart';
 
 void main() {
+  test('translated circular triggers keep a shrinking round tip on short menus', () {
+    const travel = Offset(-88, 87);
+    double previous = double.infinity;
+    for (var ms = 184; ms <= 260; ++ms) {
+      final seconds = ms / 1000;
+      final shift = LiquidumMenuMorph.buttonReturn(
+        travel: travel, diameter: 35, seconds: seconds,
+      ).shift;
+      final body = Rect.fromCenter(
+        center: const Offset(340, 75),
+        width: 43 - (ms - 184) * .25,
+        height: 22 - (ms - 184) * .125,
+      );
+      final tip = LiquidumMenuMorph.closingContour(
+        body: body,
+        lens: const Rect.fromLTWH(339, 35, 35, 35).shift(shift),
+        travel: travel,
+        seconds: seconds,
+        start: 1,
+      );
+      expect(tip.height, closeTo(tip.width, 1e-6), reason: '$ms ms');
+      expect(tip.height, lessThan(previous));
+      previous = tip.height;
+    }
+  });
+
+  test('the emerging lens starts inside the corner even with a broad blend', () {
+    final joint = LiquidumMenuMorph.connectedLens(
+      body: const Rect.fromLTWH(0, 0, 100, 56),
+      corner: 24,
+      center: const Offset(95, -40),
+      radius: .1,
+      diameter: 35,
+      blend: 22,
+    );
+    expect((joint.center - const Offset(76, 24)).distance + .1, closeTo(24, .01));
+  });
+
   test('the lens stays attached while its center clears a rounded corner', () {
     for (final sign in [-1.0, 1.0]) {
       final joint = LiquidumMenuMorph.connectedLens(

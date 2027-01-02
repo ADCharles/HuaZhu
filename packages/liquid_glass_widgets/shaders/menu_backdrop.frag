@@ -22,11 +22,21 @@ uniform vec4 uShadowColor;
 uniform sampler2D uTexture;
 out vec4 fragColor;
 
+float joinedDistance(vec3 a, vec3 b) {
+    float k = uGeometry.z;
+    float span = 3.0 * min(uSource.z, uSource.w);
+    if (span >= k) return sceneSDF(a, b, k);
+    // The normal flips across the centre of a nascent lens. Use the
+    // isotropic union until its rim can carry a directional highlight.
+    float seed = smoothUnion(a.x, b.x, span);
+    return mix(seed, sceneSDF(a, b, k), smoothstep(k / 3.0, k, span));
+}
+
 float menuDistance(vec2 p) {
     vec3 b = sdfRRectGrad(p - uBody.xy, uBody.zw, uGeometry.x);
     if (uSource.z <= 0.0) return b.x;
     vec3 a = sdfRRectGrad(p - uSource.xy, uSource.zw, uGeometry.y);
-    return sceneSDF(a, b, uGeometry.z);
+    return joinedDistance(a, b);
 }
 
 void main() {
@@ -37,7 +47,7 @@ void main() {
     float dpr = uGeometry.w;
     if (uSource.z > 0.0) {
         vec3 a = sdfRRectGrad(p - uSource.xy, uSource.zw, uGeometry.y);
-        sd = sceneSDF(a, b, uGeometry.z);
+        sd = joinedDistance(a, b);
         if (a.x < b.x) normal = a.yz;
         // liquid_glass_geometry_blended.frag uses a 1/3 point central
         // difference. Outside the join the analytic gradient is exact.
@@ -51,7 +61,9 @@ void main() {
             normal = magnitude > 1e-4 ? grad / magnitude : vec2(0.0);
         }
     }
-    float coverage = clamp(0.5 - sd * dpr, 0.0, 1.0);
+    // Match the native platter edge in liquid_glass_geometry_blended.frag.
+    float smoothing = max(1.5, 0.85 * dpr);
+    float coverage = smoothstep(-0.5 * smoothing, 0.5 * smoothing, -sd * dpr);
     vec4 outside = vec4(0.0);
     if (coverage < 1.0 && uShadowColor.a > 0.0) {
         float edge = menuDistance(p - uShadow.xy) - uShadow.w;

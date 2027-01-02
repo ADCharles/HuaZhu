@@ -857,13 +857,18 @@ Future<ui.Image?> readBrowserPopupBackdrop(
   Rect bounds, {bool crop = false}
 ) async {
   try {
-    final capture = await channel.invokeListMethod<Object?>('popupBackdrop', {
+    final request = channel.invokeListMethod<Object?>('popupBackdrop', {
       if (crop) 'crop': true,
       'left': bounds.left,
       'top': bounds.top,
       'right': bounds.right,
       'bottom': bounds.bottom,
     });
+    // Chromium allows 100 ms for CopyFromSurface. Bound a lost IPC reply
+    // before decoding so a late response cannot replace an open menu's page.
+    final capture = await (crop
+        ? request.timeout(const Duration(milliseconds: 150), onTimeout: () => null)
+        : request);
     if (capture case [int width, int height, Uint8List pixels]) {
       final image = Completer<ui.Image>();
       ui.decodeImageFromPixels(
@@ -1116,8 +1121,7 @@ class _BrowserMenuState extends State<_BrowserMenu>
       : fluent.FlyoutController();
   late final AnimationController _opacity;
   late final _progress = _opacity.drive(CurveTween(curve: Curves.easeOutQuad));
-  late final _scale = _opacity.drive(Tween<double>(begin: .975, end: 1)
-      .chain(CurveTween(curve: Curves.easeOutCubic)));
+  late final _scale = _progress.drive(Tween<double>(begin: .975, end: 1));
   late final _barrier = TapGestureRecognizer()..onTap = _close;
   int? _outsideSecondaryPointer;
   int? _switchPointer;
@@ -1466,6 +1470,17 @@ class _BrowserMenuState extends State<_BrowserMenu>
     }
   }
 
+  Widget _menuTransition(Widget menu) {
+    final hasGlass = widget.liveMenuBackdrop != null || widget.readBackdrop != null;
+    final motion = _BrowserMenuMotion(
+      opacity: _progress,
+      scale: widget.scaleFromButton && _animate ? _scale : null,
+      alignment: widget.endAligned ? Alignment.topRight : Alignment.topLeft,
+      child: menu,
+    );
+    return hasGlass ? motion : motion.foreground(menu);
+  }
+
   Widget _popupLayer(EdgeInsets padding, Widget menu) => TapRegion(
     groupId: BrowserToolbarFlyout.tapGroup,
     consumeOutsideTaps: true,
@@ -1557,17 +1572,7 @@ class _BrowserMenuState extends State<_BrowserMenu>
                       child: child,
                     ),
                   )
-                : _BrowserMenuFade(
-                    opacity: _progress,
-                    child: widget.scaleFromButton && _animate
-                        ? ScaleTransition(
-                            scale: _scale,
-                            filterQuality: FilterQuality.low,
-                            alignment: widget.endAligned ? Alignment.topRight : Alignment.topLeft,
-                            child: RepaintBoundary(child: menu),
-                          )
-                        : menu,
-                  ),
+                : _menuTransition(menu),
             ),
           ),
         ),
@@ -3383,12 +3388,36 @@ class _BrowserMenuRowState extends State<BrowserMenuRow> {
   );
 }
 
-class _BrowserMenuFade extends InheritedWidget {
-  const _BrowserMenuFade({required this.opacity, required super.child});
+class _BrowserMenuMotion extends InheritedWidget {
+  const _BrowserMenuMotion({
+    required this.opacity,
+    required this.scale,
+    required this.alignment,
+    required super.child,
+  });
   final Animation<double> opacity;
+  final Animation<double>? scale;
+  final Alignment alignment;
+
+  // Only rasterize the ink and tint. A filtered transform above BackdropFilter
+  // isolates the page until scale reaches 1, while unfiltered text snaps to pixels.
+  Widget transform(Widget content, {bool raster = false}) => scale == null
+      ? content
+      : ScaleTransition(
+          scale: scale!,
+          alignment: alignment,
+          filterQuality: raster ? FilterQuality.low : null,
+          child: raster ? RepaintBoundary(child: content) : content,
+        );
+
+  Widget foreground(Widget content) => FadeTransition(
+    opacity: opacity,
+    child: transform(content, raster: true),
+  );
 
   @override
-  bool updateShouldNotify(_BrowserMenuFade oldWidget) => opacity != oldWidget.opacity;
+  bool updateShouldNotify(_BrowserMenuMotion oldWidget) =>
+      opacity != oldWidget.opacity || scale != oldWidget.scale || alignment != oldWidget.alignment;
 }
 
 class _BrowserMenuGlass extends StatelessWidget {
@@ -3401,41 +3430,60 @@ class _BrowserMenuGlass extends StatelessWidget {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final palette = EcjtuDesktopNeutral(dark);
     final translucent = liveBackdrop && !MediaQuery.highContrastOf(context);
-    final sigma = dark ? 20.0 : 10.0;
-    final opacity = context.dependOnInheritedWidgetOfExactType<_BrowserMenuFade>()?.opacity;
-    Widget fade(Widget content) => opacity == null
-        ? content : FadeTransition(opacity: opacity, child: content);
+    final motion = context.dependOnInheritedWidgetOfExactType<_BrowserMenuMotion>();
+    final opacity = motion?.opacity;
     const radius = BorderRadius.all(Radius.circular(10));
+    final tint = dark ? const Color(0xAE26292E) : const Color(0xDCFFFFFF);
     final panel = Material(
       color: translucent ? Colors.transparent : (dark ? palette.panel : Colors.white),
       surfaceTintColor: Colors.transparent,
       borderRadius: radius,
       clipBehavior: Clip.antiAlias,
       child: translucent
-          ? AnimatedBuilder(
-              animation: opacity ?? const AlwaysStoppedAnimation(1.0),
-              builder: (_, content) {
-                final visibility = opacity?.value ?? 1.0;
-                final radius = sigma * visibility * visibility;
-                return BackdropFilter(
-                  enabled: radius > 0,
-                  filter: ui.ImageFilter.blur(
-                    sigmaX: radius, sigmaY: radius, tileMode: TileMode.clamp,
-                  ),
-                  child: content,
-                );
-              },
-              child: fade(ColoredBox(
-                color: dark ? const Color(0xAE26292E) : const Color(0xDCFFFFFF),
-                child: Material(
-                  type: MaterialType.transparency,
-                  child: RepaintBoundary(child: child),
-                ),
-              )),
+          ? ColoredBox(
+              color: tint,
+              child: Material(type: MaterialType.transparency, child: child),
             )
-          : fade(child),
+          : child,
     );
-    return panel;
+    final foreground = motion?.foreground(panel) ?? panel;
+    if (!translucent) return foreground;
+    final sigma = dark ? 20.0 : 10.0;
+    final blur = ui.ImageFilter.blur(
+      sigmaX: sigma, sigmaY: sigma, tileMode: TileMode.clamp,
+    );
+    final backdrop = ClipRRect(
+      borderRadius: radius,
+      child: AnimatedBuilder(
+        animation: opacity ?? const AlwaysStoppedAnimation(1.0),
+        builder: (_, content) {
+          final t = opacity?.value ?? 1.0;
+          // The tint covers t * alpha of the filtered pixels. Compensate so
+          // the final glass mixes with the original page at exactly t.
+          final mix = t * (1 - tint.a) / (1 - t * tint.a);
+          return BackdropFilter(
+            enabled: t > 0,
+            filter: t == 1
+                ? blur
+                : ui.ImageFilter.compose(
+                    outer: ui.ColorFilter.mode(
+                      Colors.white.withValues(alpha: mix), BlendMode.dstIn,
+                    ),
+                    inner: blur,
+                  ),
+            child: content,
+          );
+        },
+        child: const SizedBox.expand(),
+      ),
+    );
+    return Stack(
+      fit: StackFit.passthrough,
+      children: [
+        Positioned.fill(child: IgnorePointer(child: motion?.transform(backdrop) ?? backdrop)),
+        foreground,
+      ],
+    );
   }
 }
 

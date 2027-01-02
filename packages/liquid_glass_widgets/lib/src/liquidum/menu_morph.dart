@@ -52,7 +52,14 @@ class LiquidumMenuMorph {
     final separation = ((distance - r) / (2 * radius)).clamp(0.0, 1.0);
     final k = math.max(blend, diameter * growth * separation);
     final reveal = ((2 * radius / diameter - .46) / .19).clamp(0.0, 1.0);
-    final reach = r + radius + k * (.11 + .225 * reveal);
+    // Start inside the platter. A finite bridge on a zero-radius lens
+    // otherwise leaves a cusp before the lens is large enough to round it.
+    final u = (2 * radius / (diameter * .46)).clamp(0.0, 1.0);
+    final reach = lerpDouble(
+      math.max(0.0, r - radius),
+      r + radius + k * (.11 + .225 * reveal),
+      u * u * (3 - 2 * u),
+    )!;
     return (
       center: distance > reach ? nearest + delta * (reach / distance) : center,
       blend: k,
@@ -123,12 +130,19 @@ class LiquidumMenuMorph {
         pull * (.41 - size * .11))!;
     final phase = (seconds - .206) / .043;
     final rim = math.max(0.0, 1 - phase * phase);
+    // Subtracting translated edges can leave a subpixel difference on one axis.
+    final circular = (lens.width - lens.height).abs() < 1e-6;
     final width = body.width +
-        (lens.width == lens.height ? size * lens.width * .075 * rim * rim : 0);
-    final round = math.min(body.height, width);
+        (circular ? size * lens.width * .075 * rim * rim : 0);
+    // A short, wide menu would retain a flat end even when it is smaller
+    // than the button. Round its tip using the area of the shrinking lobe.
+    final short = circular && body.height < body.width;
+    final round = short
+        ? (width + math.sqrt(width * body.height)) * .5
+        : math.min(body.height, width);
     final tail = Rect.fromCenter(
       center: Offset(x, y),
-      width: width,
+      width: short ? round : width,
       height: round,
     );
     return Rect.lerp(body, tail, mix)!;

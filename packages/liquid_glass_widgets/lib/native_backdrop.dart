@@ -472,7 +472,7 @@ class _LensSampleLayer extends Layer {
     }
     // smoothUnion can extend the outline by at most k/4.
     final bounds = (a.isEmpty ? body : body.expandToInclude(a))
-        .inflate(1 / dpr + (a.isEmpty ? 0.0 : menu.blend * .25));
+        .inflate(math.max(1 / dpr, .425) + (a.isEmpty ? 0.0 : menu.blend * .25));
     return shadow == null ? bounds :
         bounds.expandToInclude(bounds.shift(shift).inflate(1.7 * sigma + spread));
   }

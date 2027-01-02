@@ -1520,11 +1520,15 @@ class _GlassPopoverState extends State<GlassPopover>
               start: _morphController.closeStartProgress,
             )
           : body;
+      final radius = contour.height > body.height
+          ? math.min(contour.shortestSide * .5,
+              closedGeo.borderRadius + (contour.height - body.height) * .5)
+          : closedGeo.borderRadius;
       return (
         rect: landing == 1
             ? contour
             : Rect.lerp(_liquidMenu ? core : trigger.shift(push), contour, landing)!,
-        radius: lerpDouble(compactCore * .5, closedGeo.borderRadius, landing)!,
+        radius: lerpDouble(compactCore * .5, radius, landing)!,
         blobADriftX: 0.0,
         blobADriftY: 0.0,
       );
@@ -1759,10 +1763,22 @@ class _GlassPopoverState extends State<GlassPopover>
                 blur: effectiveSettings.blur * blurFactor,
                 frost: effectiveSettings.frost * blurFactor,
               );
-        final rampedSettings = widget.sourceShadow == null || clampedValue >= 1
+        final shadowedSettings = widget.sourceShadow == null || clampedValue >= 1
             ? blurredSettings
             : blurredSettings.copyWith(shadow: BoxShadow.lerpList(
                 widget.sourceShadow, effectiveSettings.effectiveShadow, clampedValue));
+        // A light page can sit below a dark toolbar or vice versa. Follow the
+        // same spring position on reversal, before the original button takes over.
+        final sourceTint = widget.sourceGlassColor;
+        final rampedSettings = sourceTint == null || !_glyphSource || clampedValue >= .30
+            ? shadowedSettings
+            : shadowedSettings.copyWith(
+                glassColor: Color.lerp(
+                  sourceTint,
+                  shadowedSettings.effectiveGlassColor,
+                  const Interval(.02, .30, curve: Curves.easeInOutSine).transform(clampedValue),
+                ),
+              );
 
         final state = _morphController.computeState(
           finalDx: travelDx,

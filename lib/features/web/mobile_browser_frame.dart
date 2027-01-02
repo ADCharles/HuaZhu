@@ -110,6 +110,16 @@ class _MobileBrowserFrameState extends State<MobileBrowserFrame> {
           menuRevision: raster,
           sheet: true,
           children: [
+            // Without the toolbar fill, the blurred raster fades to transparent
+            // here and lets the sharp WebView edge show through the moving lens.
+            if (raster != null)
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                height: head,
+                child: ColoredBox(color: surface),
+              ),
             // The menu can sample the retained raster without taking a frame
             // from the live Android platform texture.
             if (raster == null)
@@ -312,7 +322,7 @@ class _MobileBrowserFrameState extends State<MobileBrowserFrame> {
                       : dark
                       ? Colors.white
                       : Colors.black;
-                  final sourceShadow = MobileChromeButton.material(context).effectiveShadow;
+                  final sourceMaterial = MobileChromeButton.material(context);
                   final settings = material.copyWith(
                     shadow: (dark ?? EcjtuGlass.of(context).dark)
                         ? material.effectiveShadow
@@ -324,7 +334,8 @@ class _MobileBrowserFrameState extends State<MobileBrowserFrame> {
                   );
                   return liquid.GlassPopover(
                     sourceBoundsKey: _menuBounds,
-                    sourceShadow: sourceShadow,
+                    sourceShadow: sourceMaterial.effectiveShadow,
+                    sourceGlassColor: sourceMaterial.effectiveGlassColor,
                     sourceForeground: Icon(CupertinoIcons.ellipsis, size: 18, color: ink),
                     controller: widget.menuController,
                     inScene: retainedMenu,
