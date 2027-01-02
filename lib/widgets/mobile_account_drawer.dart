@@ -890,6 +890,7 @@ class _DrawerState extends State<MobileAccountDrawer> {
                     controller: popover,
                     showTriggerGhost: false,
                     sourceBoundsKey: _identityBounds,
+                    sourceHasBackground: false,
                     inScene: sampled,
                     useRootOverlay: true,
                     enableInteractionGlow: false,

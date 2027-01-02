@@ -20,9 +20,7 @@ class LiquidumMenuMorph {
     return travel * .17 * pulse * pulse * pulse * pulse;
   }
 
-  // The small circle becomes visible while the menu is still contracting.
-  // Its horizontal travel settles before the vertical recoil. Both are in
-  // units of the trigger diameter, mirrored for menus above the button.
+  // The control continues recoiling after the overlay hands it back.
   static const returnDuration = .54;
 
   // The shader joins two rounded rectangles with a smooth minimum. At
@@ -66,10 +64,21 @@ class LiquidumMenuMorph {
     );
   }
 
+  // A long label should not travel a quarter of the whole row. The harmonic
+  // mean leaves a square unchanged and keeps either axis below two short sides.
+  static Offset buttonTravel(Offset travel, Size source) {
+    if (source.isEmpty) return Offset.zero;
+    final span = 2 * source.width * source.height / (source.width + source.height);
+    final dx = math.min(source.width, span);
+    final dy = math.min(source.height, span);
+    return Offset(travel.dx.clamp(-dx, dx), travel.dy.clamp(-dy, dy));
+  }
+
   static ({Offset shift, double scale}) buttonReturn({
     required Offset travel,
-    required double diameter,
+    required Size source,
     required double seconds,
+    bool hasBackground = true,
     double start = 1,
     double distanceFactor = 1,
   }) {
@@ -81,7 +90,8 @@ class LiquidumMenuMorph {
     final t = seconds - release;
     final fade = ((returnDuration - seconds) / .08).clamp(0.0, 1.0);
     final exit = fade * fade * (3 - 2 * fade);
-    final amplitude = diameter * distanceFactor * start.clamp(0.0, 1.0) * exit;
+    final amplitude = buttonTravel(travel, source) *
+        (distanceFactor * start.clamp(0.0, 1.0) * exit);
     // Match the velocity at separation. A linear ramp into a spring changes
     // direction abruptly just as the icon becomes legible.
     double axis(double a, double b, double omega, double damping) {
@@ -94,14 +104,16 @@ class LiquidumMenuMorph {
       final velocity = b * omega - a * damping;
       return u * u * (a * (3 - 2 * u) + duration * velocity * (u - 1));
     }
-    // The wider toolbar lens has less travel per diameter. Interpolate the
-    // displacement and velocity of the 44–52 pt controls, not their clocks.
-    final size = ((diameter - 44) / 8).clamp(0.0, 1.0);
+    // The 44–52 pt calibration measures the damping of the toolbar lens.
+    // Bare controls scale the same spring directly to their measured bounds.
+    final size = hasBackground
+        ? ((source.shortestSide - 44) / 8).clamp(0.0, 1.0)
+        : 0.0;
     final x = axis(.214 - .052 * size, -.052 + .009 * size, 7.25, 10.3);
     final y = axis(.057 - .073 * size, .586 - .223 * size, 7.9, 10.3);
     final growth = math.max(0.0, seconds - .096);
     return (
-      shift: Offset(travel.dx.sign * x, -travel.dy.sign * y) * amplitude,
+      shift: amplitude.scale(x, -y),
       scale: 1 - math.exp(-17 * growth) * exit,
     );
   }

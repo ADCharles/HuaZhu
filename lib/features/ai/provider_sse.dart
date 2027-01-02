@@ -40,6 +40,10 @@ class AiSseAccumulator {
   final _chatSources = <Object?>[];
   final _chatResults = <Object?>[];
   final _serverCalls = <Object?>[];
+  final _completedWebCalls = <Map>[];
+  // The final delta supersedes live events and also carries page signatures.
+  Iterable<Map> get completedWebCalls =>
+      _serverCalls.isEmpty ? _completedWebCalls : const [];
   final _hostedIndices = <int>{};
   int _lastStep = 0;
   final _text = StringBuffer();
@@ -165,13 +169,10 @@ class AiSseAccumulator {
           case {'type': 'step_reasoning_done'}:
             _lastStep = _reasoning.length;
           case {'type': 'call_completed', 'call': final Map call}
-              when call['type'] == 'deepseek_web_search':
+              when call['type'] == 'deepseek_web_search' || call['type'] == 'deepseek_read_url':
+            _completedWebCalls.add(call);
             if (call['status'] == 'completed' && call['error'] == null) {
               webSearchCompleted = true;
-              if (call['sources'] case final List sources) {
-                _chatSources.addAll(sources);
-              }
-              if (call['page'] case final Map page) _chatSources.add(page);
             } else if (call['status'] == 'failed' || call['error'] != null) {
               webSearchFailed = true;
             }

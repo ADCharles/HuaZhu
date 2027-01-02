@@ -95,12 +95,13 @@ class ComposerPopover extends StatefulWidget {
     this.controller,
     this.onClose,
     this.opensSheet = false,
+    this.sourceHasBackground = false,
     this.left = false,
     this.downward = false,
   });
   final double width;
   final double? height;
-  final bool left, downward, opensSheet;
+  final bool left, downward, opensSheet, sourceHasBackground;
   final liquid.GlassPopoverController? controller;
   final VoidCallback? onClose;
   final Widget Function(BuildContext, VoidCallback) trigger, content;
@@ -172,6 +173,7 @@ class _ComposerPopoverState extends State<ComposerPopover> {
         screenPadding: EdgeInsets.fromLTRB(16, 12, 16, gap),
         showTriggerGhost: false,
         sourceBoundsKey: _source,
+        sourceHasBackground: widget.sourceHasBackground,
         inScene: inScene,
         enableInteractionGlow: false,
         interactionScale: 1,

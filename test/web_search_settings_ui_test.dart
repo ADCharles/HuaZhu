@@ -7,6 +7,8 @@ import 'package:http/testing.dart';
 import 'package:huazhu/features/ai/ai_chat_settings_port.dart';
 import 'package:huazhu/features/ai/ai_privacy.dart';
 import 'package:huazhu/features/ai/attachment_models.dart';
+import 'package:huazhu/features/ai/chat_activity_row.dart';
+import 'package:huazhu/features/ai/chat_models.dart';
 import 'package:huazhu/features/ai/chat_settings_dialog.dart';
 import 'package:huazhu/features/ai/chat_ui_widgets.dart';
 import 'package:huazhu/features/ai/chat_web_search.dart';
@@ -194,6 +196,94 @@ void main() {
   const bing = WebSearchEngine.bing;
   const tavily = WebSearchEngine.tavily;
   const deepseek = WebSearchEngine.deepseek;
+
+  for (final name in ['search_images', 'fetch_url']) {
+    testWidgets('$name 收起只显示标题，展开可核对来源', (tester) async {
+      final entry = AiChatEntry(
+        kind:AiChatEntryKind.tool, toolName:name, text:'完成',
+        result:{'structuredContent':{
+          'source':'DeepSeek 内置',
+          'results':[{'url':'https://example.org/item','title':'来源标题',
+            if(name == 'fetch_url') 'read':'completed'}],
+        }},
+      );
+      await tester.pumpWidget(MaterialApp(home:Scaffold(
+        body:AiChatActivityRow(entry:entry,onOpenLink:(_) {}))));
+      expect(find.text('来源标题'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('ai-activity-toggle')));
+      await tester.pumpAndSettle();
+      expect(find.text('来源标题'), findsOneWidget);
+      expect(find.textContaining('已读原文'), name=='fetch_url' ? findsOneWidget : findsNothing);
+      await tester.tap(find.byKey(const ValueKey('ai-activity-toggle')));
+      await tester.pumpAndSettle();
+      expect(find.text('来源标题'), findsNothing);
+      expect(tester.takeException(),isNull);
+    });
+  }
+
+  testWidgets('搜索记录显示来源、日期和摘要，展开内容不会启动浏览器', (tester) async {
+    const url = 'https://example.org/source';
+    final opened = <Uri>[];
+    const entry = AiChatEntry(
+      kind:AiChatEntryKind.tool,toolName:'search_web',text:'已搜索网页',
+      result:{'structuredContent':{
+        'source':'Bing','total':1,'queries':['开放安排'],
+        'results':[{'url':url,'title':'开放时间通知','snippet':'周末图书馆开放。',
+          'date':'Tue, 10 Mar 2026 09:30:00 GMT'}],
+      }},
+    );
+    await tester.pumpWidget(MaterialApp(home:Scaffold(body:SizedBox(width:320,
+      child:AiChatActivityRow(entry:entry,onOpenLink:opened.add)))));
+    expect(find.text('已搜索网页「开放安排」 · Bing'), findsOneWidget);
+    expect(find.byKey(const ValueKey('ai-search-results')), findsNothing);
+    expect(find.text('开放时间通知'), findsNothing);
+    expect(find.textContaining('example.org'), findsNothing);
+    expect(find.text('周末图书馆开放。'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('ai-activity-toggle')));
+    await tester.pumpAndSettle();
+    expect(find.text('Bing · 1 条结果'), findsOneWidget);
+    expect(find.text('总计'),findsNothing);
+    expect(find.text('example.org · 2026-03-10'),findsOneWidget);
+    expect(find.text('周末图书馆开放。'),findsOneWidget);
+    await tester.tap(find.text('周末图书馆开放。'));
+    await tester.pumpAndSettle();
+    expect(opened,isEmpty);
+    await tester.tap(find.text('开放时间通知'));
+    expect(opened,[Uri.parse(url)]);
+    await tester.tap(find.byKey(const ValueKey('ai-activity-toggle')));
+    await tester.pumpAndSettle();
+    expect(find.text('已搜索网页「开放安排」 · Bing'), findsOneWidget);
+    expect(find.byKey(const ValueKey('ai-search-results')), findsNothing);
+    expect(find.text('开放时间通知'), findsNothing);
+    expect(find.text('周末图书馆开放。'), findsNothing);
+    expect(find.textContaining('example.org'), findsNothing);
+    expect(tester.takeException(),isNull);
+  });
+
+  testWidgets('手机模型设置搜索值靠近右箭头，标签和开关行对齐', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 990);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      theme: EcjtuTheme.dark.copyWith(platform:TargetPlatform.android),
+      home: const Scaffold(),
+    ));
+    final port = _Port(_relay, editModel:true);
+    final store = _Store(_saved);
+    showMobileSheet<void>(context:tester.element(find.byType(Scaffold)),
+      builder:(_) => AiChatSettingsDialog(port:port, webSearchStore:store, onBack:(){}));
+    await tester.pumpAndSettle();
+    final model = find.byKey(ValueKey('ai-model-advanced-${_relay.model}'));
+    await _tap(tester,model);
+    final mode = find.byKey(const ValueKey('ai-model-search-mode'));
+    await tester.ensureVisible(mode);
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.text('搜索方式')).dx, closeTo(tester.getTopLeft(find.text('联网搜索').last).dx,.5));
+    expect(tester.getCenter(find.text('搜索方式')).dy,closeTo(tester.getCenter(find.text('仅用外部')).dy,1));
+    expect(tester.widget<Text>(find.text('仅用外部')).textAlign,TextAlign.end);
+    expect(tester.getTopRight(mode).dx,closeTo(tester.getTopRight(find.byKey(const ValueKey('ai-model-web-search'))).dx,1));
+    expect(tester.takeException(),isNull);
+  });
 
   testWidgets('旧外部源默认启用仅用外部，两个模型分别保存搜索方式与禁用状态', (tester) async {
     final store = _Store(_saved);

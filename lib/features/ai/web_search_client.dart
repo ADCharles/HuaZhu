@@ -1,13 +1,17 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:html/parser.dart' as html;
 import 'package:http/http.dart' as http;
+import 'package:image/image.dart' as img;
 import 'package:xml/xml.dart';
 
 import '../../data/request_transport.dart';
+import 'attachment_models.dart';
 import 'provider_models.dart';
+import 'web_search_reader.dart';
 import 'web_search_settings.dart';
 
 class WebSearchClient {
@@ -16,11 +20,25 @@ class WebSearchClient {
   final http.Client? _client;
   final Duration? timeout;
 
+  Future<SearchArticle> read(
+    Uri url, {
+    required Duration timeLimit,
+    required AiChatCancellation cancellation,
+  }) => readSearchArticle(
+    url,
+    client: _client,
+    timeout: timeout ?? timeLimit,
+    cancellation: cancellation,
+  );
+
   Future<List<Map<String, String>>> search({
     required WebSearchSettings settings,
     required String query,
     required AiChatCancellation cancellation,
     int? limit,
+    bool images = false,
+    AiChatAttachment? image,
+    String? imageUrl,
   }) async {
     cancellation.check();
     final engine = settings.sources.firstOrNull;
@@ -39,7 +57,24 @@ class WebSearchClient {
       _fail('请检查 ${engine.label} 的 API 密钥格式');
     }
     query = query.trim();
-    if (query.isEmpty) _fail('请输入搜索内容');
+    final reverse = image != null || imageUrl != null;
+    if ((images || reverse) && engine != WebSearchEngine.deepseek) {
+      _fail('${engine.label} 当前不支持图片搜索');
+    }
+    if (image != null && imageUrl != null) _fail('每次只能使用一张图片搜索');
+    if (imageUrl != null && _resultUrl(imageUrl, engine) == null) {
+      _fail('请提供有效的图片地址');
+    }
+    final type = reverse
+        ? 'image_to_image'
+        : images
+        ? 'text_to_image'
+        : 'text';
+    if (!reverse && query.isEmpty) _fail('请输入搜索内容');
+    if (image != null) {
+      await _validateImage(image);
+      cancellation.check();
+    }
     if (!engine.accepts(query)) _fail('${engine.label} 搜索词过长，请精简后再试');
     if (limit != null && limit < 1) _fail('搜索条数应大于零');
     final count = (limit ?? settings.limitFor(engine)).clamp(
@@ -50,7 +85,15 @@ class WebSearchClient {
     final client = _client ?? http.Client();
     late final Uint8List bytes;
     try {
-      final request = _request(settings, query, count, abort.future);
+      final request = _request(
+        settings,
+        query,
+        count,
+        abort.future,
+        type: type,
+        image: image,
+        imageUrl: imageUrl,
+      );
       bytes = await cancellation.race(
         _download(client, request, engine, abort),
         timeout: timeout ?? Duration(seconds: settings.timeoutFor(engine)),
@@ -75,7 +118,7 @@ class WebSearchClient {
       final body = utf8.decode(bytes).trimLeft();
       final rows = engine == WebSearchEngine.bing
           ? _bingResults(body, query)
-          : _jsonResults(engine, body);
+          : _jsonResults(engine, body, type);
       return _normalize(engine, rows, count, key);
     } on AiProviderException {
       rethrow;
@@ -87,12 +130,46 @@ class WebSearchClient {
 
 Never _fail(String message) => throw AiProviderException('web_search', message);
 
+Future<void> _validateImage(AiChatAttachment image) async {
+  const maxBytes = 32 * 1024 * 1024;
+  if (image.summary.kind != AiAttachmentKind.image ||
+      !const {
+        'image/png',
+        'image/jpeg',
+        'image/webp',
+        'image/gif',
+      }.contains(image.summary.mimeType) ||
+      image.encodedData.isEmpty ||
+      image.encodedData.startsWith('data:') ||
+      image.encodedData.length > ((maxBytes + 2) ~/ 3) * 4) {
+    _fail('请使用 32 MiB 以内的 JPEG、PNG、WebP 或 GIF 图片');
+  }
+  final valid = await Isolate.run(() {
+    try {
+      final bytes = base64Decode(image.encodedData);
+      if (bytes.length > maxBytes) return false;
+      final info = img.findDecoderForData(bytes)?.startDecode(bytes);
+      return info != null &&
+          info.width >= 10 &&
+          info.width <= 8192 &&
+          info.height >= 10 &&
+          info.height <= 8192;
+    } catch (_) {
+      return false;
+    }
+  });
+  if (!valid) _fail('请检查图片格式，宽高应在 10 至 8192 像素之间');
+}
+
 http.AbortableRequest _request(
   WebSearchSettings settings,
   String query,
   int count,
-  Future<void> abort,
-) {
+  Future<void> abort, {
+  required String type,
+  AiChatAttachment? image,
+  String? imageUrl,
+}) {
   final engine = settings.sources.first;
   final key = settings.keyFor(engine);
   http.AbortableRequest get(
@@ -134,7 +211,10 @@ http.AbortableRequest _request(
       );
     case WebSearchEngine.deepseek:
       return post('https://api.deepseek.com/v1/tools/search', {
-        'query': query,
+        if (type != 'text') 'type': type,
+        if (query.isNotEmpty) 'query': query,
+        if (image != null) 'image': {'base64': image.encodedData},
+        if (imageUrl != null) 'image': {'url': imageUrl},
         'count': count,
         'need_content': false,
       });
@@ -253,7 +333,11 @@ Future<Uint8List> _download(
   return bytes.takeBytes();
 }
 
-Iterable<Object?> _jsonResults(WebSearchEngine engine, String body) {
+Iterable<Object?> _jsonResults(
+  WebSearchEngine engine,
+  String body,
+  String type,
+) {
   final data = jsonDecode(body);
   if (data is! Map ||
       data['error'] != null ||
@@ -265,7 +349,7 @@ Iterable<Object?> _jsonResults(WebSearchEngine engine, String body) {
       (engine == WebSearchEngine.bocha && data['code'] != 200) ||
       (engine == WebSearchEngine.deepseek &&
           data['type'] != null &&
-          data['type'] != 'text')) {
+          data['type'] != type)) {
     _fail('${engine.label} 搜索失败，请检查搜索源配置或稍后重试');
   }
   final rows = switch (engine) {
@@ -397,14 +481,29 @@ List<Map<String, String>> _normalize(
   String key,
 ) {
   final results = <Map<String, String>>[];
-  final seen = <Uri>{};
+  final seen = <(Uri, String?)>{};
   for (final row in rows) {
     if (row is! Map) continue;
     final uri = _resultUrl(
       row[engine == WebSearchEngine.serper ? 'link' : 'url'],
       engine,
     );
-    if (uri == null || seen.contains(uri)) continue;
+    if (uri == null) continue;
+    final picture = engine == WebSearchEngine.deepseek && row['image'] is Map
+        ? row['image'] as Map
+        : null;
+    String? pictureLink(String name) {
+      final link = picture?[name];
+      // DeepSeek serves signed media. Preserve the exact string, including escapes.
+      return link is String && _resultUrl(link, engine) != null ? link : null;
+    }
+
+    final original = pictureLink('originurl');
+    final media = pictureLink('url') ?? original;
+    final preview = pictureLink('thumbnail_url');
+    final alt = _text(picture?['image_alt'], 200);
+    final identity = (uri, original ?? media ?? preview);
+    if (seen.contains(identity)) continue;
     final title = _text(
       row[engine == WebSearchEngine.bocha ? 'name' : 'title'],
       200,
@@ -422,7 +521,8 @@ List<Map<String, String>> _normalize(
       ),
       _ => row['snippet'],
     }, 1000);
-    if (title.isEmpty && snippet.isEmpty) continue;
+    if (title.isEmpty && snippet.isEmpty && media == null && preview == null)
+      continue;
     final date = _text(
       row['date'] ??
           row['published_date'] ??
@@ -437,12 +537,15 @@ List<Map<String, String>> _normalize(
       'url': uri.toString(),
       'snippet': snippet,
       if (date.isNotEmpty) 'date': date,
+      if (media != null) 'imageUrl': media,
+      if (preview != null) 'thumbnailUrl': preview,
+      if (alt.isNotEmpty) 'imageAlt': alt,
     };
     if (key.isNotEmpty && result.values.any((value) => value.contains(key))) {
       continue;
     }
     results.add(result);
-    seen.add(uri);
+    seen.add(identity);
     if (results.length == count) break;
   }
   if (results.isEmpty && rows.isNotEmpty) {

@@ -311,6 +311,9 @@ class AiProviderClient {
         anthropicThinking: reply.anthropicThinking,
         webSearchVerified: reply.webSearchVerified,
         webSearchSources: reply.webSearchSources,
+        imageSearchVerified: reply.imageSearchVerified,
+        searchResults: reply.searchResults,
+        searchQueries: reply.searchQueries,
       );
     });
   }
@@ -346,29 +349,24 @@ class AiProviderClient {
     );
     final client = _clientFactory();
     try {
-      var search = ProviderWebSearch.forRequest(
+      final search = ProviderWebSearch.forRequest(
         config,
         tools,
         allowToolCalls: allowToolCalls,
       );
-      Map<String, Object?> buildBody() {
-        final body = _body(
-          config,
-          stableContext
-              ? _shortToolReferences(system)
-              : _providerSystem(system, messages, tools),
-          messages,
-          tools,
-          maxOutputTokens,
-          stableContext,
-          allowToolCalls,
-          search != null,
-        );
-        search?.configure(config, body);
-        return body;
-      }
-
-      var body = buildBody();
+      final body = _body(
+        config,
+        stableContext
+            ? _shortToolReferences(system)
+            : _providerSystem(system, messages, tools),
+        messages,
+        tools,
+        maxOutputTokens,
+        stableContext,
+        allowToolCalls,
+        search != null,
+      );
+      search?.configure(config, body);
       final textSize =
           system.length +
           messages.fold<int>(
@@ -416,16 +414,7 @@ class AiProviderClient {
           timeout: timeout,
         );
         if (response.statusCode < 200 || response.statusCode >= 300) {
-          final error = await _httpFailure(response, config, cancellation);
-          if (search != null &&
-              tools.isNotEmpty &&
-              continuation.isEmpty &&
-              isWebSearchToolConflict(error)) {
-            search = null;
-            body = buildBody();
-            return receive();
-          }
-          throw error;
+          throw await _httpFailure(response, config, cancellation);
         }
         Object? data;
         final citations = search == null ? null : ProviderWebCitations();
@@ -494,6 +483,9 @@ class AiProviderClient {
             flushStream = null;
           }
           data = _redact(accumulated.finish(), config);
+          for (final call in accumulated.completedWebCalls) {
+            citations?.call(_redact(call, config) as Map);
+          }
           citations?.observed = accumulated.webSearchCompleted;
           citations?.failed = accumulated.webSearchFailed;
           streamedReasoning = config.redact(accumulated.reasoning);
@@ -525,6 +517,20 @@ class AiProviderClient {
           final result = toolNames.toInternalReply(
             normalizeAiToolReply(reply, toolNames.acceptedTools),
           );
+          if (result.toolCalls.isEmpty) {
+            // Some relays put the complete call in a DSML text block. Check
+            // for missing calls only after both wire formats have been parsed.
+            if (data['choices'] case [{'finish_reason': 'tool_calls'}, ...]
+                when config.protocol == AiProviderProtocol.chatCompletions) {
+              throw const AiProviderException('tool_format', '未收到服务声明的工具调用');
+            }
+            if (search != null && data['status'] == 'incomplete') {
+              throw const AiProviderException('incomplete', '模型输出中断，未收到完整答复');
+            }
+            if (config.nativeReadLinks && citations?.hasReadPage != true) {
+              throw const AiProviderException('web_search', '模型服务未返回成功读取的网页');
+            }
+          }
           if (config.streaming &&
               search != null &&
               result.text != visible &&
@@ -836,6 +842,15 @@ class AiProviderClient {
           throw const FormatException();
         }
         final choice = choices.first as Map;
+        if (search != null && choice['finish_reason'] == 'length') {
+          throw const AiProviderException('incomplete', '模型输出达到长度上限，答复已截断');
+        }
+        if (search != null && choice['finish_reason'] == 'insufficient_system_resource') {
+          throw const AiProviderException('incomplete', '模型输出中断，未收到完整答复');
+        }
+        if (search != null && choice['finish_reason'] == 'content_filter') {
+          throw const AiProviderException('content_filter', '模型服务未返回可展示的答复');
+        }
         final message = choice['message'];
         if (message is! Map) throw const FormatException();
         if (message['content'] case final String text) {
@@ -857,7 +872,7 @@ class AiProviderClient {
               if (thought.isNotEmpty) reasoning.add(thought);
               if (step['calls'] case final List calls) {
                 for (final call in calls.whereType<Map>()) {
-                  if (call['type'] == 'deepseek_web_search') {
+                  if (const {'deepseek_web_search','deepseek_read_url'}.contains(call['type'])) {
                     citations.call(call);
                   }
                 }
@@ -942,6 +957,7 @@ class AiProviderClient {
         if (search != null && hasWebSearchBlocks(content)) {
           output.add(webSearchTurn(config, data));
         }
+        final reading = <Object?,Object?>{};
         for (final block in content) {
           if (block['type'] == 'thinking' ||
               block['type'] == 'redacted_thinking') {
@@ -952,8 +968,26 @@ class AiProviderClient {
             final text = block['text'] as String;
             texts.add(citations?.annotate(text, block['citations']) ?? text);
           }
+          if (block['type'] == 'server_tool_use' &&
+              const {'web_search', 'deepseek_web_search'}.contains(block['name'])) {
+            citations?.action(block['input']);
+          }
+          if (block['type'] == 'server_tool_use' && block['id'] != null &&
+              block['input'] is Map) {
+            reading[block['id']] = block['input']['url'];
+          }
+          if (block['type'] == 'web_fetch_tool_result') {
+            final page = block['content'];
+            if (page is Map && page['type'] == 'web_fetch_result') {
+              citations?.sources([page]);
+              citations?.pageRead(page['url'] ?? reading[block['tool_use_id']]);
+            } else {
+              citations?.failed = true;
+            }
+          }
           if (block['type'] == 'web_search_tool_result') {
             if (block['content'] is! List) citations?.failed = true;
+            if (block['content'] is List) citations?.observeKind(block['kind']);
             citations?.sources(
               block['content'],
               numbered: search == ProviderWebSearch.tokenHub,
@@ -964,6 +998,13 @@ class AiProviderClient {
             addCall(block['id'], block['name'], jsonEncode(block['input']));
           }
         }
+    }
+    if (citations != null && citations.failed && !citations.verified &&
+        calls.isEmpty && texts.join().trim().isEmpty) {
+      throw AiProviderException(
+        'web_search',
+        '${nativeWebSearchProvider(config) ?? '模型'} 内置搜索失败，请稍后重试',
+      );
     }
     // Some Responses endpoints only send the summary in SSE deltas.
     if (reasoning.join().trim().isEmpty && streamedReasoning.isNotEmpty) {
@@ -988,6 +1029,9 @@ class AiProviderClient {
       text: citations?.finish(text) ?? text,
       webSearchVerified: citations?.verified ?? false,
       webSearchSources: citations?.urls ?? const [],
+      imageSearchVerified: citations?.imageSearchVerified ?? false,
+      searchResults: citations?.results ?? const [],
+      searchQueries: citations?.queries ?? const [],
       toolCalls: List.unmodifiable(calls),
       responsesOutput: output,
       reasoning: reasoning.join('\n'),
@@ -1335,6 +1379,9 @@ class _ProviderToolNames {
       usage: reply.usage,
       webSearchVerified: reply.webSearchVerified,
       webSearchSources: reply.webSearchSources,
+      imageSearchVerified: reply.imageSearchVerified,
+      searchResults: reply.searchResults,
+      searchQueries: reply.searchQueries,
       reasoning: reply.reasoning,
       anthropicThinking: reply.anthropicThinking,
     );

@@ -4,6 +4,8 @@ import 'package:huazhu/features/ai/chat_command_overlay.dart';
 import 'package:huazhu/features/ai/chat_context_indicator.dart';
 import 'package:huazhu/features/ai/chat_conversation_drawer.dart';
 import 'package:huazhu/features/ai/chat_conversations_dialog.dart';
+import 'package:huazhu/platform/ios_platform.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:huazhu/widgets/ecjtu_widgets.dart';
 import 'package:huazhu/features/ai/chat_permissions_popover.dart';
 import 'package:huazhu/features/ai/chat_page.dart';
@@ -60,6 +62,282 @@ void main() {
     await t.enterText(field, '隐藏推理');
     await t.pumpAndSettle();
     expect(find.text('没有找到匹配的对话'), findsOneWidget);
+  });
+
+  Future<void> mountHistory(
+    WidgetTester t, {
+    bool reduced = false,
+    int more = 0,
+    Set<String> pins = const {'one'},
+    ValueChanged<String>? onOpen,
+  }) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(390, 844);
+    addTearDown(t.view.reset);
+    await t.pumpWidget(MaterialApp(
+      theme: EcjtuTheme.light.copyWith(platform: defaultTargetPlatform),
+      home: MediaQuery(
+        data: MediaQueryData(size: const Size(390, 844), disableAnimations: reduced),
+        child: Scaffold(
+          body: AiChatConversationListPage(
+            sessions: [
+              (id: 'one', title: '第一条'),
+              (id: 'two', title: '第二条'),
+              (id: 'three', title: '第三条标题很长需要在可用宽度内显示省略号'),
+              for (var i = 0; i < more; i++) (id: 'extra$i', title: '其余对话 $i'),
+            ],
+            pinnedSessions: pins,
+            selected: 'two',
+            enabled: true,
+            onBack: () {},
+            onNew: () async {},
+            onSelect: (id) async => onOpen?.call(id),
+            onRename: (_, _) async {},
+            onDelete: (_) async {},
+          ),
+        ),
+      ),
+    ));
+    await t.pumpAndSettle();
+  }
+
+  testWidgets('mobile history slides markers and titles together in both directions', (t) async {
+    await mountHistory(t);
+    final titles = [find.text('第一条'), find.text('第二条'), find.textContaining('第三条')];
+    final origins = titles.map(t.getTopLeft).toList();
+    final heading = t.getTopLeft(find.text('聊天'));
+    final checks = find.byIcon(CupertinoIcons.check_mark);
+    final search = find.byIcon(CupertinoIcons.search);
+    final select = find.text('多选');
+    final done = find.text('完成');
+    double width(Finder label) => t.getTopRight(label).dx - t.getTopLeft(label).dx;
+    double opacity(Finder label) => t.widgetList<Opacity>(
+      find.ancestor(of: label, matching: find.byType(Opacity)),
+    ).fold(1.0, (value, layer) => value * layer.opacity);
+    final normalWidth = width(select);
+    void frame(double progress) {
+      for (var i = 0; i < titles.length; i++) {
+        final offset = t.getTopLeft(titles[i]);
+        expect(offset.dx - origins[i].dx, closeTo(progress * 30, .12));
+        expect(offset.dy, origins[i].dy);
+        if (progress > 0) {
+          expect(offset.dx - t.getCenter(checks.at(i)).dx, closeTo(20, .01));
+        }
+      }
+      expect(t.getTopLeft(find.text('聊天')), heading);
+    }
+
+    expect(checks, findsNothing);
+    await t.tap(select);
+    await t.pump();
+    frame(0);
+    expect(search.hitTestable(), findsNothing);
+    expect(select.hitTestable(), findsNothing);
+    expect(done.hitTestable(), findsOneWidget);
+    await t.pump(const Duration(milliseconds: 50));
+    frame(.275);
+    expect(width(select), greaterThan(normalWidth * 1.1));
+    expect(opacity(done), 0);
+    await t.pump(const Duration(milliseconds: 50));
+    frame(.611);
+    expect(opacity(search), closeTo(.5, .04));
+    expect(opacity(done), inExclusiveRange(0, 1));
+    expect(opacity(select) + opacity(done), closeTo(1, .01));
+    expect(checks, findsNWidgets(3));
+    expect(find.byIcon(CupertinoIcons.trash), findsNothing);
+    await t.pump(const Duration(milliseconds: 100));
+    frame(.920);
+    expect(opacity(done), greaterThan(opacity(select)));
+    await t.pump(const Duration(milliseconds: 100));
+    frame(.987);
+    expect(find.ancestor(of: done, matching: find.byWidgetPredicate(
+      (widget) => widget is ImageFiltered && widget.enabled,
+    )), findsWidgets);
+    await t.pumpAndSettle();
+    frame(1);
+    expect(select, findsNothing);
+    expect(search, findsNothing);
+    final doneWidth = width(done);
+    await t.tapAt(t.getCenter(checks.at(1)));
+    await t.pumpAndSettle();
+    expect(find.text('已选 1'), findsOneWidget);
+    frame(1);
+    await t.tap(done);
+    await t.pump();
+    frame(1);
+    expect(done.hitTestable(), findsNothing);
+    expect(find.text('删除所选').hitTestable(), findsNothing);
+    expect(select.hitTestable(), findsOneWidget);
+    await t.pump(const Duration(milliseconds: 100));
+    frame(.389);
+    expect(width(done), greaterThan(doneWidth * 1.1));
+    expect(width(checks.at(1)), closeTo(15, .01));
+    await t.pump(const Duration(milliseconds: 100));
+    frame(.080);
+    await t.pumpAndSettle();
+    frame(0);
+    expect(checks, findsNothing);
+    expect(search.hitTestable(), findsOneWidget);
+    expect(done, findsNothing);
+  }, variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}));
+
+  testWidgets('mobile history keeps a partial check when the iOS row menu returns', (t) async {
+    final info = IosPlatform.info;
+    final messenger = t.binding.defaultBinaryMessenger;
+    IosPlatform.info = const IosPlatformInfo(systemVersion: '26.1', nativeTabs: true);
+    messenger.setMockMethodCallHandler(SystemChannels.platform_views, (_) async => null);
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(SystemChannels.platform_views, null);
+      IosPlatform.info = info;
+    });
+    await mountHistory(t);
+    await t.tap(find.text('多选'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('第二条'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 40));
+    final check = find.byIcon(CupertinoIcons.check_mark).at(1);
+    double width() => t.getTopRight(check).dx - t.getTopLeft(check).dx;
+    final partial = width();
+    expect(partial, inExclusiveRange(0, 15));
+    await t.tap(find.text('完成'));
+    await t.pump();
+    expect(width(), closeTo(partial, .01));
+    await t.pumpAndSettle();
+    expect(find.byIcon(CupertinoIcons.check_mark), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets('history selection title never paints behind the retiring button', (t) async {
+    await mountHistory(t);
+    final select = find.text('多选');
+    final title = find.text('选择对话');
+    double visible(Finder label) => label.evaluate().isEmpty ? 0 :
+        t.widgetList<Opacity>(find.ancestor(of: label, matching: find.byType(Opacity)))
+          .fold(1.0, (value, layer) => value * layer.opacity);
+    for (final (action, ticks) in [(select, 32), (find.text('完成'), 32),
+        (select, 9), (find.text('完成'), 4), (select, 32)]) {
+      await t.tap(action);
+      await t.pump();
+      for (var i = 0; i < ticks; i++) {
+        await t.pump(const Duration(milliseconds: 16));
+        expect(visible(title) * visible(select), 0, reason: 'frame $i');
+      }
+    }
+    expect(visible(title), 1);
+    expect(select, findsNothing);
+  }, variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}));
+
+  testWidgets('mobile history retargets without resetting rows or keeping stale actions', (t) async {
+    final opened = <String>[];
+    await mountHistory(t, onOpen: opened.add);
+    final title = find.text('第二条');
+    final origin = t.getTopLeft(title);
+    final select = find.text('多选');
+    await t.tap(select);
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 95));
+    final entering = t.getTopLeft(title);
+    expect(entering.dx - origin.dx, inExclusiveRange(0, 30));
+    await t.tap(title);
+    await t.pump();
+    expect(t.getTopLeft(title), entering);
+    expect(find.text('已选 1'), findsOneWidget);
+    expect(opened, isEmpty);
+    await t.tap(find.text('完成'));
+    await t.pump();
+    expect(t.getTopLeft(title), entering);
+    await t.pump(const Duration(milliseconds: 60));
+    final leaving = t.getTopLeft(title);
+    expect(leaving.dx, inExclusiveRange(origin.dx, entering.dx));
+    await t.tap(select.hitTestable());
+    await t.pump();
+    expect(t.getTopLeft(title), leaving);
+    await t.pumpAndSettle();
+    expect(find.text('选择对话'), findsOneWidget);
+    expect(find.text('删除所选'), findsNothing);
+    expect(t.getTopLeft(title), origin + const Offset(30, 0));
+
+    await t.binding.handlePopRoute();
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 80));
+    expect(t.getTopLeft(title).dx, inExclusiveRange(origin.dx, origin.dx + 30));
+    await t.tap(find.bySemanticsLabel('搜索对话'));
+    await t.pumpAndSettle();
+    await t.enterText(find.byKey(const ValueKey('ai-conversation-search')), '第二');
+    await t.pumpAndSettle();
+    expect(find.text('第二条', findRichText: true), findsNWidgets(2));
+    await t.tap(find.bySemanticsLabel('关闭').last);
+    await t.pumpAndSettle();
+    expect(t.getTopLeft(title), origin);
+    await t.tap(title);
+    await t.pumpAndSettle();
+    expect(opened, ['two']);
+  });
+
+  testWidgets('mobile history expands hidden pins without a first-frame jump', (t) async {
+    await mountHistory(t, more: 3, pins: {'one', 'extra0', 'extra1', 'extra2'});
+    final chat = find.text('第二条');
+    final originalRow = t.element(find.byKey(const ValueKey('two')));
+    final origin = t.getTopLeft(chat);
+    await t.tap(find.text('多选'));
+    await t.pump();
+    expect(t.getTopLeft(chat), origin);
+    expect(find.text('查看全部').hitTestable(), findsNothing);
+    await t.pump(const Duration(milliseconds: 100));
+    expect(t.getTopLeft(chat).dy, inExclusiveRange(origin.dy, origin.dy + 48));
+    await t.pumpAndSettle();
+    expect(find.text('其余对话 2').hitTestable(), findsOneWidget);
+    final expanded = t.getTopLeft(chat);
+    await t.tap(find.text('完成'));
+    await t.pump();
+    expect(t.getTopLeft(chat), expanded);
+    await t.pumpAndSettle();
+    expect(t.getTopLeft(chat), origin);
+    expect(t.element(find.byKey(const ValueKey('two'))), same(originalRow));
+    expect(find.text('其余对话 2'), findsNothing);
+    expect(find.text('查看全部').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('mobile history keeps the bottom row anchored when selection starts', (t) async {
+    await mountHistory(t, more: 40);
+    final list = find.byKey(const ValueKey('ai-conversation-popover-list'));
+    final scroll = t.state<ScrollableState>(
+      find.descendant(of: list, matching: find.byType(Scrollable)),
+    ).position;
+    scroll.jumpTo(scroll.maxScrollExtent);
+    await t.pumpAndSettle();
+    scroll.jumpTo(scroll.maxScrollExtent);
+    await t.pumpAndSettle();
+    expect(scroll.pixels, scroll.maxScrollExtent);
+    final last = find.text('其余对话 39');
+    final origin = t.getTopLeft(last);
+    await t.tap(find.text('多选'));
+    await t.pump();
+    expect(t.getTopLeft(last), origin);
+    await t.pump(const Duration(milliseconds: 16));
+    expect(t.getTopLeft(last).dy, closeTo(origin.dy, .5));
+    await t.pumpAndSettle();
+    expect(t.getTopLeft(last).dx, origin.dx + 30);
+    final selected = t.getTopLeft(last);
+    await t.tap(last);
+    await t.pumpAndSettle();
+    expect(t.getTopLeft(last), selected);
+    expect(find.text('已选 1'), findsOneWidget);
+  });
+
+  testWidgets('mobile history skips motion when animations are disabled', (t) async {
+    await mountHistory(t, reduced: true);
+    final title = find.text('第一条');
+    final origin = t.getTopLeft(title);
+    await t.tap(find.text('多选'));
+    await t.pump();
+    expect(t.getTopLeft(title), origin + const Offset(30, 0));
+    expect(find.text('多选'), findsNothing);
+    await t.tap(find.text('完成'));
+    await t.pump();
+    expect(t.getTopLeft(title), origin);
+    expect(find.byIcon(CupertinoIcons.check_mark), findsNothing);
+    expect(find.text('完成'), findsNothing);
   });
 
   testWidgets('history actions stay above the drawer inside the app overlay', (t) async {

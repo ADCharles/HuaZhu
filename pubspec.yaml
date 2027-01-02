@@ -19,6 +19,8 @@ dependencies:
   xml: ^7.0.1
   path_provider: ^2.1.5
   html: ^0.15.6
+  html_readability: ^0.2.1
+  enough_convert: ^1.7.4
   flutter_widget_from_html_core: ^0.17.4
   flutter_markdown_plus: ^1.0.12
   markdown: ^7.3.1

@@ -277,6 +277,17 @@ enum ProviderWebSearch {
 
   void configure(AiProviderConfig config, Map<String, Object?> body) {
     final protocol = config.protocol;
+    // DeepSeek prioritises deep search over link reading in thinking mode.
+    if (this == deepSeekFlash && config.nativeReadLinks) {
+      body['tools'] = [
+        ...?body['tools'] as List?,
+        {
+          'type': 'deepseek_read_url',
+          if (protocol == AiProviderProtocol.anthropicMessages) 'name': 'deepseek_read_url',
+        },
+      ];
+      return;
+    }
     if (protocol == AiProviderProtocol.chatCompletions) {
       if (this == tokenHub) {
         body['web_search_options'] = {'enable': true};
@@ -660,6 +671,32 @@ List<String> nativeWebSearchSources(AiProviderReply reply) =>
 
 class ProviderWebCitations {
   final _urls = <String>{};
+  final _queries = <String>{};
+  List<String> get queries => List.unmodifiable(_queries);
+
+  void action(Object? input) {
+    if (input is! Map) return;
+    final values = input['queries'];
+    for (final query in values is List ? values : [input['query']]) {
+      if (query is String && query.trim().isNotEmpty && _queries.length < 20) {
+        _queries.add(String.fromCharCodes(query.trim().runes.take(512)));
+      }
+    }
+    sources(input['sources']);
+    if (input['page'] case final Map page) sources([page]);
+  }
+  final _details = <String,Map<String,String>>{};
+  bool imageSearchVerified = false;
+  List<Map<String,String>> get results => [
+    for (final url in _urls) {'url':url, ...?_details[url]},
+  ];
+
+  void observeKind(Object? kind) {
+    if (kind == 'image_search' || kind == 'deep_image_search') {
+      imageSearchVerified = true;
+      observed = true;
+    }
+  }
   bool _completed = false;
   bool failed = false;
   bool observed = false;
@@ -676,17 +713,38 @@ class ProviderWebCitations {
       failed = true;
       return;
     }
-    if (call['status'] == 'completed') _completed = true;
-    if (call['action'] case final Map action) sources(action['sources']);
+    if (call['status'] == 'completed') {
+      _completed = true;
+      observeKind(call['kind']);
+    }
+    action(call['action']);
     sources(call['sources']);
     if (call['page'] case final Map page) sources([page]);
+    final operation = call['action'];
+    if (call['status'] == 'completed' && operation is Map &&
+        const {'open_page','read_link','find_in_page'}.contains(operation['type'])) {
+      final page = call['page'] ?? operation['page'];
+      pageRead((page is Map ? page['url'] : null) ?? operation['url']);
+    }
   }
+
+  void pageRead(Object? link) {
+    final url = _url(link);
+    if (url == null || !_urls.contains(url)) return;
+    _details.putIfAbsent(url, () => {})['read'] = 'completed';
+  }
+
+  bool get hasReadPage => _details.values.any((row) => row['read'] == 'completed');
 
   // Count actual executions only. Qwen's x_tools.*.count tracks intent.
   void usage(ProviderWebSearch provider, Map data) {
     final usage = data['usage'];
     final tools = usage is Map ? usage['tool_usage'] : null;
     final server = usage is Map ? usage['server_tool_use'] : null;
+    if (provider == ProviderWebSearch.deepSeekFlash && server is Map &&
+        server['tool_image_search'] is int && server['tool_image_search'] > 0) {
+      observeKind('image_search');
+    }
     final top = data['tool_usage'];
     final search = top is Map ? top['web_search'] : null;
     final count = switch (provider) {
@@ -725,6 +783,25 @@ class ProviderWebCitations {
       _sourceIndex++;
       final url = _url(item is Map ? item['url'] ?? item['link'] : item);
       if (url == null) continue;
+      if (item is Map && _urls.contains(url)) {
+        final data = _details.putIfAbsent(url, () => {});
+        void copy(String key, Object? raw, int max) {
+          if (raw is String && raw.trim().isNotEmpty) {
+            data[key] = String.fromCharCodes(raw.runes.take(max)).trim();
+          }
+        }
+        copy('title', item['title'] ?? item['name'], 200);
+        copy('date', item['published_at'] ?? item['date'], 80);
+        copy('snippet', item['snippet'], 1000);
+        final image = item['image_url'];
+        if (image is String && image.length <= 8192) {
+          final uri = Uri.tryParse(image);
+          if (uri != null && {'https','http'}.contains(uri.scheme) &&
+              uri.host.isNotEmpty && uri.userInfo.isEmpty) {
+            data['imageUrl'] = image;
+          }
+        }
+      }
       if (numbered) {
         final index = item is Map && item['index'] is int
             ? item['index'] as int

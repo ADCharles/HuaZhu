@@ -157,6 +157,7 @@ class GlassPopover extends StatefulWidget {
     this.showArrow = false,
     this.showTriggerGhost = true,
     this.sourceBoundsKey,
+    this.sourceHasBackground = true,
     this.sourceForeground,
     this.sourceReturnDistanceFactor = 1,
     this.sourceShadow,
@@ -298,6 +299,9 @@ class GlassPopover extends StatefulWidget {
 
   /// Visible bounds within a larger touch target that travels into the menu.
   final GlobalKey? sourceBoundsKey;
+
+  /// Whether the moving trigger has a surface for the menu glass to join.
+  final bool sourceHasBackground;
 
   /// The glyph of a glass trigger. The morph surface supplies its only rim.
   final Widget? sourceForeground;

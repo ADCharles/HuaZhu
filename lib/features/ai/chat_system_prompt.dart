@@ -91,11 +91,11 @@ String aiChatSystemPrompt({
   ],
 ].where((text) => text.isNotEmpty).join('\n\n');
 
-String aiTaskInstructions(String task, AiChatMode mode) => [
+String aiTaskInstructions(String task, AiChatMode mode, {bool backgroundSearch = false}) => [
   aiRequestRules(task, mobile: _mobile),
-  if (_mobile && _web.hasMatch(task))
+  if (!backgroundSearch && _mobile && _web.hasMatch(task))
     '从 browser 数据源核对标签，点击后先看返回的活动 tabId 和新标签，读取目标页面，不能仅凭原列表仍在就判定失败。使用应用动作 browser.read 读取当前 tabId，页面加载中也可读。已有网页用 browser.select，缺少时才用 browser.open。用最新 ref 执行 browser.click 或 browser.fill，列表里的 row 是候选行，核对标题后点击，必须重读并确认详情已打开，dispatched 仅表示已派发。按 nextOffset 分页或 browser.scroll 后重读。同时查看子页面 children 的文字、控件和选中项；使用完整 ref 操作子页，分页和滚动带上对应 frame。切换栏目后等待新内容出现，初次为空时重读并核对选中项。写入后核实，只有用户明确要求才提交，结果不明不可重复点击。',
-  if (defaultTargetPlatform == TargetPlatform.windows && _web.hasMatch(task))
+  if (!backgroundSearch && defaultTargetPlatform == TargetPlatform.windows && _web.hasMatch(task))
     aiWebChecks,
   if (defaultTargetPlatform == TargetPlatform.windows &&
       mode == AiChatMode.agent &&

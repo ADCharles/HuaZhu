@@ -83,10 +83,50 @@ extension AiChatServicesApi on AiChatController {
   ) async {
     final draft = _storedSelection(AiProviderConfig.fromPreferences(saved));
     if (draft == null) return _configuration;
-    if (_sameModelService(draft, _configuration)) {
-      return draft.withKey(_configuration.apiKey);
+    final restored = _sameModelService(draft, _configuration)
+        ? draft.withKey(_configuration.apiKey)
+        : await resolveServiceDraft(draft);
+    final current = _sameProfileTarget(restored, _configuration)
+        ? _configuration.modelCapabilities
+        : (await _modelCapabilityStore.loadProfile(
+            restored,
+            fallback: AiModelProfile.fromConfiguration(restored),
+          )).modelCapabilities;
+    return _withSearchSettings(restored, current);
+  }
+
+  // A session owns its selected model and reasoning level. Search preferences
+  // belong to the service/model pair, including for already open sessions.
+  AiProviderConfig _withSearchSettings(
+    AiProviderConfig config,
+    AiModelCapabilities? current,
+  ) {
+    final old = config.modelCapabilities;
+    if (current == null || current.searchMode == null ||
+        (old.searchMode == current.searchMode &&
+            old.searchAdapter == current.searchAdapter)) {
+      return config;
     }
-    return resolveServiceDraft(draft);
+    return config.copyWith(
+      modelCapabilities: old.copyWith(
+        searchMode: current.searchMode,
+        searchAdapter: current.searchAdapter,
+      ),
+    );
+  }
+
+  void _syncModelSearch(
+    AiProviderConfig service,
+    Map<String, AiModelProfile> profiles,
+  ) {
+    AiProviderConfig update(AiProviderConfig config) =>
+        _sameModelService(config, service)
+        ? _withSearchSettings(config, profiles[config.model.trim()]?.modelCapabilities)
+        : config;
+    _sessionConfigurations.updateAll((_, config) => update(config));
+    for (final runner in _runners.values) {
+      runner._configuration = update(runner._configuration);
+    }
   }
 
   // Session preferences select the next model. Past turns keep their origins.

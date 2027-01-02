@@ -2780,6 +2780,7 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
     }
     return ComposerPopover(
       key: models.isEmpty ? null : const ValueKey('ai-test-model'),
+      sourceHasBackground: true,
       width: 284,
       height: 16 + models.length.clamp(1, 5) * extent,
       trigger: (_, toggle) => trigger(toggle),
@@ -2935,6 +2936,7 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
     required String Function(T) labelBuilder,
     required bool enabled,
     required ValueChanged<T> onChanged,
+    bool alignEnd = false,
   }) {
     if (!CupertinoSheetRoute.hasParentSheet(context))
       return EcjtuSelectBox<T>(
@@ -2956,6 +2958,7 @@ class _AiChatSettingsDialogState extends State<AiChatSettingsDialog> {
             Expanded(
               child: Text(
                 labelBuilder(value),
+                textAlign: alignEnd ? TextAlign.end : TextAlign.start,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(

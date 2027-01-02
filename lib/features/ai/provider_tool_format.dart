@@ -114,6 +114,9 @@ AiProviderReply normalizeAiToolReply(
     usage: reply.usage,
     webSearchVerified: reply.webSearchVerified,
     webSearchSources: reply.webSearchSources,
+    imageSearchVerified: reply.imageSearchVerified,
+    searchResults: reply.searchResults,
+    searchQueries: reply.searchQueries,
     reasoning: reply.reasoning,
     anthropicThinking: reply.anthropicThinking,
   );

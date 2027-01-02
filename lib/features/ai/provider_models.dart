@@ -70,6 +70,7 @@ class AiProviderConfig {
     this.reflection = false,
     this.longTermMemory = false,
     this.nativeWebSearch = false,
+    this.nativeReadLinks = false,
     this.nativeSearchAdapter,
     this.modelCapabilities = const AiModelCapabilities(),
   });
@@ -91,6 +92,7 @@ class AiProviderConfig {
   final bool planAndExecute, reflection, longTermMemory;
   // 根据本轮选中的服务计算，不写入模型配置或窗口快照。
   final bool nativeWebSearch;
+  final bool nativeReadLinks;
   final String? nativeSearchAdapter;
   final AiModelCapabilities modelCapabilities;
 
@@ -226,6 +228,7 @@ class AiProviderConfig {
     bool? reflection,
     bool? longTermMemory,
     bool? nativeWebSearch,
+    bool? nativeReadLinks,
     String? nativeSearchAdapter,
     AiModelCapabilities? modelCapabilities,
   }) => AiProviderConfig(
@@ -249,6 +252,7 @@ class AiProviderConfig {
     reflection: reflection ?? this.reflection,
     longTermMemory: longTermMemory ?? this.longTermMemory,
     nativeWebSearch: nativeWebSearch ?? this.nativeWebSearch,
+    nativeReadLinks: nativeReadLinks ?? this.nativeReadLinks,
     nativeSearchAdapter: nativeSearchAdapter ?? this.nativeSearchAdapter,
     modelCapabilities: modelCapabilities ?? this.modelCapabilities,
   );
@@ -512,6 +516,9 @@ class AiProviderReply {
     this.usage = const AiProviderUsage(),
     this.webSearchVerified = false,
     this.webSearchSources = const [],
+    this.imageSearchVerified = false,
+    this.searchResults = const [],
+    this.searchQueries = const [],
     this.reasoning = '',
     this.anthropicThinking = const [],
   });
@@ -521,6 +528,9 @@ class AiProviderReply {
   final AiProviderUsage usage;
   final bool webSearchVerified;
   final List<String> webSearchSources;
+  final bool imageSearchVerified;
+  final List<Map<String, String>> searchResults;
+  final List<String> searchQueries;
   final String reasoning;
   final List<Map<String, Object?>> anthropicThinking;
 

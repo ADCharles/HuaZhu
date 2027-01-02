@@ -311,7 +311,7 @@ void main() {
   });
 
   test(
-    'explicit mixed-tool rejection retries once with ordinary tools, unrelated errors propagate',
+    'mixed-tool rejection reaches the search router without dropping search',
     () async {
       final config = _config(_chat, _deep, 'deepseek-flash');
       final error = jsonResponse({
@@ -320,14 +320,12 @@ void main() {
               'tools: other tools cannot be used together with deepseek_web_search',
         },
       }, statusCode: 400);
-      final server = _Server([error, replyFor(_chat, tool: 'get_status')]);
-      final reply = await server.send(config);
-      expect(reply.toolCalls.single.name, 'huazhu_get_status');
-      expect(server.requests, hasLength(2));
-      expect(server.requests.last['model'], config.model);
-      expect(server.requests.last['tools'], [
-        server.requests.first['tools'].first,
-      ]);
+      final server = _Server([error]);
+      await expectLater(
+        server.send(config),
+        throwsA(isA<AiProviderException>()),
+      );
+      expect(server.requests, hasLength(1));
       await server.send(config);
       expect(server.requests.last['tools'].last['type'], 'deepseek_web_search');
       final rejected = _Server([
@@ -426,6 +424,125 @@ void main() {
       );
     },
   );
+
+  test('截断标记下保留完整工具调用，不将半句搜索说明当成完成', () async {
+    final config = _config(_responses, _openAI, 'gpt-4.1-mini');
+    expect(
+      ProviderWebSearch.forRequest(config, _local, allowToolCalls: true),
+      ProviderWebSearch.openAI,
+    );
+    final partial = {
+      ...replyFor(_responses, text: '准备查看原文'),
+      'status': 'incomplete',
+    };
+    await expectLater(
+      _Server([partial]).send(config),
+      throwsA(
+        isA<AiProviderException>().having((e) => e.code, 'code', 'incomplete'),
+      ),
+    );
+    final call = {
+      ...replyFor(_responses, text: '正在读取', tool: 'huazhu_get_status'),
+      'status': 'incomplete',
+    };
+    expect(
+      (await _Server([call]).send(config)).toolCalls.single.name,
+      'huazhu_get_status',
+    );
+    final dsml = replyFor(
+      _chat,
+      text:
+          '<｜DSML｜calls><｜DSML｜invoke name="huazhu_get_status">'
+          '</｜DSML｜invoke></｜DSML｜calls>',
+    );
+    (dsml['choices'] as List).single['finish_reason'] = 'tool_calls';
+    final relay = await _Server([
+      dsml,
+    ]).send(_config(_chat, _deep, 'deepseek-flash'));
+    expect(relay.toolCalls.single.name, 'huazhu_get_status');
+  });
+
+  test('正文只按服务端阅读结果确认，保留中转仅转发的完成事件', () async {
+    final config = _config(
+      _chat,
+      _deep,
+      'deepseek-flash',
+    ).copyWith(streaming: true, nativeReadLinks: true);
+    const completed = {
+      'type': 'deepseek_read_url',
+      'kind': 'read_link',
+      'action': {'type': 'read_link', 'url': _url},
+      'page': {'url': _url, 'title': '原始通知'},
+      'status': 'completed',
+    };
+    String response({Map? event, Map? finalCall, String reason = 'stop'}) =>
+        _events([
+          if (event != null)
+            {
+              'choices': [
+                {
+                  'server_tool_event': {
+                    'type': 'call_completed',
+                    'call': event,
+                  },
+                },
+              ],
+            },
+          {
+            'choices': [
+              {
+                'delta': {'content': '我会打开结果正文核实。'},
+              },
+            ],
+          },
+          {
+            'choices': [
+              {
+                'finish_reason': reason,
+                'delta': {
+                  if (finalCall != null)
+                    'server_tool_calls': [
+                      {
+                        'calls': [finalCall],
+                      },
+                    ],
+                },
+              },
+            ],
+          },
+          '[DONE]',
+        ]);
+    final confirmed = await _Server([response(event: completed)]).send(config);
+    expect(confirmed.searchResults.single['read'], 'completed');
+    expect(confirmed.searchResults.single['url'], _url);
+    expect(confirmed.responsesOutput, isEmpty);
+    for (final item in [
+      (response(), 'web_search'),
+      (
+        response(
+          event: completed,
+          finalCall: {...completed, 'status': 'failed'},
+        ),
+        'web_search',
+      ),
+      (response(event: completed, reason: 'length'), 'incomplete'),
+      (response(reason: 'tool_calls'), 'tool_format'),
+    ]) {
+      final server = _Server([item.$1]);
+      await expectLater(
+        server.send(config),
+        throwsA(
+          isA<AiProviderException>().having((e) => e.code, 'code', item.$2),
+        ),
+      );
+      expect(server.requests, hasLength(1));
+    }
+    final normal = await _Server([
+      response(),
+    ]).send(config.copyWith(nativeReadLinks: false));
+    expect(normal.text, '我会打开结果正文核实。');
+    expect(normal.webSearchVerified, isFalse);
+  });
 
   test(
     'DeepSeek Chat replays native steps and final reasoning without duplicating citations',

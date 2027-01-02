@@ -1241,6 +1241,7 @@ class AiChatController extends ChangeNotifier {
       if (_disposed) return;
       if (serviceChanged) _cancelTitle();
       _setModelConfiguration(selectedProfile.applyTo(saved));
+      _syncModelSearch(saved, profiles);
       if (saved.serviceId.isNotEmpty) {
         final updated = AiProviderService(
           id: saved.serviceId,
@@ -1542,6 +1543,9 @@ class AiChatController extends ChangeNotifier {
     final attachments =
         replacementAttachments ??
         List<AiChatAttachment>.unmodifiable(_stagedAttachments);
+    bool searchableImage(AiChatAttachment file) =>
+        file.summary.kind == AiAttachmentKind.image && file.encodedData.isNotEmpty;
+    final searchImages = attachments.where(searchableImage).toList();
     _turnDocuments
       ..clear()
       ..addEntries(attachments.map((a) => MapEntry(a.summary.id, a)));
@@ -1735,6 +1739,10 @@ class AiChatController extends ChangeNotifier {
       final webSearch = await ChatWebSearch.open(
         webSearchStore,
         config,
+        keepSearchTool: _modelTurns.any(
+          (past) => past.any((m) => m.toolName == ChatWebSearch.toolName ||
+              m.toolName == ChatWebSearch.imageName),
+        ),
         enabled: RemoteFeatures.tools && config.modelCapabilities.toolsEnabled &&
             haltReason == null,
       );
@@ -1746,10 +1754,18 @@ class AiChatController extends ChangeNotifier {
           : '';
       cancellation.check();
       final savedBooks = _savedHandbooks(text);
+      final searchContext = seedTurn == null && webSearch.enabled &&
+              await canUseDeveloperTools?.call() != false
+          ? webSearch.priorSearchContext(text, _entries, config, _privacy)
+          : '';
+      final backgroundSearch =
+          searchContext.isNotEmpty || webSearch.backgroundSearch(text);
+      if (backgroundSearch) browserRecovery = null;
       final taskContext = [
         bridge.dateContext(),
         _taskContext(),
-        aiTaskInstructions(text, mode),
+        searchContext,
+        aiTaskInstructions(text, mode, backgroundSearch: backgroundSearch),
         AiChatTools.providerTaskGuidance(text),
         if (savedBooks.isNotEmpty)
           '本账户之前上传的手册，可用 search_document 检索。引用时注明用户上传的版本。\n${jsonEncode(savedBooks)}',
@@ -1781,6 +1797,7 @@ class AiChatController extends ChangeNotifier {
         await _checkActiveRun();
         if (_steeringInputs.isNotEmpty) {
           for (final steering in _steeringInputs) {
+            searchImages.addAll(steering.attachments.where(searchableImage));
             turn.add(
               AiProviderMessage(
                 role: AiProviderRole.user,
@@ -1900,6 +1917,12 @@ class AiChatController extends ChangeNotifier {
             await canUseDeveloperTools?.call() != false;
         if (searchEnabled && webSearch.routed) {
           tools.insert(0, ChatWebSearch.tool);
+          if (webSearch.imageTool(searchImages.length) case final tool?) {
+            tools.insert(1, tool);
+          }
+        }
+        if (searchEnabled && webSearch.canRead && !webSearch.readingLinks) {
+          tools.insert(webSearch.routed ? 1 : 0, ChatWebSearch.readTool);
         }
         if (toolsEnabled &&
             mode == AiChatMode.chat &&
@@ -1932,13 +1955,32 @@ class AiChatController extends ChangeNotifier {
           contextToolHint = toolFormatHint;
           contextHaltReason = haltReason;
         }
-        final nativeSearch = searchEnabled ? webSearch.directConfig : null;
+        final readLinks = searchEnabled && webSearch.readingLinks;
+        final nativeSearch = !searchEnabled
+            ? null
+            : readLinks
+                ? webSearch.directConfig!.copyWith(nativeReadLinks: true)
+                : webSearch.directConfig;
         var system = _system(
           modelIdentity: modelIdentity,
           search: searchEnabled ? webSearch.guidance : '',
         );
         _inflightSystem = system;
-        final requestTurn = _fitActiveRequest(turn, tools, unlocked);
+        // DeepSeek reads URLs from the latest user message. Keep the displayed
+        // message and saved conversation untouched.
+        final input = readLinks ? List<AiProviderMessage>.of(turn) : turn;
+        if (readLinks) {
+          final i = input.lastIndexWhere((m) => m.role == AiProviderRole.user);
+          if (i >= 0) {
+            final user = input[i];
+            input[i] = AiProviderMessage(
+              role: user.role,
+              text: '${user.text}\n\n${webSearch.linkInput}',
+              attachments: user.attachments,
+            );
+          }
+        }
+        final requestTurn = _fitActiveRequest(input, tools, unlocked);
         if (searchEnabled && webSearch.routed && !tools.contains(ChatWebSearch.tool)) {
           system = _system(modelIdentity: modelIdentity);
           _inflightSystem = system;
@@ -1974,7 +2016,8 @@ class AiChatController extends ChangeNotifier {
           {for (final a in bridge.actions) a.id: a.title},
         );
         final validatingBrowserReply = !browserBlocked && haltReason == null &&
-            (browserRecovery != null || (webTask && bridge.hasPlaywrightBrowser)) &&
+            (browserRecovery != null ||
+                (!backgroundSearch && webTask && bridge.hasPlaywrightBrowser)) &&
             browserRecoveryTurns < 1;
         final outputGuard = AiPromptOutputGuard(
           AppEdition.isDevelopment ? '' : system,
@@ -2114,6 +2157,11 @@ class AiChatController extends ChangeNotifier {
           if (haltReason != null || handoff != null) {
             clearResponseProgress();
             rethrow;
+          }
+          if (nativeSearch != null && webSearch.routeSeparately(error)) {
+            removeReasoning();
+            clearResponseProgress();
+            continue;
           }
           if (!const {
                 'tool_format',
@@ -2282,6 +2330,36 @@ class AiChatController extends ChangeNotifier {
             _entries[reasoningEntry!] = entry;
           }
         }
+        final pageRead = reply.searchResults.any((row) => row['read'] == 'completed');
+        if (nativeSearch != null && reply.webSearchVerified && (!readLinks || pageRead)) {
+          final results = reply.searchResults;
+          webSearch.rememberSources(results, WebSearchEngine.native, config, _privacy);
+          if (readLinks) webSearch.finishLinkRead();
+          final reading = readLinks || (pageRead &&
+              reply.searchQueries.isEmpty &&
+              results.every((row) => row['read'] == 'completed'));
+          final name = reading ? ChatWebSearch.readName
+              : reply.imageSearchVerified ? ChatWebSearch.imageName : ChatWebSearch.toolName;
+          final data = <String, Object?>{
+            'source': webSearch.nativeLabel,
+            if (reading && results.length == 1) 'title': results.single['title'],
+            if (reply.searchQueries.isNotEmpty) 'queries': reply.searchQueries,
+            'results': results,
+            if (results.isNotEmpty) 'total': results.length,
+          };
+          _entries.insert(partialEntry ?? _entries.length, AiChatEntry(
+            kind: AiChatEntryKind.tool,
+            text: _feedback(name, aiToolLabel(name), data),
+            toolName: name,
+            toolLabel: aiToolLabel(name),
+            result: _safeResult({
+              'structuredContent': _privacy.filter(data),
+            }, config),
+            entryId: '$turnId:hosted-search:$round',
+            turnId: turnId,
+          ));
+          if (partialEntry != null) partialEntry = partialEntry! + 1;
+        }
         final awaitingReview = developerToolRejection == null && _workflow.needsReview;
         final answer = present(reply.text);
         if (answer.trim().isNotEmpty &&
@@ -2328,7 +2406,10 @@ class AiChatController extends ChangeNotifier {
         }
         final applicationImages = <AiChatAttachment>[];
         var repeatedFailures = 0;
-        for (final call in reply.toolCalls) {
+        for (final requested in reply.toolCalls) {
+          final call = tools.contains(ChatWebSearch.readTool)
+              ? webSearch.routeReading(requested, text)
+              : requested;
           final nativeBrowserTool = call.name.startsWith('browser_');
           var repeatableWebAction = false;
           final browserTool =
@@ -2481,7 +2562,15 @@ class AiChatController extends ChangeNotifier {
                     '当前模型未开启图片识别，不能读取图片内容',
                   );
                 }
-                final group = _privacy.requiredGroup(call.name, args);
+                final imageUrl = args['image_url'];
+                if (call.name == ChatWebSearch.imageName && imageUrl is String &&
+                    !ChatWebSearch.suppliedImageUrl(text, imageUrl)) {
+                  throw const AiProviderException('invalid_arguments', '请使用消息中提供的图片地址');
+                }
+                final group = call.name == ChatWebSearch.imageName &&
+                        webSearch.needsImageConsent(text, args)
+                    ? '用于外部搜图的图片'
+                    : _privacy.requiredGroup(call.name, args);
                 if (group != null && !_privacyGrants.contains(group)) {
                   operationPhase = '等待授权';
                   updateOperationProgress();
@@ -2551,9 +2640,26 @@ class AiChatController extends ChangeNotifier {
                             if (await canUseDeveloperTools?.call() == false) {
                               return _developerToolFailure();
                             }
-                            if (call.name == ChatWebSearch.toolName) {
+                            if (call.name == ChatWebSearch.readName) {
+                              return webSearch.read(
+                                args,
+                                cancellation: cancellation,
+                                client: webSearchClient,
+                                stopped: () => cancelled() || !RemoteFeatures.tools,
+                              );
+                            }
+                            if (call.name == ChatWebSearch.toolName ||
+                                call.name == ChatWebSearch.imageName) {
+                              final index = args['image_index'] as int?;
+                              final url = args['image_url'] as String?;
+                              if (index != null && (index < 1 || index > searchImages.length)) {
+                                throw const FormatException('请选择本轮上传的图片');
+                              }
                               return webSearch.run(
-                                query: args['query'] as String,
+                                query: args['query'] as String? ?? '',
+                                images: call.name == ChatWebSearch.imageName,
+                                image: index == null ? null : searchImages[index - 1],
+                                imageUrl: url,
                                 cancellation: cancellation,
                                 privacy: _privacy,
                                 config: config,
@@ -2620,7 +2726,9 @@ class AiChatController extends ChangeNotifier {
                         ),
                       ),
                     ),
-                    timeout: call.name == ChatWebSearch.toolName &&
+                    timeout: (call.name == ChatWebSearch.toolName ||
+                            call.name == ChatWebSearch.imageName ||
+                            call.name == ChatWebSearch.readName) &&
                             toolTimeout == const Duration(seconds: 45)
                         ? webSearch.toolTimeout
                         : const {
@@ -2793,6 +2901,11 @@ class AiChatController extends ChangeNotifier {
             _usedAccountGrant = true;
           }
           final data = AiChatTools.structuredData(result);
+          if (call.name == ChatWebSearch.readName ||
+              call.name == ChatWebSearch.toolName ||
+              call.name == ChatWebSearch.imageName) {
+            browserRecovery = null;
+          }
           final mobileOperation = mobileWeb && call.name == 'huazhu_invoke_action' &&
               (toolTarget?.startsWith('browser.') ?? false);
           if (const {'action_not_approved','privacy_declined','action_cancelled',
@@ -2972,7 +3085,7 @@ class AiChatController extends ChangeNotifier {
               role: AiProviderRole.tool,
               text: encodedData,
               toolCallId: call.id,
-              toolName: call.name,
+              toolName: requested.name,
               isError: error,
             ),
           );
@@ -3007,7 +3120,7 @@ class AiChatController extends ChangeNotifier {
             links: resultLinks,
             fileChanges: fileChanges,
             generationStats:
-                reply.text.trim().isEmpty && call == reply.toolCalls.first
+                reply.text.trim().isEmpty && requested == reply.toolCalls.first
                 ? requestStats
                 : null,
             entryId: '$turnId:tool:$round:${call.id}',
@@ -3343,7 +3456,9 @@ class AiChatController extends ChangeNotifier {
           '获取成绩完成${data['total'] == null ? '' : ' · ${data['total']} 条'}',
         'huazhu_get_settings' => '已读取当前应用设置',
         'huazhu_list_actions' => '已发现相关功能 · ${data['total'] ?? 0} 项',
-        ChatWebSearch.toolName => '已搜索网页 · ${data['source']}${data['total'] == null ? '' : ' · ${data['total']} 条'}',
+        ChatWebSearch.toolName || ChatWebSearch.imageName =>
+          '$label完成 · ${data['source']}${data['total'] == null ? '' : ' · ${data['total']} 条'}',
+        ChatWebSearch.readName => '已读取网页正文',
         _ => data['message']?.toString() ?? '已读取工具结果',
       };
 

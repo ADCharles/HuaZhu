@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:enough_convert/gbk.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -67,6 +68,104 @@ Matcher _failure([String? reason]) => throwsA(
 );
 
 void main() {
+  test('搜索原文按编码提取正文，跳转不带认证信息或 Cookie', () async {
+    final calls = <http.Request>[];
+    final client = WebSearchClient(
+      client: MockClient((request) async {
+        calls.add(request);
+        if (calls.length == 1) {
+          return http.Response(
+            '',
+            302,
+            headers: {'location': '/news.html', 'set-cookie': 'private=1'},
+          );
+        }
+        return http.Response.bytes(
+          gbk.encode(
+            '<html><head><meta charset="gb2312"><title>公告全文</title></head>'
+            '<body><nav>导航菜单</nav><article><p>图书馆调整开放时间。</p>'
+            '<p>周末照常开放，入馆请在一楼登记，感谢配合。</p></article>'
+            '<script>无效脚本</script></body></html>',
+          ),
+          200,
+          headers: {'content-type': 'text/html'},
+        );
+      }),
+    );
+    final article = await client.read(
+      Uri.parse('$_link#abc'),
+      timeLimit: const Duration(seconds: 5),
+      cancellation: AiChatCancellation(),
+    );
+    expect(article.title, '公告全文');
+    expect(article.text, contains('开放时间。\n周末照常'));
+    expect(article.text, isNot(contains('导航菜单')));
+    expect(article.text, isNot(contains('无效脚本')));
+    expect(calls.length, 2);
+    expect(calls.first.url.fragment, isEmpty);
+    expect(calls.last.url.path, '/news.html');
+    for (final r in calls) {
+      expect(r.followRedirects, isFalse);
+      expect(
+        r.headers.keys.map((k) => k.toLowerCase()),
+        isNot(anyOf(contains('authorization'), contains('cookie'))),
+      );
+    }
+  });
+
+  test('来源和每次跳转均限制为公开网页', () async {
+    for (final bad in [
+      'http://localhost/index',
+      'http://127.0.0.1/',
+      'https://[::1]/',
+      'https://[::ffff:127.0.0.1]/',
+      'https://192.168.1.4',
+      'https://172.16.2.1/',
+      'https://10.0.0.2/',
+      'https://169.254.169.254/',
+      'file:///a',
+      'https://user@example.org/',
+      'https://example.org:8443/',
+    ]) {
+      var count = 0;
+      final client = WebSearchClient(
+        client: MockClient((request) async {
+          count++;
+          return http.Response('', 302, headers: {'location': bad});
+        }),
+      );
+      for (final url in [bad, _link]) {
+        await expectLater(
+          client.read(
+            Uri.parse(url),
+            timeLimit: const Duration(seconds: 2),
+            cancellation: AiChatCancellation(),
+          ),
+          throwsA(isA<AiProviderException>()),
+        );
+      }
+      expect(count, 1, reason: bad);
+    }
+  });
+
+  test('正文读取可被取消，不保留未完成结果', () async {
+    final cancel = AiChatCancellation();
+    final pending = Completer<http.Response>();
+    final client = WebSearchClient(client: MockClient((_) => pending.future));
+    final read = client.read(
+      Uri.parse(_link),
+      timeLimit: const Duration(seconds: 3),
+      cancellation: cancel,
+    );
+    cancel.cancel();
+    await expectLater(
+      read,
+      throwsA(
+        isA<AiProviderException>().having((e) => e.code, 'code', 'cancelled'),
+      ),
+    );
+    pending.complete(http.Response('late', 200));
+  });
   const postCases = [
     (
       WebSearchEngine.deepseek,

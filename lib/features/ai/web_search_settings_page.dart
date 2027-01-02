@@ -606,25 +606,15 @@ extension _WebSearchSettingsPage on _AiChatSettingsDialogState {
             );
           }
 
-          Widget option(String label, Widget child) => Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 3),
-            child: Row(
-              children: [
-                Expanded(
-                  flex: 2,
-                  child: Text(
-                    label,
-                    style: TextStyle(
-                      fontSize: 14,
-                      color: EcjtuGlass.of(context).muted,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(flex: 3, child: child),
-              ],
-            ),
-          );
+          Widget option(String label, Widget child) {
+            if (!CupertinoSheetRoute.hasParentSheet(context)) {
+              return _row(label, child, minWidth: 136, showBottomBorder: false);
+            }
+            return Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: _sheetRow(label, Flexible(flex: 2, child: child), null),
+            );
+          }
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -649,6 +639,7 @@ extension _WebSearchSettingsPage on _AiChatSettingsDialogState {
                   '搜索方式',
                   _selectField<AiSearchMode>(
                     key: const ValueKey('ai-model-search-mode'),
+                    alignEnd: true,
                     value: mode,
                     items: const [
                       AiSearchMode.modelFirst,
@@ -676,6 +667,7 @@ extension _WebSearchSettingsPage on _AiChatSettingsDialogState {
                     '搜索接口',
                     _selectField<String>(
                       key: const ValueKey('ai-model-search-adapter'),
+                      alignEnd: true,
                       value: adapter,
                       items: ['', ...compatible.keys],
                       labelBuilder: (name) => name.isEmpty
@@ -687,7 +679,6 @@ extension _WebSearchSettingsPage on _AiChatSettingsDialogState {
                       onChanged: (name) => change(mode, name),
                     ),
                   ),
-                const SizedBox(height: 8),
               ],
             ],
           );

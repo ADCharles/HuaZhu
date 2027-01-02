@@ -12,7 +12,7 @@ void main() {
     for (var ms = 184; ms <= 260; ++ms) {
       final seconds = ms / 1000;
       final shift = LiquidumMenuMorph.buttonReturn(
-        travel: travel, diameter: 35, seconds: seconds,
+        travel: travel, source: const Size.square(35), seconds: seconds,
       ).shift;
       final body = Rect.fromCenter(
         center: const Offset(340, 75),
@@ -93,7 +93,7 @@ void main() {
     ]) {
       final offset = LiquidumMenuMorph.buttonReturn(
         travel: Offset(-90, diameter == 44 ? 146 : -141),
-        diameter: diameter,
+        source: Size.square(diameter),
         seconds: ms / 1000,
       ).shift;
       expect((offset - Offset(dx, dy)).distance, lessThan(.85),
@@ -104,16 +104,43 @@ void main() {
   test('button return mirrors with the anchor and scales only the travel', () {
     for (final ms in [0, 132, 158, 208, 283, 419, 518, 540]) {
       final normal = LiquidumMenuMorph.buttonReturn(
-        travel: const Offset(-84, 76), diameter: 44, seconds: ms / 1000,
+        travel: const Offset(-84, 76),
+        source: const Size.square(44),
+        seconds: ms / 1000,
       );
       final mirrored = LiquidumMenuMorph.buttonReturn(
-        travel: const Offset(-84, -76), diameter: 44, seconds: ms / 1000,
+        travel: const Offset(-84, -76),
+        source: const Size.square(44),
+        seconds: ms / 1000,
         distanceFactor: .5,
       );
       expect(mirrored.shift.dx, closeTo(normal.shift.dx * .5, 1e-6));
       expect(mirrored.shift.dy, closeTo(-normal.shift.dy * .5, 1e-6));
       expect(mirrored.scale, normal.scale);
     }
+  });
+
+  test('source motion uses both measured axes and respects near alignment', () {
+    const travel = Offset(150, -200);
+    Offset shift(Size size) => LiquidumMenuMorph.buttonReturn(
+      travel: travel,
+      source: size,
+      hasBackground: false,
+      seconds: .16,
+    ).shift;
+    final icon = shift(const Size.square(32));
+    final label = shift(const Size(112, 32));
+    final wide = shift(const Size(280, 32));
+    expect(label.dx, greaterThan(icon.dx));
+    expect(wide.dx, inExclusiveRange(label.dx, icon.dx * 2));
+    expect(wide.dy, icon.dy);
+    final scaled = shift(const Size(196, 56));
+    expect(scaled.dx, closeTo(label.dx * 1.75, 1e-6));
+    expect(scaled.dy, closeTo(label.dy * 1.75, 1e-6));
+    expect(
+      LiquidumMenuMorph.buttonTravel(const Offset(-2, 0), const Size(200, 34)),
+      const Offset(-2, 0),
+    );
   });
 
   test('wide popovers contract in both axes, including a one-action menu', () {

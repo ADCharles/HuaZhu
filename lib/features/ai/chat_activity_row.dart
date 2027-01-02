@@ -8,6 +8,7 @@ import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 
 import '../../theme/source_han_fonts.dart';
 import 'chat_activity_labels.dart';
+import 'chat_search_results.dart';
 import 'chat_models.dart';
 import 'chat_ui_widgets.dart';
 import 'chat_markdown_body.dart';
@@ -162,12 +163,13 @@ class _AiChatActivityRowState extends State<AiChatActivityRow> {
     final color = entry.isError ? colors.error : colors.onSurfaceVariant;
     final expanded = widget.expanded ?? _expanded;
     final command = aiChatToolCommand(entry);
+    final search = ChatSearchResults.fromEntry(entry);
     final failure = entry.kind == AiChatEntryKind.tool && entry.isError;
     final expandable =
         failure ||
         reasoning ||
         (!widget.compact &&
-            (command != null ||
+            (search != null || command != null ||
                 (entry.links.isNotEmpty && widget.onOpenLink != null) ||
                 (entry.fileChanges.isNotEmpty && widget.onOpenLink != null) ||
                 (isAiChatBrowserActivity(entry) &&
@@ -193,7 +195,9 @@ class _AiChatActivityRowState extends State<AiChatActivityRow> {
             !entry.isPending &&
             !failure &&
             entry.toolName != null);
-    final summary = expanded && reasoning
+    final summary = search != null
+        ? ChatSearchResults.headline(search, entry.toolName)
+        : expanded && reasoning
         ? '思考过程'
         : nameOnly
         ? aiChatActivityName(entry)
@@ -239,6 +243,8 @@ class _AiChatActivityRowState extends State<AiChatActivityRow> {
                     AiChatIcon(
                       failure
                           ? Icons.error_outline
+                          : search != null
+                          ? entry.toolName == 'search_images' ? Icons.image_search : Icons.search
                           : widget.compact && !entry.isPending
                           ? Icons.check
                           : isAiChatBrowserActivity(entry)
@@ -285,7 +291,8 @@ class _AiChatActivityRowState extends State<AiChatActivityRow> {
                         ' ×${widget.repeatCount}',
                         style: TextStyle(color: color),
                       ),
-                    if (!widget.compact && entry.elapsedMilliseconds != null)
+                    if (!widget.compact && entry.elapsedMilliseconds != null &&
+                        (search == null || entry.elapsedMilliseconds! >= 1000))
                       Padding(
                         padding: const EdgeInsets.only(left: 8),
                         child: Text(
@@ -349,6 +356,8 @@ class _AiChatActivityRowState extends State<AiChatActivityRow> {
                     )
                   : command != null
                   ? AiChatCommandView(entry: entry)
+                  : search != null
+                  ? ChatSearchResults(data: search, onOpenLink: widget.onOpenLink)
                   : AiChatToolResultView(
                       entry: entry,
                       trailing: [if (entry.links.isNotEmpty) _links(entry)],
